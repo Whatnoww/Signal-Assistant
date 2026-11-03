@@ -8,7 +8,7 @@ import org.thoughtcrime.securesms.database.SignalDatabase;
 import org.thoughtcrime.securesms.recipients.Recipient;
 import java.util.Collections;
 
-/** Gateway-only mutations: no automatic bans or unbans, including after conflict retries. */
+/** Gateway-only mutations: no automatic bans; unbanning on ADD requires an explicit, guarded admin override. */
 public final class GatewayGroupActions {
   private GatewayGroupActions() {}
 

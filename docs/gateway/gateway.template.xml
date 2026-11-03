@@ -40,7 +40,7 @@
       <section scope="group-admin"><text>!groupid — receive this group's ID privately.</text></section>
       <section scope="group-scan"><text>!scan — check this group's members against the ACI-Blocklist.</text></section>
       <section scope="source-admin"><text>Gateway source controls (results by DM):<br/>!gateway<br/>!gateway enable / disable<br/>!gateway group &lt;groupID&gt;<br/>!gateway admin enable / disable<br/>!gateway mentionadmins enable / disable<br/>!gateway spamtext &lt;text&gt;<br/>!gateway reminder &lt;hours|default&gt;<br/>!gateway removal &lt;hours|default&gt;</text></section>
-      <section scope="gateway-admin"><text>Gateway room controls:<br/>!gateway deletemedia enable<br/>!gateway deletemedia disable</text></section>
+      <section scope="gateway-admin"><text>Gateway room controls:<br/>!gateway deletemedia enable<br/>!gateway deletemedia disable<br/>!gateway admit @user &lt;review-id&gt; — override a Gateway room ban and start screening using the review ID in its notice. Requires administration of both the source group and Gateway room; the ACI-Blocklist still applies.</text></section>
       <section scope="review-admin"><text>For requests to groups you administer, select the applicant with a native Signal mention. You may approve before the applicant answers.</text></section>
       <section scope="review-approve"><text>!approve @user [number]</text></section>
       <section scope="review-deny"><text>!deny @user [number]</text></section>

@@ -97,7 +97,12 @@ internal class SignalGatewayPlatform(private val context: Context, private val s
       if (operation in setOf(GatewayMutation.APPROVE, GatewayMutation.DENY, GatewayMutation.REMOVE)) {
         require(policy.admin && target.botAdmin) { "Source administrative permission is unavailable." }
       } else if (operation == GatewayMutation.ADD) {
-        require(target.canAdd && target.canPost && target.applicantsCanPost && request.aci !in target.banned && !store.session(request.room, request.aci).optBoolean("cleaning")) { "Gateway admission is unavailable." }
+        val overrideActor = latest.data.optString("admissionActor").ifBlank { null }
+        if (overrideActor != null) {
+          require(actor == overrideActor && actor in target.admins && target.botAdmin) { "The Gateway administrator's role changed." }
+          require(sourceState.requests[request.aci] == request.generation) { "The source join request changed." }
+        }
+        require(target.canAdd && target.canPost && target.applicantsCanPost && (request.aci !in target.banned || overrideActor != null) && !store.session(request.room, request.aci).optBoolean("cleaning")) { "Gateway admission is unavailable." }
       } else {
         require(target.botAdmin && store.session(request.room, request.aci).optBoolean("owned")) { "Gateway cleanup is unavailable." }
         require(store.requests().none { it.room == request.room && it.aci == request.aci && it.active }) { "Other reviews still need this member." }
@@ -134,19 +139,32 @@ internal class SignalGatewayPlatform(private val context: Context, private val s
     val values = fields.mapValues { GatewayText(it.value) }.toMutableMap()
     values["applicant"] = mention(request.aci)
     values["source_name"] = GatewayText(sourceName)
-    values["confirmed_action"] = GatewayText(when (reason) {
+    val gatewayBanned = reason == "gateway_banned; source request unchanged"
+    val description = when {
+      gatewayBanned -> "Gateway screening could not start because this user is on the Gateway group's banned-members list. A previous manual removal may have placed them there.\n\n" +
+        "An administrator of both the source group and Gateway can add this user and start screening with:\n!gateway admit {applicant} {review_id}\n\nTheir source-group join request remains pending until screening and a separate approval."
+      reason == "spam_test_failed_departure" -> "Denied: spam test failed after leaving Gateway."
+      else -> reason.replace('_', ' ')
+    }
+    val admins = if (gatewayBanned) administratorMentions(listOf(request), config, group(request.room, false)) else GatewayText("")
+    val status = if (gatewayBanned) {
+      val rendered = gatewayReply(CommandReply(if (admins.text.isBlank()) description else "{admins}\n$description", emptyList(), emptyList()),
+        mapOf("admins" to admins, "applicant" to mention(request.aci), "review_id" to GatewayText(request.id.toString())))
+      GatewayText(rendered.text, rendered.mentions)
+    } else GatewayText(description)
+    values["admins"] = admins
+    values["confirmed_action"] = if (gatewayBanned) status else GatewayText(when (reason) {
       "ACI-Blocklist" -> "Denied"
       "expired" -> "Denied after the screening deadline"
       "externally_resolved" -> "No longer pending; resolved or cancelled outside Gateway"
       else -> reason.replace('_', ' ')
     })
-    val description = if (reason == "spam_test_failed_departure") "Denied: spam test failed after leaving Gateway." else reason.replace('_', ' ')
-    values["operation_status"] = GatewayText(description)
-    values["gateway_status"] = GatewayText(description)
-    values["safe_reason"] = GatewayText(description)
+    values["operation_status"] = status
+    values["gateway_status"] = status
+    values["safe_reason"] = status
     values["source_requests_status"] = GatewayText("Source requests are reconciled separately.")
     val reply = template(response, values)
-    return sendOnce("review:${request.id}:$key", request.id, response, Recipient.externalGroupExact(GroupId.parseOrThrow(request.room)), reply, quoteId).first()
+    return sendOnce(outgoingKey(request, key), request.id, response, Recipient.externalGroupExact(GroupId.parseOrThrow(request.room)), reply, quoteId).first()
   }
 
   override fun notify(requests: List<GatewayRequest>, messageId: Long): Long {
@@ -155,11 +173,7 @@ internal class SignalGatewayPlatform(private val context: Context, private val s
     val room = group(first.room, false)
     require(room.canPost)
     val all = store.requests().filter { it.room == first.room && it.aci == first.aci && it.active && config.groups[it.source]?.let { source -> !config.isPaused(source) } == true }
-    val ping = requests.flatMap { request ->
-      val source = config.groups[request.source]
-      if (source?.mentionAdmins == true && !config.isPaused(source)) group(request.source, false).admins else emptySet()
-    }.toSet().intersect(room.members) - Recipient.self().requireAci().toString()
-    val adminsText = GatewayText(ping.joinToString(" ") { "\uFFFC" }, ping.mapIndexed { index, aci -> Mention(Recipient.externalPush(ACI.parseOrThrow(aci)).id, index * 2, 1) })
+    val adminsText = administratorMentions(requests, config, room)
     val known = config.groups.values.filter { it.publiclyListed }.filter { policy ->
       runCatching { first.aci in group(policy.id, false).members }.getOrDefault(false)
     }.joinToString("\n") { "• ${it.name}" }
@@ -175,6 +189,14 @@ internal class SignalGatewayPlatform(private val context: Context, private val s
       "decision_commands" to GatewayText(commands.text, commands.mentions)
     ))
     return sendOnce("review-batch:${first.room}:${first.aci}:$messageId", first.id, "administrator_notification", Recipient.externalGroupExact(GroupId.parseOrThrow(first.room)), reply, messageId).first()
+  }
+
+  private fun administratorMentions(requests: List<GatewayRequest>, config: GatewayConfiguration, room: GatewayGroupState): GatewayText {
+    val ping = requests.flatMap { request ->
+      val source = config.groups[request.source]
+      if (source?.mentionAdmins == true && !config.isPaused(source)) group(request.source, false).admins else emptySet()
+    }.toSet().intersect(room.members) - Recipient.self().requireAci().toString()
+    return GatewayText(ping.joinToString(" ") { "\uFFFC" }, ping.mapIndexed { index, aci -> Mention(Recipient.externalPush(ACI.parseOrThrow(aci)).id, index * 2, 1) })
   }
 
   fun sendOnce(key: String, requestId: Long, kind: String, recipient: Recipient, reply: CommandReply, quoteId: Long? = null, invocation: Long = 0, audience: GatewayAudience? = null, messageToEdit: Long = 0, paginate: Boolean = true): List<Long> {
@@ -227,7 +249,12 @@ internal class SignalGatewayPlatform(private val context: Context, private val s
   override fun cleaned(room: String) { GatewayRuntime.groupChanged(room, emptyList()) }
   override fun manualDeparture(room: String, aci: String) = GatewayRuntime.manualDeparture(room, aci)
   override fun departureAt(room: String, aci: String) = GatewayRuntime.departureAt(room, aci)
-  override fun promptTimestamp(request: GatewayRequest): Long? = store.outgoing("review:${request.id}:prompt:0")?.second
+  private fun outgoingKey(request: GatewayRequest, key: String): String {
+    val attempt = request.data.optLong("screeningAttempt")
+    return "review:${request.id}:$key" + if (attempt == 0L) "" else ":attempt:$attempt"
+  }
+
+  override fun promptTimestamp(request: GatewayRequest): Long? = store.outgoing("${outgoingKey(request, "prompt")}:0")?.second
   override fun replayAnswer(messageId: Long) {
     val room = SignalDatabase.messages.getMessageRecordOrNull(messageId)?.let { SignalDatabase.threads.getRecipientForThreadId(it.threadId)?.groupId?.orElse(null)?.toString() }.orEmpty()
     AppDependencies.jobManager.add(GatewayWorkJob(messageId, true, room))

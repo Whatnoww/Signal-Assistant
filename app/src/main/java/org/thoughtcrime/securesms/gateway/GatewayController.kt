@@ -113,6 +113,17 @@ internal object GatewayController {
     }
     if (groupId == null) return true
     if (command != GatewayCommand.GroupId && config.groups[groupId]?.throttle == true) return true
+    if (command is GatewayCommand.Admit) {
+      val applicant = Recipient.resolved(command.target.recipientId).aci.orElse(null)?.toString() ?: return true
+      try {
+        GatewayEngine(store, platform).admit(groupId, applicant, command.reviewId, aci, message.dateReceived)
+      } catch (e: GatewayPausedException) {
+        return true
+      } catch (e: IllegalArgumentException) {
+        platform.sendOnce("admission-error:$messageId", 0, "error", recipient, platform.template("error", mapOf("safe_reason" to GatewayText(e.message.orEmpty()))))
+      }
+      return true
+    }
     if (command is GatewayCommand.Decide) {
       val applicant = Recipient.resolved(command.target.recipientId).aci.orElse(null)?.toString() ?: return true
       val selected = store.requests().filter { it.room == groupId && it.aci == applicant && it.active }

@@ -117,7 +117,12 @@ internal class GatewayEngine(private val store: GatewayStore, private val platfo
           platform.schedule(id, now)
           return
         }
-        if (request.aci in room.banned) {
+        val admissionActor = request.data.optString("admissionActor").ifBlank { null }
+        if (admissionActor != null && (admissionActor !in state.admins || admissionActor !in room.admins)) {
+          platform.send(request, "admission-permission", "permission_error")
+          return
+        }
+        if (request.aci in room.banned && admissionActor == null) {
           store.finish(request, "gateway_banned; source request unchanged")
           platform.schedule(id, now)
           return
@@ -132,7 +137,7 @@ internal class GatewayEngine(private val store: GatewayStore, private val platfo
         if (!store.save(request, updated)) return
         val admitting = store.request(id)?.takeIf { it.phase == GatewayPhase.ADMITTING && it.version == request.version + 1 } ?: return
         if (!alreadyPresent) {
-          val added = platform.mutate(admitting, if (request.source == request.room) GatewayMutation.APPROVE else GatewayMutation.ADD)
+          val added = platform.mutate(admitting, if (request.source == request.room) GatewayMutation.APPROVE else GatewayMutation.ADD, admissionActor)
           // Only a confirmed bot operation owns membership. An interrupted/unknown
           // admission must never claim a member independently added by a human.
           if (added.added) store.saveSession(request.room, request.aci, store.session(request.room, request.aci).put("owned", true).put("present", added.member))
@@ -259,6 +264,33 @@ internal class GatewayEngine(private val store: GatewayStore, private val platfo
       val notification = platform.notify(requests, messageId)
       requests.forEach { request -> store.save(request, request.transition { it.put("notified", true).put("notificationId", notification) }) }
     }
+  }
+
+  fun admit(room: String, aci: String, reviewId: Long, actor: String, receivedAt: Long = platform.now()): GatewayRequest {
+    val request = requireNotNull(store.request(reviewId)?.takeIf { it.room == room && it.aci == aci }) { "Use the review ID and applicant from the Gateway ban notice." }
+    val config = platform.configuration(true) ?: error("Configuration is not available.")
+    val source = config.groups[request.source] ?: error("Source configuration is not available.")
+    if (config.isPaused(source) || source.destination != request.room) throw GatewayPausedException()
+    val state = platform.group(request.source, true)
+    val gateway = platform.group(room, true)
+    require(actor in state.admins && actor in gateway.admins) { "You must administer both ${source.name} and the Gateway group to override a Gateway ban." }
+    require(state.active && gateway.active && gateway.botAdmin && gateway.canAdd && gateway.canPost && gateway.applicantsCanPost) { "Gateway admission permissions are unavailable." }
+    require(request.source != request.room) { "For same-group screening, resolve the native join request manually." }
+    require(state.requests[aci] == request.generation) { "The source join request changed; use its current Gateway review." }
+    require(!store.session(room, aci).optBoolean("cleaning")) { "Gateway cleanup is in progress; try again." }
+    val blocklist = platform.blocklist() ?: error("The ACI-Blocklist is unavailable; try again later.")
+    require(aci !in blocklist) { "This user is on the ACI-Blocklist; a Gateway admission override is not allowed." }
+    if (request.active) {
+      require(request.data.has("admissionActor")) { "This review is already in progress." }
+      require(request.data.optLong("admissionCommandAt") <= receivedAt) { "This command predates the resumed review." }
+      if (request.phase == GatewayPhase.INTAKE && request.data.optString("admissionActor") != actor) {
+        require(store.save(request, request.transition { it.put("admissionActor", actor) })) { "The review changed; try again." }
+      }
+    } else {
+      store.resumeAdmission(request, source, config.defaults, actor, platform.now(), receivedAt)
+    }
+    platform.schedule(request.id, platform.now())
+    return requireNotNull(store.request(request.id))
   }
 
   fun decide(room: String, aci: String, number: Long?, actor: String, approve: Boolean, receivedAt: Long = platform.now()): GatewayRequest {

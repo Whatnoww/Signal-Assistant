@@ -48,6 +48,77 @@ class GatewayEngineTest {
     assertTrue(platform.groups.getValue("source").requests.containsKey("applicant"))
   }
 
+  @Test fun `explicit admission resumes only a ban-blocked review without approving the source`() {
+    platform.groups["room"] = platform.groups.getValue("room").copy(banned = setOf("applicant"))
+    val id = start()
+    engine.step(id)
+    assertEquals(GatewayPhase.FINISHED, store.request(id)!!.phase)
+    val old = store.request(id)!!
+    platform.clock += 100
+    engine.admit("room", "applicant", id, "admin")
+    val resumed = store.request(id)!!
+    assertEquals(GatewayPhase.INTAKE, resumed.phase)
+    assertTrue(resumed.data.getLong("screeningAttempt") > 0)
+    assertEquals(source.removalMillis(platform.config.defaults), resumed.data.getLong("removalMillis"))
+    store.compactFinished(old) // A stale terminal worker cannot cancel the reopened review's sends.
+    engine.step(id)
+    repeat(3) { engine.step(id) }
+    assertEquals(GatewayPhase.WAITING_FOR_RESPONSE, store.request(id)!!.phase)
+    assertEquals(listOf(GatewayMutation.ADD), platform.mutations.map { it.second })
+    assertEquals(1, platform.sends.count { it.second == "spam" })
+    assertTrue("applicant" in platform.groups.getValue("source").requests)
+    engine.admit("room", "applicant", id, "admin")
+    engine.step(id)
+    assertEquals(1, platform.mutations.size)
+  }
+
+  @Test fun `admission override rejects missing room or source admin roles and the ACI blocklist`() {
+    platform.groups["room"] = platform.groups.getValue("room").copy(banned = setOf("applicant"))
+    val id = start()
+    engine.step(id)
+    val room = platform.groups.getValue("room")
+    val originalSource = platform.groups.getValue("source")
+    platform.groups["room"] = room.copy(admins = setOf("bot"))
+    assertThrows(IllegalArgumentException::class.java) { engine.admit("room", "applicant", id, "admin") }
+    platform.groups["room"] = room
+    platform.groups["source"] = originalSource.copy(admins = setOf("bot"))
+    assertThrows(IllegalArgumentException::class.java) { engine.admit("room", "applicant", id, "admin") }
+    platform.groups["source"] = originalSource
+    platform.blocked = setOf("applicant")
+    assertThrows(IllegalArgumentException::class.java) { engine.admit("room", "applicant", id, "admin") }
+    assertEquals(GatewayPhase.FINISHED, store.request(id)!!.phase)
+    assertTrue(platform.mutations.isEmpty())
+  }
+
+  @Test fun `admission override rejects a changed generation a different applicant or a finished non-ban review`() {
+    platform.groups["room"] = platform.groups.getValue("room").copy(banned = setOf("applicant"))
+    val id = start()
+    engine.step(id)
+    assertThrows(IllegalArgumentException::class.java) { engine.admit("room", "someone-else", id, "admin") }
+    platform.groups["source"] = platform.groups.getValue("source").copy(requests = mapOf("applicant" to 2L))
+    assertThrows(IllegalArgumentException::class.java) { engine.admit("room", "applicant", id, "admin") }
+    platform.groups["source"] = platform.groups.getValue("source").copy(requests = mapOf("applicant" to 1L))
+    platform.config = platform.config.copy(paused = true)
+    assertThrows(GatewayPausedException::class.java) { engine.admit("room", "applicant", id, "admin") }
+    platform.config = platform.config.copy(paused = false)
+    val blocked = store.request(id)!!
+    store.save(blocked, blocked.transition { it.put("reason", "unplanned_gateway_departure") })
+    assertThrows(IllegalArgumentException::class.java) { engine.admit("room", "applicant", id, "admin") }
+    assertTrue(platform.mutations.isEmpty())
+  }
+
+  @Test fun `admission override rechecks administrator roles when queued work runs`() {
+    platform.groups["room"] = platform.groups.getValue("room").copy(banned = setOf("applicant"))
+    val id = start()
+    engine.step(id)
+    engine.admit("room", "applicant", id, "admin")
+    platform.groups["room"] = platform.groups.getValue("room").copy(admins = setOf("bot"))
+    engine.step(id)
+    assertEquals(GatewayPhase.INTAKE, store.request(id)!!.phase)
+    assertTrue(platform.mutations.isEmpty())
+    assertEquals("permission_error", platform.sends.single().second)
+  }
+
   @Test fun `one reply satisfies the current shared-room batch and a later request needs another reply`() {
     val second = source.copy(id = "second", name = "Second")
     platform.addSource(second)

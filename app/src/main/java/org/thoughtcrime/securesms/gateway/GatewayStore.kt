@@ -100,6 +100,22 @@ internal class GatewayStore(private val db: SupportSQLiteDatabase) {
     if (session(source.destination, aci).optBoolean("cleaning")) null else intake(source, aci, generation, defaults, now)
   }
 
+  /** Reopen only a ban-blocked review; use a fresh outgoing identity and current timers. */
+  fun resumeAdmission(expected: GatewayRequest, source: GatewayGroup, defaults: GatewayDefaults, actor: String, now: Long, commandAt: Long): GatewayRequest = transaction {
+    require(!session(expected.room, expected.aci).optBoolean("cleaning")) { "Gateway cleanup is in progress; try again." }
+    val active = requests().filter { it.room == expected.room && it.aci == expected.aci && it.active }
+    val session = session(expected.room, expected.aci)
+    val previousNumber = if (active.isEmpty()) 0L else maxOf(session.optLong("lastNumber"), active.maxOf { it.number })
+    val number = Math.addExact(previousNumber, 1L)
+    val data = JSONObject().put("created", now).put("admissionMillis", source.admissionMillis(defaults))
+      .put("reminderMillis", source.reminderMillis(defaults)).put("removalMillis", source.removalMillis(defaults))
+      .put("number", number).put("admissionActor", actor).put("admissionCommandAt", commandAt).put("screeningAttempt", expected.version + 1)
+    require(!expected.active && expected.data.optString("reason") == "gateway_banned; source request unchanged") { "This review is not waiting for a Gateway ban override." }
+    require(save(expected, expected.copy(phase = GatewayPhase.INTAKE, data = data))) { "The review changed; try again." }
+    writeSession(expected.room, expected.aci, session.put("lastNumber", number))
+    requireNotNull(request(expected.id))
+  }
+
   /** False means another event won: callers must reload, never apply the stale action. */
   fun save(expected: GatewayRequest, updated: GatewayRequest): Boolean {
     require(expected.id == updated.id)
@@ -113,10 +129,12 @@ internal class GatewayStore(private val db: SupportSQLiteDatabase) {
   fun finish(expected: GatewayRequest, reason: String): Boolean = expected.active && save(expected, expected.transition(GatewayPhase.FINISHED) {
     // Drop prompt/reply bookkeeping and timers. Retain only suppression and pending audit/cleanup.
     val audit = it.optLong("auditId", 0)
+    val attempt = it.optLong("screeningAttempt")
     val keys = it.keys().asSequence().toList()
     keys.forEach(it::remove)
     it.put("reason", reason)
     if (audit != 0L) it.put("auditId", audit)
+    if (attempt != 0L) it.put("screeningAttempt", attempt)
   })
 
   fun prune(request: GatewayRequest, nativeRequestGone: Boolean, outgoingComplete: Boolean, cleanupComplete: Boolean) {
@@ -246,7 +264,7 @@ internal class GatewayStore(private val db: SupportSQLiteDatabase) {
     buildList { while (cursor.moveToNext()) add(Triple(cursor.getString(0), cursor.getLong(1), cursor.getLong(2))) }
   }
   fun compactFinished(request: GatewayRequest) = transaction {
-    if (request.active) return@transaction
+    if (request.active || request(request.id)?.active != false) return@transaction
     requests().firstOrNull { it.active && it.room == request.room && it.aci == request.aci }?.let {
       db.execSQL("UPDATE outgoing SET request_id=? WHERE request_id=? AND kind='administrator_notification'", arrayOf(it.id, request.id))
     }
