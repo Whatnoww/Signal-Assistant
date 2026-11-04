@@ -87,6 +87,7 @@ class ChatsSettingsScreenTest {
   fun givenKeepMutedChatsArchivedOff_whenToggleClicked_thenIExpectKeepMutedChatsArchivedOnEvent() {
     setContent(createState(keepMutedChatsArchived = false))
 
+    scrollTo(ChatsSettingsTestTags.ROW_KEEP_MUTED_CHATS_ARCHIVED)
     composeTestRule.onNodeWithTag(ChatsSettingsTestTags.ROW_KEEP_MUTED_CHATS_ARCHIVED).performClick()
 
     assertThat(events).contains(ChatsSettingsEvents.KeepMutedChatsArchivedChanged(true))
@@ -116,6 +117,15 @@ class ChatsSettingsScreenTest {
     composeTestRule.onNodeWithTag(ChatsSettingsTestTags.ROW_CHAT_FOLDERS).performClick()
 
     assertThat(events).contains(ChatsSettingsEvents.ChatFoldersClicked)
+  }
+
+  @Test
+  fun whenNavigationIconClicked_thenIExpectNavigateBackClickedEvent() {
+    setContent(createState())
+
+    composeTestRule.onNodeWithContentDescription(context.getString(R.string.ChatsSettingsScreen__go_back)).performClick()
+
+    assertThat(events).contains(ChatsSettingsEvents.NavigateBackClicked)
   }
 
   @Test
@@ -181,6 +191,7 @@ class ChatsSettingsScreenTest {
 
     composeTestRule.onNodeWithTag(ChatsSettingsTestTags.ROW_GENERATE_LINK_PREVIEWS).assertIsNotEnabled()
     composeTestRule.onNodeWithTag(ChatsSettingsTestTags.ROW_USE_ADDRESS_BOOK).assertIsNotEnabled()
+    scrollTo(ChatsSettingsTestTags.ROW_KEEP_MUTED_CHATS_ARCHIVED)
     composeTestRule.onNodeWithTag(ChatsSettingsTestTags.ROW_KEEP_MUTED_CHATS_ARCHIVED).assertIsNotEnabled()
   }
 
@@ -298,7 +309,19 @@ class ChatsSettingsScreenTest {
       isPlaintextExportEnabled = isPlaintextExportEnabled,
       plaintextExportProgress = plaintextExportProgress,
       chatExportState = chatExportState,
-      shouldAutoplayStickersAndGifs = shouldAutoplayStickersAndGifs
+      shouldAutoplayStickersAndGifs = shouldAutoplayStickersAndGifs,
+      legacyLocalBackupEnabled = false,
+      chatBackupsLocation = false,
+      chatBackupsLocationApi30 = "Disabled",
+      chatBackupZipfile = false,
+      chatBackupZipfilePlain = false,
+      keepViewOnceMessages = false,
+      ignoreRemoteDelete = false,
+      ignoreAdminDelete = false,
+      deleteMediaOnly = false,
+      googleMapType = "normal",
+      whoCanAddYouToGroups = "nonblocked",
+      generateLinkPreviewImages = true
     )
   }
 }

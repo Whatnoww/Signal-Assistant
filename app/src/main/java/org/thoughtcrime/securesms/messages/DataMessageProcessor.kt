@@ -59,7 +59,6 @@ import org.thoughtcrime.securesms.groups.GroupId
 import org.thoughtcrime.securesms.jobs.AttachmentDownloadJob
 import org.thoughtcrime.securesms.jobs.DirectoryRefreshJob
 import org.thoughtcrime.securesms.jobs.GitHubAutoReplyJob
-import org.thoughtcrime.securesms.jobs.GroupCallPeekJob
 import org.thoughtcrime.securesms.jobs.GroupV2UpdateSelfProfileKeyJob
 import org.thoughtcrime.securesms.jobs.PaymentLedgerUpdateJob
 import org.thoughtcrime.securesms.jobs.PaymentTransactionCheckJob
@@ -195,7 +194,7 @@ object DataMessageProcessor {
         insertResult = handleTextMessage(context, envelope, metadata, message, senderRecipient, threadRecipient, groupId, receivedTime, localMetrics, batchCache)
         commandRequestId = insertResult?.messageId
       }
-      message.groupCallUpdate != null -> handleGroupCallUpdateMessage(envelope, senderRecipient.id, groupId)
+      message.groupCallUpdate != null -> handleGroupCallUpdateMessage(envelope, senderRecipient.id, groupId, batchCache)
       message.pollCreate != null -> insertResult = handlePollCreate(context, envelope, metadata, message, senderRecipient, threadRecipient, groupId, receivedTime)
       message.pollTerminate != null -> insertResult = handlePollTerminate(context, envelope, metadata, message, senderRecipient, earlyMessageCacheEntry, threadRecipient, groupId, receivedTime, batchCache)
       message.pollVote != null -> messageId = handlePollVote(context, envelope, message, senderRecipient, threadRecipient, earlyMessageCacheEntry, batchCache)
@@ -1100,7 +1099,8 @@ object DataMessageProcessor {
   fun handleGroupCallUpdateMessage(
     envelope: Envelope,
     senderRecipientId: RecipientId,
-    groupId: GroupId.V2?
+    groupId: GroupId.V2?,
+    batchCache: BatchCache
   ) {
     log(envelope.clientTimestamp!!, "Group call update message.")
 
@@ -1116,7 +1116,7 @@ object DataMessageProcessor {
 
     val groupRecipientId = SignalDatabase.recipients.getOrInsertFromPossiblyMigratedGroupId(groupId)
 
-    GroupCallPeekJob.enqueue(
+    batchCache.addGroupCallPeek(
       GroupCallPeekJobData(
         groupRecipientId.toLong(),
         senderRecipientId.toLong(),

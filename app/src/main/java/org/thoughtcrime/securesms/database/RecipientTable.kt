@@ -1668,14 +1668,21 @@ open class RecipientTable(context: Context, databaseHelper: SignalDatabase) : Da
     }
   }
 
-  fun setLastSessionResetTime(id: RecipientId, lastResetTime: DeviceLastResetTime) {
-    val values = ContentValues(1).apply {
-      put(LAST_SESSION_RESET, lastResetTime.encode())
-    }
-    update(id, values)
+  fun getLastSessionResetTime(id: RecipientId, deviceId: Int): Long {
+    return getLastSessionResetTimes(id).resetTime.firstOrNull { it.deviceId == deviceId }?.lastResetTime ?: 0
   }
 
-  fun getLastSessionResetTimes(id: RecipientId): DeviceLastResetTime {
+  fun setLastSessionResetTime(id: RecipientId, deviceId: Int, time: Long) {
+    writableDatabase.withinTransaction {
+      val resetTimes = getLastSessionResetTimes(id).resetTime.filter { it.deviceId != deviceId } + DeviceLastResetTime.Pair(deviceId = deviceId, lastResetTime = time)
+      val values = ContentValues(1).apply {
+        put(LAST_SESSION_RESET, DeviceLastResetTime(resetTime = resetTimes).encode())
+      }
+      update(id, values)
+    }
+  }
+
+  private fun getLastSessionResetTimes(id: RecipientId): DeviceLastResetTime {
     readableDatabase.query(TABLE_NAME, arrayOf(LAST_SESSION_RESET), ID_WHERE, SqlUtil.buildArgs(id), null, null, null).use { cursor ->
       if (cursor.moveToFirst()) {
         return try {
@@ -3736,15 +3743,15 @@ open class RecipientTable(context: Context, databaseHelper: SignalDatabase) : Da
   }
 
   /**
-   * Every registered recipient linked to a system contact, keyed by that contact's lookup key.
+   * Every registered recipient linked to a system contact, with that contact's lookup key.
    *
    * The key comes from the uri path, not its last segment, which may be a legacy Data row id or a stale
    * contact id. Two numbers on one contact share a lookup key and are separate Signal accounts, so all of
    * them are kept.
    */
-  fun getSystemContactLinksByLookupKey(): Map<String, List<SystemContactLink>> {
+  fun getSystemContactLinks(): List<SystemContactLink> {
     return readableDatabase
-      .select(ID, SYSTEM_CONTACT_URI, NICKNAME_JOINED_NAME, NICKNAME_GIVEN_NAME)
+      .select(ID, E164, SYSTEM_CONTACT_URI, NICKNAME_JOINED_NAME, NICKNAME_GIVEN_NAME)
       .from(TABLE_NAME)
       .where(
         "$REGISTERED = ? AND $SYSTEM_CONTACT_URI NOT NULL AND $BLOCKED = 0 AND $HIDDEN = 0 AND $ID != ?",
@@ -3762,12 +3769,12 @@ open class RecipientTable(context: Context, databaseHelper: SignalDatabase) : Da
           SystemContactLink(
             lookupKey = lookupKey,
             recipientId = RecipientId.from(cursor.requireLong(ID)),
+            e164 = cursor.requireString(E164),
             nickname = Util.getFirstNonEmpty(cursor.requireString(NICKNAME_JOINED_NAME), cursor.requireString(NICKNAME_GIVEN_NAME)).nullIfBlank()
           )
         }
       }
       .filterNotNull()
-      .groupBy { it.lookupKey }
   }
 
   /**
@@ -3804,8 +3811,11 @@ open class RecipientTable(context: Context, databaseHelper: SignalDatabase) : Da
   data class SystemContactLink(
     val lookupKey: String,
     val recipientId: RecipientId,
+    val e164: String?,
     val nickname: String?
-  )
+  ) {
+    override fun toString(): String = "SystemContactLink(recipientId=$recipientId)"
+  }
 
   data class SignalOnlyContact(
     val recipientId: RecipientId,

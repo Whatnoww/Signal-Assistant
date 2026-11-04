@@ -54,6 +54,7 @@ import org.signal.network.rest.SignalRestClient;
 import org.signal.network.util.Tls12SocketFactory;
 import org.signal.network.service.ArchiveService;
 import org.signal.network.service.CdnService;
+import org.signal.network.service.IndividualMessageService;
 import org.signal.network.service.MessageService;
 import org.signal.network.service.StorageServiceService;
 import org.signal.network.service.TwoFactorMethodService;
@@ -257,7 +258,7 @@ public class ApplicationDependencyProvider implements AppDependencies.Provider {
     SignalServiceAccountDataStore aciStore      = protocolStore.aci();
     SignalServiceCipher           cipher        = new SignalServiceCipher(localAddress, localDeviceId, aciStore, ReentrantSessionLock.INSTANCE, null);
 
-    return new MessageService(localAddress, localDeviceId, messageApiV2, keysApiV2, aciStore, ReentrantSessionLock.INSTANCE, cipher, RemoteConfig.maxEnvelopeSizeBytes());
+    return new MessageService(new IndividualMessageService(localAddress, localDeviceId, messageApiV2, keysApiV2, aciStore, ReentrantSessionLock.INSTANCE, cipher, RemoteConfig.maxEnvelopeSizeBytes()));
   }
 
   @Override

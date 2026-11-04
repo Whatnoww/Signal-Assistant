@@ -7,6 +7,7 @@ package org.thoughtcrime.securesms.components.settings.app.chats
 
 import android.net.Uri
 import assertk.assertThat
+import assertk.assertions.containsExactly
 import assertk.assertions.isEqualTo
 import assertk.assertions.isFalse
 import assertk.assertions.isInstanceOf
@@ -32,6 +33,8 @@ import org.junit.Test
 import org.signal.appsettings.backups.BackupCreationProgress
 import org.signal.appsettings.chats.ChatExportState
 import org.signal.appsettings.chats.ChatsSettingsEvents
+import org.signal.appsettings.routes.AppSettingsNavigationEvent
+import org.signal.appsettings.routes.AppSettingsRoute
 import org.thoughtcrime.securesms.keyvalue.protos.LocalBackupCreationProgress
 import org.thoughtcrime.securesms.testing.CoroutineDispatcherRule
 
@@ -51,12 +54,25 @@ class ChatsSettingsViewModelTest {
   val dispatcherRule = CoroutineDispatcherRule(testDispatcher)
 
   private val plaintextExportProgress = MutableStateFlow(IDLE)
+  private val navigationEvents = mutableListOf<AppSettingsNavigationEvent>()
 
   @Before
   fun setUp() {
     Dispatchers.setMain(testDispatcher)
     mockkObject(ChatsSettingsRepository)
 
+    every { ChatsSettingsRepository.isLegacyLocalBackupEnabled() } returns false
+    every { ChatsSettingsRepository.isChatBackupLocation() } returns false
+    every { ChatsSettingsRepository.isChatBackupLocationApi30() } returns "Disabled"
+    every { ChatsSettingsRepository.isChatBackupZipfile() } returns false
+    every { ChatsSettingsRepository.isChatBackupZipfilePlain() } returns false
+    every { ChatsSettingsRepository.isKeepViewOnceMessages() } returns false
+    every { ChatsSettingsRepository.isIgnoreRemoteDelete() } returns false
+    every { ChatsSettingsRepository.isIgnoreAdminDelete() } returns false
+    every { ChatsSettingsRepository.isDeleteMediaOnly() } returns false
+    every { ChatsSettingsRepository.isGoogleMapType() } returns "normal"
+    every { ChatsSettingsRepository.isWhoCanAddYouToGroups() } returns "nonblocked"
+    every { ChatsSettingsRepository.isGenerateLinkPreviewImages() } returns true
     every { ChatsSettingsRepository.isLinkPreviewsEnabled() } returns true
     every { ChatsSettingsRepository.isAutoplayStickersAndGifsEnabled() } returns true
     every { ChatsSettingsRepository.isPreferSystemContactPhotos() } returns false
@@ -87,7 +103,7 @@ class ChatsSettingsViewModelTest {
 
   @Test
   fun `initial state is read out of the repository`() = runTest(testDispatcher) {
-    val viewModel = ChatsSettingsViewModel()
+    val viewModel = createViewModel()
     val state = viewModel.state.value
 
     assertThat(state.generateLinkPreviews).isTrue()
@@ -99,7 +115,7 @@ class ChatsSettingsViewModelTest {
 
   @Test
   fun `Refresh reloads the folder count and local backup state`() = runTest(testDispatcher) {
-    val viewModel = ChatsSettingsViewModel()
+    val viewModel = createViewModel()
     every { ChatsSettingsRepository.getFolderCount() } returns 3
     every { ChatsSettingsRepository.isLocalBackupsEnabled() } returns true
 
@@ -111,7 +127,7 @@ class ChatsSettingsViewModelTest {
 
   @Test
   fun `GenerateLinkPreviewsChanged updates state and writes through`() = runTest(testDispatcher) {
-    val viewModel = ChatsSettingsViewModel()
+    val viewModel = createViewModel()
 
     viewModel.onEvent(ChatsSettingsEvents.GenerateLinkPreviewsChanged(false))
 
@@ -121,7 +137,7 @@ class ChatsSettingsViewModelTest {
 
   @Test
   fun `AutoplayStickersAndGifsChanged updates state and writes through`() = runTest(testDispatcher) {
-    val viewModel = ChatsSettingsViewModel()
+    val viewModel = createViewModel()
 
     viewModel.onEvent(ChatsSettingsEvents.AutoplayStickersAndGifsChanged(false))
 
@@ -131,7 +147,7 @@ class ChatsSettingsViewModelTest {
 
   @Test
   fun `UseAddressBookChanged updates state and writes through`() = runTest(testDispatcher) {
-    val viewModel = ChatsSettingsViewModel()
+    val viewModel = createViewModel()
 
     viewModel.onEvent(ChatsSettingsEvents.UseAddressBookChanged(true))
 
@@ -141,7 +157,7 @@ class ChatsSettingsViewModelTest {
 
   @Test
   fun `KeepMutedChatsArchivedChanged updates state and writes through`() = runTest(testDispatcher) {
-    val viewModel = ChatsSettingsViewModel()
+    val viewModel = createViewModel()
 
     viewModel.onEvent(ChatsSettingsEvents.KeepMutedChatsArchivedChanged(true))
 
@@ -151,7 +167,7 @@ class ChatsSettingsViewModelTest {
 
   @Test
   fun `UseSystemEmojiChanged updates state and writes through`() = runTest(testDispatcher) {
-    val viewModel = ChatsSettingsViewModel()
+    val viewModel = createViewModel()
 
     viewModel.onEvent(ChatsSettingsEvents.UseSystemEmojiChanged(true))
 
@@ -161,7 +177,7 @@ class ChatsSettingsViewModelTest {
 
   @Test
   fun `EnterKeySendsChanged updates state and writes through`() = runTest(testDispatcher) {
-    val viewModel = ChatsSettingsViewModel()
+    val viewModel = createViewModel()
 
     viewModel.onEvent(ChatsSettingsEvents.EnterKeySendsChanged(true))
 
@@ -171,7 +187,7 @@ class ChatsSettingsViewModelTest {
 
   @Test
   fun `ExportChatHistoryAuthenticated asks the user to confirm the export`() = runTest(testDispatcher) {
-    val viewModel = ChatsSettingsViewModel()
+    val viewModel = createViewModel()
 
     viewModel.onEvent(ChatsSettingsEvents.ExportChatHistoryAuthenticated)
 
@@ -180,7 +196,7 @@ class ChatsSettingsViewModelTest {
 
   @Test
   fun `ExportConfirmed remembers the media choice and asks for a folder`() = runTest(testDispatcher) {
-    val viewModel = ChatsSettingsViewModel()
+    val viewModel = createViewModel()
 
     viewModel.onEvent(ChatsSettingsEvents.ExportChatHistoryAuthenticated)
     viewModel.onEvent(ChatsSettingsEvents.ExportConfirmed(withMedia = true))
@@ -191,7 +207,7 @@ class ChatsSettingsViewModelTest {
 
   @Test
   fun `ExportFolderSelected starts the export with the chosen media option`() = runTest(testDispatcher) {
-    val viewModel = ChatsSettingsViewModel()
+    val viewModel = createViewModel()
     val uri = mockk<Uri>()
 
     viewModel.onEvent(ChatsSettingsEvents.ExportConfirmed(withMedia = true))
@@ -203,7 +219,7 @@ class ChatsSettingsViewModelTest {
 
   @Test
   fun `StartExportCanceled clears the export flow`() = runTest(testDispatcher) {
-    val viewModel = ChatsSettingsViewModel()
+    val viewModel = createViewModel()
 
     viewModel.onEvent(ChatsSettingsEvents.ExportConfirmed(withMedia = true))
     viewModel.onEvent(ChatsSettingsEvents.StartExportCanceled)
@@ -214,7 +230,7 @@ class ChatsSettingsViewModelTest {
 
   @Test
   fun `CancelInFlightExportClicked shows the canceling state and cancels the export`() = runTest(testDispatcher) {
-    val viewModel = ChatsSettingsViewModel()
+    val viewModel = createViewModel()
 
     viewModel.onEvent(ChatsSettingsEvents.CancelInFlightExportClicked)
 
@@ -224,7 +240,7 @@ class ChatsSettingsViewModelTest {
 
   @Test
   fun `export progress is mapped into state`() = runTest(testDispatcher) {
-    val viewModel = ChatsSettingsViewModel()
+    val viewModel = createViewModel()
 
     plaintextExportProgress.value = EXPORTING
 
@@ -233,7 +249,7 @@ class ChatsSettingsViewModelTest {
 
   @Test
   fun `a newly succeeded export shows the completion dialog`() = runTest(testDispatcher) {
-    val viewModel = ChatsSettingsViewModel()
+    val viewModel = createViewModel()
 
     plaintextExportProgress.value = EXPORTING
     plaintextExportProgress.value = SUCCEEDED
@@ -245,14 +261,14 @@ class ChatsSettingsViewModelTest {
   fun `an export that already succeeded before the screen opened does not show the completion dialog`() = runTest(testDispatcher) {
     plaintextExportProgress.value = SUCCEEDED
 
-    val viewModel = ChatsSettingsViewModel()
+    val viewModel = createViewModel()
 
     assertThat(viewModel.state.value.chatExportState).isEqualTo(ChatExportState.None)
   }
 
   @Test
   fun `a canceled export dismisses the canceling dialog`() = runTest(testDispatcher) {
-    val viewModel = ChatsSettingsViewModel()
+    val viewModel = createViewModel()
 
     viewModel.onEvent(ChatsSettingsEvents.CancelInFlightExportClicked)
     plaintextExportProgress.value = CANCELED
@@ -262,12 +278,58 @@ class ChatsSettingsViewModelTest {
 
   @Test
   fun `ExportCompletionConfirmed dismisses the completion dialog`() = runTest(testDispatcher) {
-    val viewModel = ChatsSettingsViewModel()
+    val viewModel = createViewModel()
 
     plaintextExportProgress.value = EXPORTING
     plaintextExportProgress.value = SUCCEEDED
     viewModel.onEvent(ChatsSettingsEvents.ExportCompletionConfirmed)
 
     assertThat(viewModel.state.value.chatExportState).isEqualTo(ChatExportState.None)
+  }
+
+  @Test
+  fun `NavigateBackClicked navigates back`() = runTest(testDispatcher) {
+    val viewModel = createViewModel()
+
+    viewModel.onEvent(ChatsSettingsEvents.NavigateBackClicked)
+
+    assertThat(navigationEvents).containsExactly(AppSettingsNavigationEvent.NavigateBack)
+  }
+
+  @Test
+  fun `ChatFoldersClicked opens chat folders`() = runTest(testDispatcher) {
+    val viewModel = createViewModel()
+
+    viewModel.onEvent(ChatsSettingsEvents.ChatFoldersClicked)
+
+    assertThat(navigationEvents).containsExactly(AppSettingsNavigationEvent.NavigateToScreen(AppSettingsRoute.ChatFoldersRoute.ChatFolders))
+  }
+
+  @Test
+  fun `JW backups navigate through the settings router`() = runTest(testDispatcher) {
+    val viewModel = createViewModel()
+    viewModel.onEvent(ChatsSettingsEvents.ChatBackupClicked)
+    assertThat(navigationEvents).containsExactly(AppSettingsNavigationEvent.NavigateToScreen(AppSettingsRoute.BackupsRoute.Backups()))
+  }
+
+  @Test
+  fun `Refresh reloads the JW backup directory`() = runTest(testDispatcher) {
+    val viewModel = createViewModel()
+    every { ChatsSettingsRepository.isChatBackupLocationApi30() } returns "Signal Backups"
+    viewModel.onEvent(ChatsSettingsEvents.Refresh)
+    assertThat(viewModel.state.value.chatBackupsLocationApi30).isEqualTo("Signal Backups")
+  }
+
+  @Test
+  fun `JW group admission control writes through`() = runTest(testDispatcher) {
+    every { ChatsSettingsRepository.setWhoCanAddYouToGroups(any()) } just Runs
+    val viewModel = createViewModel()
+    viewModel.onEvent(ChatsSettingsEvents.SetWhoCanAddYouToGroups("nobody"))
+    assertThat(viewModel.state.value.whoCanAddYouToGroups).isEqualTo("nobody")
+    verify { ChatsSettingsRepository.setWhoCanAddYouToGroups("nobody") }
+  }
+
+  private fun createViewModel(): ChatsSettingsViewModel {
+    return ChatsSettingsViewModel(parentEventEmitter = { navigationEvents += it })
   }
 }

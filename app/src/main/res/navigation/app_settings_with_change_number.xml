@@ -918,7 +918,7 @@
         <argument
             android:name="mode"
             android:defaultValue="RECOVERY"
-            app:argType="org.thoughtcrime.securesms.profiles.manage.UsernameEditMode" />
+            app:argType="org.signal.appsettings.routes.UsernameEditMode" />
     </action>
 
     <action
@@ -1185,8 +1185,7 @@
     <fragment
         android:id="@+id/donationReceiptListFragment"
         android:name="org.thoughtcrime.securesms.components.settings.app.subscription.receipts.list.DonationReceiptListFragment"
-        android:label="donation_receipt_list_fragment"
-        tools:layout="@layout/donation_receipt_list_fragment">
+        android:label="donation_receipt_list_fragment">
         <action
             android:id="@+id/action_donationReceiptListFragment_to_donationReceiptDetailFragment"
             app:destination="@id/donationReceiptDetailFragment"
@@ -1292,8 +1291,7 @@
 
     <fragment
         android:id="@+id/selectRecipientsFragment"
-        android:name="org.thoughtcrime.securesms.components.settings.app.notifications.profiles.SelectRecipientsFragment"
-        tools:layout="@layout/fragment_select_recipients_fragment">
+        android:name="org.thoughtcrime.securesms.components.settings.app.notifications.profiles.selectrecipients.SelectRecipientsFragment">
 
         <argument
             android:name="profileId"
@@ -1387,13 +1385,12 @@
 
     <fragment
         android:id="@+id/createUsernameFragment"
-        android:name="org.thoughtcrime.securesms.profiles.manage.UsernameEditFragment"
-        tools:layout="@layout/username_edit_fragment">
+        android:name="org.thoughtcrime.securesms.profiles.manage.username.UsernameEditFragment">
 
         <argument
             android:name="mode"
             android:defaultValue="NORMAL"
-            app:argType="org.thoughtcrime.securesms.profiles.manage.UsernameEditMode" />
+            app:argType="org.signal.appsettings.routes.UsernameEditMode" />
     </fragment>
 
     <fragment

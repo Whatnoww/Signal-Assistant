@@ -85,6 +85,8 @@ import org.thoughtcrime.securesms.keyvalue.PhoneNumberPrivacyValues
 import org.thoughtcrime.securesms.keyvalue.SignalStore
 import org.thoughtcrime.securesms.keyvalue.Skipped
 import org.thoughtcrime.securesms.keyvalue.isDecisionPending
+import org.thoughtcrime.securesms.megaphone.SignalLoginReminderSchedule
+import org.thoughtcrime.securesms.megaphone.TwoFactorReminderSchedule
 import org.thoughtcrime.securesms.pin.SvrRepository
 import org.thoughtcrime.securesms.profiles.AvatarHelper
 import org.thoughtcrime.securesms.profiles.manage.UsernameRepository
@@ -280,6 +282,11 @@ class AppRegistrationStorageController(private val context: Context) : StorageCo
   }
 
   override suspend fun onRegistrationFlowFinished() = withContext(Dispatchers.Default) {
+    if (SignalStore.account.isPhoneNumberless) {
+      // Getting through registration means the user knows their Signal Login right now, so the reminder can wait.
+      SignalLoginReminderSchedule.onLoggedIn()
+    }
+
     if (SignalStore.misc.needsUsernameRestore) {
       Log.i(TAG, "[onRegistrationFlowFinished] Username reclaim is still pending. Enqueuing a job to handle it.")
       AppDependencies.jobManager.add(ReclaimUsernameAndLinkJob())
@@ -289,6 +296,10 @@ class AppRegistrationStorageController(private val context: Context) : StorageCo
   override suspend fun saveUsername(username: String, usernameLink: UsernameLinkComponents) = withContext(Dispatchers.IO) {
     UsernameRepository.persistUsernameAndLink(username, usernameLink)
     SignalStore.uiHints.markHasSetOrSkippedUsernameCreation()
+  }
+
+  override suspend fun markHasTwoFactorMethods() = withContext(Dispatchers.Default) {
+    TwoFactorReminderSchedule.onMethodsObserved(true)
   }
 
   override suspend fun setRestoreDecision(decision: RestoreDecision) = withContext(Dispatchers.Default) {

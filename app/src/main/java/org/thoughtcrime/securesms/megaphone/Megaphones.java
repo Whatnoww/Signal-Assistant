@@ -23,6 +23,8 @@ import org.thoughtcrime.securesms.backup.v2.MessageBackupTier;
 import org.thoughtcrime.securesms.backup.v2.ui.BackupUpsellBottomSheet;
 import org.thoughtcrime.securesms.backup.v2.ui.verify.VerifyBackupKeyActivity;
 import org.thoughtcrime.securesms.components.settings.app.AppSettingsActivity;
+import org.thoughtcrime.securesms.components.settings.app.account.signallogin.verify.SignalLoginVerifyActivity;
+import org.thoughtcrime.securesms.components.settings.app.account.twofactor.verify.TwoFactorVerifyActivity;
 import org.thoughtcrime.securesms.database.SignalDatabase;
 import org.thoughtcrime.securesms.database.model.MegaphoneRecord;
 import org.thoughtcrime.securesms.database.model.RemoteMegaphoneRecord;
@@ -134,6 +136,8 @@ public final class Megaphones {
       put(Event.BACKUPS_GENERIC_UPSELL, shouldShowGenericBackupsMegaphone(context) ? new BackupUpsellSchedule(records, TimeUnit.DAYS.toMillis(60)) : NEVER);
       //put(Event.VERIFY_BACKUP_KEY, new VerifyBackupKeyReminderSchedule()); // JW
       //put(Event.USE_NEW_ON_DEVICE_BACKUPS, shouldShowUseNewOnDeviceBackupsMegaphone() ? RecurringSchedule.every(TimeUnit.DAYS.toMillis(7)) : NEVER); // JW
+      put(Event.TWO_FACTOR_REMINDER, new TwoFactorReminderSchedule());
+      put(Event.SIGNAL_LOGIN_REMINDER, new SignalLoginReminderSchedule());
 
       // The Great Wall of PIN Reminder -- megaphones below this may not be seen by users who never do reminders
       put(Event.PIN_REMINDER, new SignalPinReminderSchedule());
@@ -204,6 +208,10 @@ public final class Megaphones {
       //  return buildVerifyBackupKeyMegaphone(); // JW
       //case USE_NEW_ON_DEVICE_BACKUPS:
       //  return buildUseNewOnDeviceBackupsMegaphone(); // JW
+      case TWO_FACTOR_REMINDER:
+        return buildTwoFactorReminderMegaphone();
+      case SIGNAL_LOGIN_REMINDER:
+        return buildSignalLoginReminderMegaphone();
       case INACTIVE_PRIMARY:
         return buildInactivePrimaryMegaphone();
       default:
@@ -513,6 +521,48 @@ public final class Megaphones {
     return builder.build();
   }
 
+  public static @NonNull Megaphone buildTwoFactorReminderMegaphone() {
+    Megaphone.Builder builder = new Megaphone.Builder(Event.TWO_FACTOR_REMINDER, Megaphone.Style.BASIC)
+        .setImage(R.drawable.megaphone_two_factor)
+        .setTitle(R.string.TwoFactorReminderMegaphone__verify_your_two_factor_method)
+        .setBody(R.string.TwoFactorReminderMegaphone__well_occasionally_ask_you_to_verify)
+        .setActionButton(R.string.TwoFactorReminderMegaphone__verify, (megaphone, controller) -> {
+          Intent intent = TwoFactorVerifyActivity.createIntent(controller.getMegaphoneActivity());
+
+          controller.onMegaphoneNavigationRequested(intent, TwoFactorVerifyActivity.REQUEST_CODE);
+        });
+
+    if (!SignalStore.uiHints().hasSnoozedTwoFactorReminder()) {
+      builder.setSecondaryButton(R.string.TwoFactorReminderMegaphone__not_now, (megaphone, controller) -> {
+        SignalStore.uiHints().setHasSnoozedTwoFactorReminder(true);
+        controller.onMegaphoneSnooze(Event.TWO_FACTOR_REMINDER);
+      });
+    }
+
+    return builder.build();
+  }
+
+  public static @NonNull Megaphone buildSignalLoginReminderMegaphone() {
+    Megaphone.Builder builder = new Megaphone.Builder(Event.SIGNAL_LOGIN_REMINDER, Megaphone.Style.BASIC)
+        .setImage(org.signal.registration.R.drawable.image_signal_login_ring)
+        .setTitle(R.string.SignalLoginReminderMegaphone__verify_your_signal_login)
+        .setBody(R.string.SignalLoginReminderMegaphone__well_occasionally_ask_you_to_verify)
+        .setActionButton(R.string.SignalLoginReminderMegaphone__verify, (megaphone, controller) -> {
+          Intent intent = SignalLoginVerifyActivity.createIntent(controller.getMegaphoneActivity());
+
+          controller.onMegaphoneNavigationRequested(intent, SignalLoginVerifyActivity.REQUEST_CODE);
+        });
+
+    if (!SignalStore.uiHints().hasSnoozedSignalLoginReminder()) {
+      builder.setSecondaryButton(R.string.SignalLoginReminderMegaphone__not_now, (megaphone, controller) -> {
+        SignalStore.uiHints().setHasSnoozedSignalLoginReminder(true);
+        controller.onMegaphoneSnooze(Event.SIGNAL_LOGIN_REMINDER);
+      });
+    }
+
+    return builder.build();
+  }
+
   public static @NonNull Megaphone buildUseNewOnDeviceBackupsMegaphone() {
     return new Megaphone.Builder(Event.USE_NEW_ON_DEVICE_BACKUPS, Megaphone.Style.FULLSCREEN)
         .setOnVisibleListener((megaphone, controller) -> {
@@ -631,7 +681,7 @@ public final class Megaphones {
   }
 
   private static boolean shouldShowUseNewOnDeviceBackupsMegaphone() {
-    return SignalStore.account().isPrimaryDevice() && Environment.Backups.isNewFormatSupportedForLocalBackup() && SignalStore.settings().isBackupEnabled() && (RemoteConfig.upgradeBackupsMegaphone() || RemoteConfig.internalUser());
+    return SignalStore.account().isPrimaryDevice() && Environment.Backups.isNewFormatSupportedForLocalBackup() && SignalStore.settings().isBackupEnabled() && RemoteConfig.upgradeToNewLocalBackupsMegaphone();
   }
 
   private static boolean shouldShowGrantFullScreenIntentPermission(@NonNull Context context) {
@@ -776,7 +826,9 @@ public final class Megaphones {
     BACKUP_LOW_STORAGE_UPSELL("backup_storage_upsell"),
     VERIFY_BACKUP_KEY("verify_backup_key"),
     USE_NEW_ON_DEVICE_BACKUPS("use_new_on_device_backups"),
-    INACTIVE_PRIMARY("inactive_primary");
+    INACTIVE_PRIMARY("inactive_primary"),
+    TWO_FACTOR_REMINDER("two_factor_reminder"),
+    SIGNAL_LOGIN_REMINDER("signal_login_reminder");
 
     private final String key;
 

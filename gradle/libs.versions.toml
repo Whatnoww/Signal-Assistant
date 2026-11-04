@@ -83,6 +83,7 @@ kotlinx-coroutines-core-jvm = "org.jetbrains.kotlinx:kotlinx-coroutines-core-jvm
 kotlinx-coroutines-play-services = "org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.10.2"
 kotlinx-coroutines-rx3 = "org.jetbrains.kotlinx:kotlinx-coroutines-rx3:1.10.2"
 kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version = "1.9.0" }
+kotlinx-serialization-cbor = { module = "org.jetbrains.kotlinx:kotlinx-serialization-cbor", version = "1.9.0" }
 ktlint = { module = "org.jlleitschuh.gradle:ktlint-gradle", version.ref = "ktlint" }
 ktlint-twitter-compose = "com.twitter.compose.rules:ktlint:0.0.26"
 
@@ -190,7 +191,7 @@ rxjava3-rxandroid = "io.reactivex.rxjava3:rxandroid:3.0.2"
 rxjava3-rxkotlin = "io.reactivex.rxjava3:rxkotlin:3.0.1"
 rxdogtag = "com.uber.rxdogtag2:rxdogtag:2.0.2"
 conscrypt-android = "org.conscrypt:conscrypt-android:2.6.2"
-mobilecoin = "com.mobilecoin:android-sdk:6.1.2"
+mobilecoin = "com.mobilecoin:android-sdk:6.1.6"
 leolin-shortcutbadger = "me.leolin:ShortcutBadger:1.1.22"
 glide-glide = { module = "com.github.bumptech.glide:glide", version.ref = "glide" }
 glide-ksp = { module = "com.github.bumptech.glide:ksp", version.ref = "glide" }
