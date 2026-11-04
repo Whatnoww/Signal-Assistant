@@ -114,9 +114,8 @@ internal object GatewayController {
     if (groupId == null) return true
     if (command != GatewayCommand.GroupId && config.groups[groupId]?.throttle == true) return true
     if (command is GatewayCommand.Admit) {
-      val applicant = Recipient.resolved(command.target.recipientId).aci.orElse(null)?.toString() ?: return true
       try {
-        GatewayEngine(store, platform).admit(groupId, applicant, command.reviewId, aci, message.dateReceived)
+        GatewayEngine(store, platform).admit(groupId, command.reviewId, aci, message.dateReceived)
       } catch (e: GatewayPausedException) {
         return true
       } catch (e: IllegalArgumentException) {

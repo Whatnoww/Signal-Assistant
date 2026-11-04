@@ -142,14 +142,14 @@ internal class SignalGatewayPlatform(private val context: Context, private val s
     val gatewayBanned = reason == "gateway_banned; source request unchanged"
     val description = when {
       gatewayBanned -> "Gateway screening could not start because this user is on the Gateway group's banned-members list. A previous manual removal may have placed them there.\n\n" +
-        "An administrator of both the source group and Gateway can add this user and start screening with:\n!gateway admit {applicant} {review_id}\n\nTheir source-group join request remains pending until screening and a separate approval."
+        "An administrator of both the source group and Gateway can add this user and start screening with:\n!gateway admit {review_id}\n\nTheir source-group join request remains pending until screening and a separate approval."
       reason == "spam_test_failed_departure" -> "Denied: spam test failed after leaving Gateway."
       else -> reason.replace('_', ' ')
     }
     val admins = if (gatewayBanned) administratorMentions(listOf(request), config, group(request.room, false)) else GatewayText("")
     val status = if (gatewayBanned) {
       val rendered = gatewayReply(CommandReply(if (admins.text.isBlank()) description else "{admins}\n$description", emptyList(), emptyList()),
-        mapOf("admins" to admins, "applicant" to mention(request.aci), "review_id" to GatewayText(request.id.toString())))
+        mapOf("admins" to admins, "review_id" to GatewayText(request.id.toString())))
       GatewayText(rendered.text, rendered.mentions)
     } else GatewayText(description)
     values["admins"] = admins

@@ -134,12 +134,12 @@ class GatewayConfigurationTest {
     assertTrue(parsed.approve); assertEquals(17L, parsed.number)
     assertThrows(IllegalArgumentException::class.java) { GatewayCommand.parse("!approve Alice 17", emptyList()) }
     assertThrows(IllegalArgumentException::class.java) { GatewayCommand.parse("!approve Alice 0", listOf(mention)) }
-    val admissionMention = Mention(RecipientId.from(5), 15, 5)
-    assertEquals(GatewayCommand.Admit(admissionMention, 17), GatewayCommand.parse("!gateway admit Alice 17", listOf(admissionMention)))
-    listOf("!gateway admit Alice", "!gateway admit Alice 0", "!gateway admit Alice 9223372036854775808").forEach {
-      assertThrows(IllegalArgumentException::class.java) { GatewayCommand.parse(it, listOf(admissionMention)) }
+    assertEquals(GatewayCommand.Admit(17), GatewayCommand.parse("!gateway admit 17", emptyList()))
+    assertEquals(GatewayCommand.Admit(Long.MAX_VALUE), GatewayCommand.parse("!gateway admit ${Long.MAX_VALUE}", emptyList()))
+    listOf("!gateway admit", "!gateway admit 0", "!gateway admit -1", "!gateway admit 9223372036854775808",
+      "!gateway admit Alice 17", "!gateway admit 17 18", "!gateway admit abc").forEach {
+      assertThrows(IllegalArgumentException::class.java) { GatewayCommand.parse(it, emptyList()) }
     }
-    assertThrows(IllegalArgumentException::class.java) { GatewayCommand.parse("!gateway admit Alice 17", emptyList()) }
     assertEquals(GatewayCommand.Set("reminderhours", null), GatewayCommand.parse("!gateway reminder default", emptyList()))
     assertEquals(GatewayCommand.Set("spamtext", "A & B\nwhy?"), GatewayCommand.parse("!gateway spamtext A & B\nwhy?", emptyList()))
   }

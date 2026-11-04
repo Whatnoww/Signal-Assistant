@@ -266,8 +266,9 @@ internal class GatewayEngine(private val store: GatewayStore, private val platfo
     }
   }
 
-  fun admit(room: String, aci: String, reviewId: Long, actor: String, receivedAt: Long = platform.now()): GatewayRequest {
-    val request = requireNotNull(store.request(reviewId)?.takeIf { it.room == room && it.aci == aci }) { "Use the review ID and applicant from the Gateway ban notice." }
+  fun admit(room: String, reviewId: Long, actor: String, receivedAt: Long = platform.now()): GatewayRequest {
+    val request = requireNotNull(store.request(reviewId)?.takeIf { it.room == room }) { "Use the review ID from a Gateway ban notice in this group." }
+    val aci = request.aci
     val config = platform.configuration(true) ?: error("Configuration is not available.")
     val source = config.groups[request.source] ?: error("Source configuration is not available.")
     if (config.isPaused(source) || source.destination != request.room) throw GatewayPausedException()

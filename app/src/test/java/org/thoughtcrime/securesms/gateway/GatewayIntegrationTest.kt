@@ -372,7 +372,7 @@ class GatewayIntegrationTest {
       assertTrue(message.body.contains("Group: Signal Community"))
       assertTrue(message.body.contains("Gateway screening could not start"))
       assertTrue(message.body.contains("A previous manual removal may have placed them there"))
-      assertTrue(message.body.contains("!gateway admit \uFFFC ${request.id}"))
+      assertTrue(message.body.contains("!gateway admit ${request.id}"))
       assertTrue(message.body.contains("join request remains pending until screening and a separate approval"))
       assertFalse(message.body.contains("gateway banned; source request unchanged"))
       assertEquals(if (mentionAdmins) setOf(sourceAdmin, applicant) else setOf(applicant), message.mentions.map { it.recipientId }.toSet())
@@ -417,7 +417,9 @@ class GatewayIntegrationTest {
         requestingMembers = current.requestingMembers.filterNot { it.aciBytes == aci.toByteString() }), null)
       null
     }
-    val command = incoming(admin, room.groupId, "!gateway admit \uFFFC ${request.id}", mentions = listOf(Mention(applicant, 15, 1)))
+    assertFalse(SignalDatabase.groups.requireGroup(room.groupId).requireV2GroupProperties().decryptedGroup.members.any { it.aciBytes == aci.toByteString() })
+    val command = incoming(admin, room.groupId, "!gateway admit ${request.id}")
+    assertTrue(SignalDatabase.mentions.getMentionsForMessage(command).isEmpty())
     assertTrue(GatewayController.handle(context, command))
     assertTrue(GatewayController.handle(context, command)) // Job replay cannot reset or duplicate admission.
     assertEquals(GatewayPhase.INTAKE, store.request(request.id)!!.phase)

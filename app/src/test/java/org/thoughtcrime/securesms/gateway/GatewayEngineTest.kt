@@ -55,7 +55,7 @@ class GatewayEngineTest {
     assertEquals(GatewayPhase.FINISHED, store.request(id)!!.phase)
     val old = store.request(id)!!
     platform.clock += 100
-    engine.admit("room", "applicant", id, "admin")
+    engine.admit("room", id, "admin")
     val resumed = store.request(id)!!
     assertEquals(GatewayPhase.INTAKE, resumed.phase)
     assertTrue(resumed.data.getLong("screeningAttempt") > 0)
@@ -67,7 +67,7 @@ class GatewayEngineTest {
     assertEquals(listOf(GatewayMutation.ADD), platform.mutations.map { it.second })
     assertEquals(1, platform.sends.count { it.second == "spam" })
     assertTrue("applicant" in platform.groups.getValue("source").requests)
-    engine.admit("room", "applicant", id, "admin")
+    engine.admit("room", id, "admin")
     engine.step(id)
     assertEquals(1, platform.mutations.size)
   }
@@ -79,31 +79,32 @@ class GatewayEngineTest {
     val room = platform.groups.getValue("room")
     val originalSource = platform.groups.getValue("source")
     platform.groups["room"] = room.copy(admins = setOf("bot"))
-    assertThrows(IllegalArgumentException::class.java) { engine.admit("room", "applicant", id, "admin") }
+    assertThrows(IllegalArgumentException::class.java) { engine.admit("room", id, "admin") }
     platform.groups["room"] = room
     platform.groups["source"] = originalSource.copy(admins = setOf("bot"))
-    assertThrows(IllegalArgumentException::class.java) { engine.admit("room", "applicant", id, "admin") }
+    assertThrows(IllegalArgumentException::class.java) { engine.admit("room", id, "admin") }
     platform.groups["source"] = originalSource
     platform.blocked = setOf("applicant")
-    assertThrows(IllegalArgumentException::class.java) { engine.admit("room", "applicant", id, "admin") }
+    assertThrows(IllegalArgumentException::class.java) { engine.admit("room", id, "admin") }
     assertEquals(GatewayPhase.FINISHED, store.request(id)!!.phase)
     assertTrue(platform.mutations.isEmpty())
   }
 
-  @Test fun `admission override rejects a changed generation a different applicant or a finished non-ban review`() {
+  @Test fun `admission override rejects a changed generation a different room an unknown ID or a finished non-ban review`() {
     platform.groups["room"] = platform.groups.getValue("room").copy(banned = setOf("applicant"))
     val id = start()
     engine.step(id)
-    assertThrows(IllegalArgumentException::class.java) { engine.admit("room", "someone-else", id, "admin") }
+    assertThrows(IllegalArgumentException::class.java) { engine.admit("other-room", id, "admin") }
+    assertThrows(IllegalArgumentException::class.java) { engine.admit("room", id + 1, "admin") }
     platform.groups["source"] = platform.groups.getValue("source").copy(requests = mapOf("applicant" to 2L))
-    assertThrows(IllegalArgumentException::class.java) { engine.admit("room", "applicant", id, "admin") }
+    assertThrows(IllegalArgumentException::class.java) { engine.admit("room", id, "admin") }
     platform.groups["source"] = platform.groups.getValue("source").copy(requests = mapOf("applicant" to 1L))
     platform.config = platform.config.copy(paused = true)
-    assertThrows(GatewayPausedException::class.java) { engine.admit("room", "applicant", id, "admin") }
+    assertThrows(GatewayPausedException::class.java) { engine.admit("room", id, "admin") }
     platform.config = platform.config.copy(paused = false)
     val blocked = store.request(id)!!
     store.save(blocked, blocked.transition { it.put("reason", "unplanned_gateway_departure") })
-    assertThrows(IllegalArgumentException::class.java) { engine.admit("room", "applicant", id, "admin") }
+    assertThrows(IllegalArgumentException::class.java) { engine.admit("room", id, "admin") }
     assertTrue(platform.mutations.isEmpty())
   }
 
@@ -111,7 +112,7 @@ class GatewayEngineTest {
     platform.groups["room"] = platform.groups.getValue("room").copy(banned = setOf("applicant"))
     val id = start()
     engine.step(id)
-    engine.admit("room", "applicant", id, "admin")
+    engine.admit("room", id, "admin")
     platform.groups["room"] = platform.groups.getValue("room").copy(admins = setOf("bot"))
     engine.step(id)
     assertEquals(GatewayPhase.INTAKE, store.request(id)!!.phase)
