@@ -26,6 +26,42 @@ Relevant source administrators can then approve or deny. They can also decide
 **before the applicant answers**. Passing screening never automatically approves
 a source-group request.
 
+### Quick setup for group administrators (non-owners)
+
+You do not need Assistant owner access to configure Gateway for a group you
+administer. The source group must already be registered with Signal Assistant;
+if `!gateway` says it is not configured, ask an Assistant owner to register it.
+
+1. **Prepare a Gateway room.** Add Signal Assistant to both your source group and
+   the screening room, and make it an administrator in both. Allow applicants to
+   send messages in the room. In the source's Signal invite-link settings, enable
+   administrator approval so join requests require screening.
+2. **Get the room's ID.** In the Gateway room, an administrator sends
+   `!groupid`. Assistant sends the ID privately.
+3. **Configure your source group.** Send each line below as a separate message
+   inside the group people are requesting to join. Replace the ID and question:
+
+   ```text
+   !gateway group <screening-group-ID>
+   !gateway admin enable
+   !gateway mentionadmins enable
+   !gateway spamtext Please tell us why you would like to join.
+   !gateway enable
+   ```
+
+4. **Check the setup.** Send `!gateway` in the source group to receive its status
+   and settings privately.
+
+Applicants will be added to the Gateway room and asked your question. After
+they answer, source administrators can use the displayed `!approve` or `!deny`
+commands in that room. Select the applicant with a native Signal mention and
+include the displayed request number when needed.
+
+If a previous removal blocks admission, use `!gateway admit <review-id>` in the
+Gateway room, using the ID from the ban notice. This command needs no mention
+and requires administration of both the source group and Gateway room. The
+ACI-Blocklist still applies.
+
 ### Initial setup
 
 1. Configure the private commands XML and its GitHub read/write access using the
