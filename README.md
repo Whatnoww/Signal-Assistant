@@ -29,13 +29,17 @@ Relevant source administrators can then approve or deny. They can also decide
 a source-group request.
 
 Each group chat can receive two public `!groups` / `!group` directory replies
-within a rolling five-minute window, shared by all senders in that group.
+within a rolling window, shared by all senders in that group. Configure its length
+globally with `<groupreplycooldownminutes>5</groupreplycooldownminutes>` under
+`<commands><gateway><defaults>`. The default is five minutes; `0` disables throttling,
+and positive values accept whole minutes up to 1440. Every group uses this setting
+with its own counter.
 Configured aliases and numbered category requests share that allowance. Further
 requests receive the directory privately and a group reply quoting their command
 saying “Sent privately”.
 Private responses do not accept the sender as a contact or enable profile sharing.
 They do not extend the window; public slots reopen as the earlier commands age
-past five minutes. Link-refresh edits stay in the original reply's chat.
+past the configured duration. Link-refresh edits stay in the original reply's chat.
 The allowance survives restarts. Customize the acknowledgement with
 `gateway/responses/message[@id="groups_sent_privately"]` in the XML; its fallback
 is `Sent privately`. Unrelated commands retain their normal delivery behavior.
@@ -266,6 +270,7 @@ omitted from an existing `<defaults>` section:
 | `defaults/adminreminderhours` | `12` | One reminder to the relevant source admins after a qualifying answer. |
 | `defaults/autodenyhours` | `72` | Automatic denial if no administrator approves within this period after the answer. |
 | `defaults/joinpollseconds` | `30` | Background source-state discovery interval between passes; `0` disables this fallback, otherwise use 15–3600 seconds. Native group updates still trigger discovery. |
+| `defaults/groupreplycooldownminutes` | `5` | Global directory-reply window for all groups, with two public replies shared by everyone in each group. Whole minutes from 0 to 1440; `0` disables throttling. |
 | `defaults/scancooldowns/dmminutes` | `15` | Per-caller DM scan cooldown. |
 | `defaults/scancooldowns/groupminutes` | `0` | Per-caller, per-group scan cooldown; zero allows immediate repeat scans. |
 

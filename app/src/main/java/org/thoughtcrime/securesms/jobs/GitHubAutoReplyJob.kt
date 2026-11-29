@@ -116,8 +116,9 @@ class GitHubAutoReplyJob private constructor(parameters: Parameters, private val
     if (!sender.isIndividual || !sender.isRegistered || sender.isBlocked || sender.isHidden || sender.isSelf) return
     val aci = sender.aci.orElse(null)?.toString() ?: return
     val store = GatewayDatabase.get(context.applicationContext as Application)
-    val delivery = store.reserveGroupReply(group.requireGroupId().toString(), aci, requestId, System.currentTimeMillis(), ::nextSentTimeMillis)
     val platform = SignalGatewayPlatform(context, store)
+    val cooldownMinutes = platform.configuration(false)?.defaults?.groupReplyCooldownMinutes ?: return
+    val delivery = store.reserveGroupReply(group.requireGroupId().toString(), aci, requestId, System.currentTimeMillis(), TimeUnit.MINUTES.toMillis(cooldownMinutes), ::nextSentTimeMillis)
     val target = if (delivery.privately) sender else group
     // The scoped private-send path preserves contact/profile-sharing state, including
     // noncontacts. Stable timestamps keep retries on the same destination and message.

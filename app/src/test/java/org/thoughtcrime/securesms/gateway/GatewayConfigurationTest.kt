@@ -54,6 +54,22 @@ class GatewayConfigurationTest {
     assertEquals(30L, config.defaults.joinPollSeconds)
   }
 
+  @Test fun `directory cooldown is global validates whole minutes and defaults to five`() {
+    assertEquals(5L, GatewayConfiguration.parse(document()).defaults.groupReplyCooldownMinutes)
+    assertEquals(5L, GatewayConfiguration.parse(CommandDocument.parse("<commands/>")).defaults.groupReplyCooldownMinutes)
+    listOf(0L, 1L, 10L, 1440L).forEach { minutes ->
+      assertEquals(minutes, GatewayConfiguration.parse(document(defaults = "<groupreplycooldownminutes>$minutes</groupreplycooldownminutes>")).defaults.groupReplyCooldownMinutes)
+    }
+    listOf("-1", "1441", "1.5", "9223372036854775808", "true", "").forEach { value ->
+      assertThrows(IllegalArgumentException::class.java) {
+        GatewayConfiguration.parse(document(defaults = "<groupreplycooldownminutes>$value</groupreplycooldownminutes>"))
+      }
+    }
+    assertThrows(IllegalArgumentException::class.java) {
+      GatewayConfiguration.set(document(), "source", "groupreplycooldownminutes", "1")
+    }
+  }
+
   @Test fun `administrator review periods default inherit override and reset independently of screening`() {
     val legacy = GatewayConfiguration.parse(document())
     assertEquals(12L, legacy.defaults.adminReminderHours)

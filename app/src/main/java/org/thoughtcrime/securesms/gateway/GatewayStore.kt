@@ -225,8 +225,8 @@ internal class GatewayStore(private val db: SupportSQLiteDatabase) {
     if (requests().none { it.room == room && it.aci == aci && it.active }) db.delete("session", "room=? AND aci=?", arrayOf(room, aci))
   }
 
-  /** Two public directory invocations shared by all senders in a room in a rolling five-minute window. */
-  fun reserveGroupReply(room: String, aci: String, invocation: Long, now: Long, nextTimestamp: () -> Long): GroupReplyDelivery = transaction {
+  /** Two public directory invocations shared by all senders in a room within the global rolling window. */
+  fun reserveGroupReply(room: String, aci: String, invocation: Long, now: Long, cooldownMillis: Long, nextTimestamp: () -> Long): GroupReplyDelivery = transaction {
     clearExpired(now)
     val existing = db.query("SELECT room,aci,private_reply,response_at,notice_at FROM group_reply WHERE invocation=?", arrayOf(invocation)).use {
       if (it.moveToFirst()) {
@@ -235,10 +235,10 @@ internal class GatewayStore(private val db: SupportSQLiteDatabase) {
       } else null
     }
     existing ?: run {
-      val count = db.query("SELECT COUNT(*) FROM group_reply WHERE room=? AND private_reply=0 AND created_at>?", arrayOf(room, now - 300_000L)).use {
-        it.moveToFirst(); it.getInt(0)
+      val privately = cooldownMillis > 0 && db.query("SELECT COUNT(*) FROM group_reply WHERE room=? AND private_reply=0 AND created_at>?", arrayOf(room, now - cooldownMillis)).use {
+        it.moveToFirst(); it.getInt(0) >= 2
       }
-      val delivery = GroupReplyDelivery(count >= 2, nextTimestamp(), nextTimestamp())
+      val delivery = GroupReplyDelivery(privately, nextTimestamp(), nextTimestamp())
       db.insert("group_reply", 0, ContentValues().apply {
         put("invocation", invocation); put("room", room); put("aci", aci); put("created_at", now)
         put("private_reply", if (delivery.privately) 1 else 0)
@@ -357,7 +357,8 @@ internal class GatewayStore(private val db: SupportSQLiteDatabase) {
   fun finishScanRefresh(id: Long) { db.delete("scan_refresh", "invocation=?", arrayOf(id)) }
   fun clearExpired(now: Long) {
     db.delete("cooldown", "until_at<=? AND consumed=1 OR until_at+86400000<=? AND consumed=0", arrayOf(now, now))
-    // Retain routing identities beyond the one-hour command/refresh job lifespan.
+    // Retain routing identities for the maximum configurable window (24 hours),
+    // beyond the one-hour command/refresh job lifespan.
     db.delete("group_reply", "created_at<=?", arrayOf(now - 86_400_000L))
   }
 

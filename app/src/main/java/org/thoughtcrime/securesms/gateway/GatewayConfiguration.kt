@@ -18,7 +18,8 @@ internal data class GatewayDefaults(
   val joinPollSeconds: Long = 30,
   val minResponseChars: Int = 0,
   val adminReminderHours: Long = 12,
-  val autoDenyHours: Long = 72
+  val autoDenyHours: Long = 72,
+  val groupReplyCooldownMinutes: Long = 5
 )
 
 internal data class GatewayGroup(
@@ -82,7 +83,10 @@ internal data class GatewayConfiguration(
         } ?: fallback.joinPollSeconds,
         minResponseChars = defaults.characters("minresponsechars") ?: fallback.minResponseChars,
         adminReminderHours = defaults.hours("adminreminderhours") ?: fallback.adminReminderHours,
-        autoDenyHours = defaults.hours("autodenyhours") ?: fallback.autoDenyHours
+        autoDenyHours = defaults.hours("autodenyhours") ?: fallback.autoDenyHours,
+        groupReplyCooldownMinutes = defaults.value("groupreplycooldownminutes")?.let { value ->
+          requireNotNull(value.toLongOrNull()?.takeIf { it in 0L..1440L }) { "groupreplycooldownminutes must be whole minutes from 0 to 1440." }
+        } ?: fallback.groupReplyCooldownMinutes
       )
       require(times.reminderHours < times.removalHours) { "Reminder must precede removal." }
       require(times.adminReminderHours < times.autoDenyHours) { "Administrator reminder must precede automatic denial." }

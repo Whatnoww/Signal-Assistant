@@ -243,10 +243,14 @@ lookups query a single row rather than loading all active tracking.
 
 The separate SQLCipher file is `signal-assistant-gateway.db`, schema version 3.
 The version 1 migration adds a durable audience table without changing reviews.
-Schema version 3 also stores directory-command routing and the per-room
-five-minute public reply allowance shared by all senders. Routing metadata expires
-after one day; no message bodies are stored there. Upgrades preserve existing
-reviews and audiences.
+Schema version 3 also stores directory-command routing and the per-room public
+reply allowance shared by all senders. Set its rolling window globally with
+`<groupreplycooldownminutes>` under `<commands><gateway><defaults>`: five minutes
+when omitted, whole minutes from 1 to 1440, or `0` to disable throttling. There are
+no per-group overrides; each group has its own two-reply counter. Changes apply
+to new invocations against the retained history; retries keep their original route.
+Routing metadata expires after one day; no message bodies are stored there.
+Upgrades preserve existing reviews and audiences.
 There are no Gateway tables or migrations in Signal's primary database. Tracking
 holds active work, session ownership, pending transport metadata, cooldowns and
 minimal suppression markers. Completed transport records are compacted; finished

@@ -24,7 +24,7 @@ class GatewayStoreTest {
   @Test fun `directory allowance is shared by all senders in a room and survives restart without private requests extending it`() {
     var stamp = 1000L
     fun reserve(room: String, aci: String, id: Long, now: Long) =
-      GatewayStore(db).reserveGroupReply(room, aci, id, now) { ++stamp }
+      GatewayStore(db).reserveGroupReply(room, aci, id, now, 300_000L) { ++stamp }
     val first = reserve("room", "alice", 1, 1000)
     assertFalse(first.privately)
     assertFalse(reserve("room", "bob", 2, 61000).privately)
@@ -45,6 +45,35 @@ class GatewayStoreTest {
     assertTrue(reserve("room", "alice", 13, 700000).privately)
   }
 
+  @Test fun `directory allowance honors shorter longer and maximum configurable windows`() {
+    var invocation = 0L
+    var timestamp = 1000L
+    listOf(60_000L, 600_000L, 86_400_000L).forEach { window ->
+      fun reserve(aci: String, now: Long) =
+        GatewayStore(db).reserveGroupReply("room-$window", aci, ++invocation, now, window) { ++timestamp }
+      assertFalse(reserve("alice", 1000).privately)
+      assertFalse(reserve("bob", 2000).privately)
+      assertTrue(reserve("charlie", 1000 + window - 1).privately)
+      assertFalse(reserve("charlie", 1000 + window).privately)
+      assertTrue(reserve("alice", 2000 + window - 1).privately)
+      assertFalse(reserve("bob", 2000 + window).privately)
+    }
+  }
+
+  @Test fun `zero disables the directory limit without rerouting existing invocations`() {
+    var timestamp = 1000L
+    fun reserve(aci: String, id: Long, window: Long) =
+      store.reserveGroupReply("room", aci, id, 1000, window) { ++timestamp }
+    assertFalse(reserve("alice", 1, 300_000).privately)
+    assertFalse(reserve("bob", 2, 300_000).privately)
+    val privateDelivery = reserve("charlie", 3, 300_000)
+    assertTrue(privateDelivery.privately)
+    assertEquals(privateDelivery, reserve("charlie", 3, 0))
+    assertFalse(reserve("charlie", 4, 0).privately)
+    assertFalse(reserve("alice", 5, 0).privately)
+    assertFalse(reserve("bob", 6, 0).privately)
+  }
+
   @Test fun `version two upgrade adds directory routing without changing existing reviews or audiences`() {
     val request = intake()
     store.setAudience(100, "metadata")
@@ -52,7 +81,7 @@ class GatewayStoreTest {
     GatewayStore.upgradeSchema(db, 2, 3)
     assertEquals(request.id, store.requests().single().id)
     assertEquals("metadata", store.audience(100))
-    assertFalse(store.reserveGroupReply("room", "alice", 1, 1000) { 100L }.privately)
+    assertFalse(store.reserveGroupReply("room", "alice", 1, 1000, 300_000L) { 100L }.privately)
   }
 
   @Test fun `version one can upgrade directly to the current schema`() {
@@ -63,7 +92,7 @@ class GatewayStoreTest {
     assertEquals(request.id, store.requests().single().id)
     store.setAudience(100, "metadata")
     assertEquals("metadata", store.audience(100))
-    assertFalse(store.reserveGroupReply("room", "alice", 1, 1000) { 100L }.privately)
+    assertFalse(store.reserveGroupReply("room", "alice", 1, 1000, 300_000L) { 100L }.privately)
   }
 
   @Test fun `approval and denial claims have only one winner`() {

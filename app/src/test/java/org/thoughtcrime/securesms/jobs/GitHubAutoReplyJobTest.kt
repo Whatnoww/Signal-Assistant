@@ -668,6 +668,41 @@ class GitHubAutoReplyJobTest {
   }
 
   @Test
+  fun `global XML directory cooldown applies to every group`() {
+    directoryCommands(defaults = "<groupreplycooldownminutes>10</groupreplycooldownminutes>")
+    val alice = recipients.createRecipient("Alice", profileSharing = false)
+    val bob = recipients.createRecipient("Bob", profileSharing = false)
+    val charlie = recipients.createRecipient("Charlie", profileSharing = false)
+    val groups = listOf(recipients.createGroup(alice, bob, charlie), recipients.createGroup(alice, bob, charlie))
+    val store = org.thoughtcrime.securesms.gateway.GatewayStore(gatewayDb)
+    val sixMinutesAgo = System.currentTimeMillis() - 360_000L
+    var invocation = Long.MAX_VALUE
+    var timestamp = sixMinutesAgo
+    groups.forEach { group ->
+      listOf(alice, bob).forEach { sender ->
+        assertFalse(store.reserveGroupReply(group.groupId.toString(), Recipient.resolved(sender).requireAci().toString(), invocation--, sixMinutesAgo, 600_000L) { ++timestamp }.privately)
+      }
+      runJob(insertRequest(charlie, group.groupId, "!groups"))
+      assertEquals(listOf(charlie, group.recipientId), sentMessages.takeLast(2).map { it.threadRecipient.id })
+      assertEquals(listOf("Group Chats", "Sent privately"), sentMessages.takeLast(2).map { it.body })
+    }
+    assertEquals(4, sentMessages.size)
+  }
+
+  @Test
+  fun `zero global XML directory cooldown keeps all responses public`() {
+    directoryCommands(defaults = "<groupreplycooldownminutes>0</groupreplycooldownminutes>")
+    val alice = recipients.createRecipient("Alice", profileSharing = false)
+    val bob = recipients.createRecipient("Bob", profileSharing = false)
+    val group = recipients.createGroup(alice, bob)
+    listOf(alice, bob, alice, bob).forEachIndexed { index, sender ->
+      runJob(insertRequest(sender, group.groupId, "!groups", 1000L + index))
+    }
+    assertEquals(4, sentMessages.size)
+    assertTrue(sentMessages.all { it.threadRecipient.id == group.recipientId && it.body == "Group Chats" })
+  }
+
+  @Test
   fun `private directory refresh edits only the DM after serialization without accepting the sender`() {
     val jobs = directoryCommands(refresh = true)
     val sender = recipients.createRecipient("Unknown sender", profileSharing = false)
@@ -725,10 +760,10 @@ class GitHubAutoReplyJobTest {
     assertTrue(sentMessages.all { it.threadRecipient.id == group.recipientId })
   }
 
-  private fun directoryCommands(refresh: Boolean = false): MutableList<Job> {
+  private fun directoryCommands(refresh: Boolean = false, defaults: String = ""): MutableList<Job> {
     val context = RuntimeEnvironment.getApplication()
     context.getDatabasePath(org.thoughtcrime.securesms.gateway.GatewayDatabase.NAME).apply { parentFile!!.mkdirs(); createNewFile() }
-    val xml = """<commands><gateway><defaults/></gateway>
+    val xml = """<commands><gateway><defaults>$defaults</defaults></gateway>
       <command><triggers><trigger>!groups</trigger><trigger>!group</trigger><trigger>!links</trigger></triggers>
       <response><groups view="categories"><category name="Tech"><group><groupid>0</groupid><description>Example</description><link>https://signal.group/#example</link></group></category></groups></response></command>
       <command><triggers><trigger>!other</trigger></triggers><response><text>Other</text></response></command></commands>"""
