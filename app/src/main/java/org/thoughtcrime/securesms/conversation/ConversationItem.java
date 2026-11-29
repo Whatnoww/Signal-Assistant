@@ -80,6 +80,7 @@ import org.signal.core.util.eventbus.EventBus;
 import org.signal.core.util.eventbus.RestartableSubscription;
 import org.signal.core.util.eventbus.ThreadMode;
 import org.signal.core.util.logging.Log;
+import org.signal.remoteconfig.RemoteConfig;
 import org.signal.ringrtc.CallLinkRootKey;
 import org.thoughtcrime.securesms.BindableConversationItem;
 import org.thoughtcrime.securesms.R;
@@ -116,7 +117,6 @@ import org.thoughtcrime.securesms.conversation.v2.items.SenderNameWithLabelView;
 import org.thoughtcrime.securesms.conversation.v2.items.V2ConversationItemUtils;
 import org.thoughtcrime.securesms.database.AttachmentTable;
 import org.thoughtcrime.securesms.database.MediaTable;
-import org.thoughtcrime.securesms.database.model.InMemoryMessageRecord;
 import org.thoughtcrime.securesms.database.model.MessageRecord;
 import org.thoughtcrime.securesms.database.model.MmsMessageRecord;
 import org.thoughtcrime.securesms.database.model.Quote;
@@ -129,7 +129,6 @@ import org.thoughtcrime.securesms.keyvalue.SignalStore;
 import org.thoughtcrime.securesms.linkpreview.LinkPreview;
 import org.thoughtcrime.securesms.mediapreview.MediaIntentFactory;
 import org.thoughtcrime.securesms.mediapreview.MediaPreviewCache;
-import org.thoughtcrime.securesms.mediapreview.MediaPreviewFragment;
 import org.thoughtcrime.securesms.mms.ImageSlide;
 import org.thoughtcrime.securesms.mms.PartAuthority;
 import org.thoughtcrime.securesms.mms.Slide;
@@ -153,12 +152,12 @@ import org.thoughtcrime.securesms.util.MessageRecordUtil;
 import org.thoughtcrime.securesms.util.PlaceholderURLSpan;
 import org.thoughtcrime.securesms.util.Projection;
 import org.thoughtcrime.securesms.util.ProjectionList;
-import org.thoughtcrime.securesms.util.RemoteConfig;
 import org.thoughtcrime.securesms.util.SearchUtil;
 import org.signal.core.ui.util.SpanUtil;
 import org.thoughtcrime.securesms.util.UrlClickHandler;
 import org.thoughtcrime.securesms.util.VibrateUtil;
 import org.signal.core.ui.util.ViewUtil;
+import org.thoughtcrime.securesms.util.views.CachedStubInflater;
 import org.thoughtcrime.securesms.util.views.NullableStub;
 import org.thoughtcrime.securesms.video.inline.InlineVideoCell;
 import org.thoughtcrime.securesms.video.inline.InlineVideoHost;
@@ -361,13 +360,13 @@ public final class ConversationItem extends RelativeLayout implements BindableCo
     this.contactPhoto              = findViewById(R.id.contact_photo);
     this.contactPhotoHolder        = findViewById(R.id.contact_photo_container);
     this.bodyBubble                = findViewById(R.id.body_bubble);
-    this.mediaThumbnailStub        = new NullableStub<>(findViewById(R.id.image_view_stub));
-    this.audioViewStub             = new Stub<>(findViewById(R.id.audio_view_stub));
-    this.documentViewStub          = new Stub<>(findViewById(R.id.document_view_stub));
-    this.sharedContactStub         = new Stub<>(findViewById(R.id.shared_contact_view_stub));
-    this.linkPreviewStub           = new Stub<>(findViewById(R.id.link_preview_stub));
-    this.stickerStub               = new Stub<>(findViewById(R.id.sticker_view_stub));
-    this.revealableStub            = new Stub<>(findViewById(R.id.revealable_view_stub));
+    this.mediaThumbnailStub        = new NullableStub<>(findViewById(R.id.image_view_stub), CachedStubInflater.INSTANCE);
+    this.audioViewStub             = new Stub<>(findViewById(R.id.audio_view_stub), CachedStubInflater.INSTANCE);
+    this.documentViewStub          = new Stub<>(findViewById(R.id.document_view_stub), CachedStubInflater.INSTANCE);
+    this.sharedContactStub         = new Stub<>(findViewById(R.id.shared_contact_view_stub), CachedStubInflater.INSTANCE);
+    this.linkPreviewStub           = new Stub<>(findViewById(R.id.link_preview_stub), CachedStubInflater.INSTANCE);
+    this.stickerStub               = new Stub<>(findViewById(R.id.sticker_view_stub), CachedStubInflater.INSTANCE);
+    this.revealableStub            = new Stub<>(findViewById(R.id.revealable_view_stub), CachedStubInflater.INSTANCE);
     this.linkPreviewActionStub     = ViewUtil.findStubById(this, R.id.conversation_item_link_preview_action);
     this.callToActionStub          = ViewUtil.findStubById(this, R.id.conversation_item_call_to_action_stub);
     this.quoteView                 = findViewById(R.id.quote_view);
@@ -377,9 +376,9 @@ public final class ConversationItem extends RelativeLayout implements BindableCo
     this.badgeImageView            = findViewById(R.id.badge);
     this.storyReactionLabelWrapper = findViewById(R.id.story_reacted_label_holder);
     this.storyReactionLabel        = findViewById(R.id.story_reacted_label);
-    this.giftViewStub              = new Stub<>(findViewById(R.id.gift_view_stub));
+    this.giftViewStub              = new Stub<>(findViewById(R.id.gift_view_stub), CachedStubInflater.INSTANCE);
     this.quotedIndicator           = findViewById(R.id.quoted_indicator);
-    this.paymentViewStub           = new Stub<>(findViewById(R.id.payment_view_stub));
+    this.paymentViewStub           = new Stub<>(findViewById(R.id.payment_view_stub), CachedStubInflater.INSTANCE);
     this.scheduledIndicator        = findViewById(R.id.scheduled_indicator);
     this.pollView                  = new Stub<>(findViewById(R.id.poll));
     this.goToPinnedIndicator       = findViewById(R.id.go_to_pinned_indicator);
@@ -415,9 +414,10 @@ public final class ConversationItem extends RelativeLayout implements BindableCo
 
     conversationRecipient = conversationRecipient.resolve();
 
-    // Rebinding the same message keeps its ended playback.
+    // Rebinding the same message keeps its ended playback and pending video launch.
     if (messageRecord == null || messageRecord.getId() != conversationMessage.getMessageRecord().getId()) {
       inlinePlaybackEnded = false;
+      playVideoClickListener.cleanup();
     }
 
     this.conversationMessage   = conversationMessage;
@@ -543,6 +543,7 @@ public final class ConversationItem extends RelativeLayout implements BindableCo
   @Override
   protected void onDetachedFromWindow() {
     ConversationSwipeAnimationHelper.update(this, 0f, 1f);
+    playVideoClickListener.cleanup();
     unbind();
     super.onDetachedFromWindow();
   }
@@ -616,7 +617,7 @@ public final class ConversationItem extends RelativeLayout implements BindableCo
         bodyText.getLastLineWidth() > 0)
     {
       View dateView           = footer.getDateView();
-      int  footerWidth        = footer.getReservedWidth();
+      int  footerWidth        = footer.getMeasuredWidth();
       int  availableWidth     = getAvailableMessageBubbleWidth(bodyText);
       int  collapsedTopMargin = -1 * (dateView.getMeasuredHeight() + ViewUtil.dpToPx(4));
 
@@ -691,7 +692,7 @@ public final class ConversationItem extends RelativeLayout implements BindableCo
         boolean lineWidthChangedSlightly = Math.abs(currentLineWidth - lastFooterDecisionLineWidth) <= FOOTER_POSITION_THRESHOLD;
 
         if (lineWidthChangedSlightly && lastFooterWasCollapsed) {
-          int currentRequiredSpace = currentLineWidth + TEXT_FOOTER_SPACING + footer.getReservedWidth();
+          int currentRequiredSpace = currentLineWidth + TEXT_FOOTER_SPACING + footer.getMeasuredWidth();
           if (currentRequiredSpace - FOOTER_POSITION_THRESHOLD <= bodyText.getMeasuredWidth()) {
             shouldRevert = false;
           }
@@ -1171,7 +1172,7 @@ public final class ConversationItem extends RelativeLayout implements BindableCo
   }
 
   private boolean hasLinkPreview(MessageRecord messageRecord) {
-    return MessageRecordUtil.hasLinkPreview(messageRecord);
+    return MessageRecordUtil.shouldDisplayLinkPreview(messageRecord);
   }
 
   private boolean hasBigImageLinkPreview(MessageRecord messageRecord) {
@@ -1212,26 +1213,7 @@ public final class ConversationItem extends RelativeLayout implements BindableCo
     bodyText.setOverflowText(null);
     bodyText.setMaxLength(-1);
 
-    if (messageRecord instanceof InMemoryMessageRecord.DeletedMessageTombstone) {
-      String          deletedMessage = context.getString(R.string.ConversationItem_delete_for_everyone_question);
-      SpannableString italics        = new SpannableString(deletedMessage);
-      italics.setSpan(new StyleSpan(android.graphics.Typeface.ITALIC), 0, deletedMessage.length(), Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
-      int textColor = hasWallpaper ? colorizer.getOutgoingDeleteTextColor(context)
-                                   : ContextCompat.getColor(context, R.color.signal_text_primary);
-      italics.setSpan(new ForegroundColorSpan(textColor),
-                      0,
-                      deletedMessage.length(),
-                      Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-
-      bodyText.setText(italics);
-      bodyText.setVisibility(View.VISIBLE);
-      bodyText.setOverflowText(null);
-      bodyText.setOnClickListener(v -> {
-        if (eventListener != null) {
-          eventListener.onInMemoryMessageClicked((InMemoryMessageRecord) messageRecord);
-        }
-      });
-    } else if (conversationMessage.getDeletedByRecipient() != null) {
+    if (conversationMessage.getDeletedByRecipient() != null) {
       bodyText.setText(getDeletedMessageText(conversationMessage, hasWallpaper));
       bodyText.setVisibility(View.VISIBLE);
       bodyText.setOverflowText(null);
@@ -2991,7 +2973,7 @@ public final class ConversationItem extends RelativeLayout implements BindableCo
         performClick();
       } else if ((!canPlayContent || inlinePlaybackEnded) && mediaItem != null && eventListener != null) {
         eventListener.onPlayInlineContent(conversationMessage);
-      } else if (MediaPreviewFragment.isContentTypeSupported(slide.getContentType()) && slide.getDisplayUri() != null) {
+      } else if (MediaUtil.isImageOrVideoType(slide.getContentType()) && slide.getDisplayUri() != null) {
         AttachmentDownloadJob.downloadAttachmentIfNeeded((DatabaseAttachment) slide.asAttachment());
         launchMediaPreview(v, slide);
       } else if (slide.getUri() != null) {

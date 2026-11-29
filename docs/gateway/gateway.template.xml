@@ -7,6 +7,7 @@
     <paused>0</paused>
     <defaults>
       <spamtext>Please tell us briefly why you would like to join this group.</spamtext>
+      <minresponsechars>20</minresponsechars>
       <reminderhours>72</reminderhours>
       <removalhours>96</removalhours>
       <admissionhours>96</admissionhours>
@@ -20,12 +21,14 @@
       <message id="error"><text>Gateway: {safe_reason}</text></message>
       <message id="permission_error"><text>{applicant}: the required current administrator permission is unavailable. The request remains open for manual action or a later authorized attempt.</text></message>
       <message id="spam_reminder"><text>{applicant}: please answer the question for {source_name} before the screening period ends.</text></message>
+      <message id="waiting_for_review"><text>{applicant}: thank you for answering the question for {source_name}. Please wait while the group administrators evaluate your request.</text></message>
+      <message id="response_too_short"><text>{applicant}: please answer the spam question for {source_name} using at least {min_response_chars} non-whitespace characters. A yes or no answer is not enough.<br/><br/>{spamtext}</text></message>
       <message id="timeout"><text>{applicant}<br/>Group: {source_name}<br/>Screening expired.<br/>Result: {confirmed_action}</text></message>
       <message id="blocklist_rejection"><text>{applicant}<br/>Group: {source_name}<br/>Reason: ACI-Blocklist<br/>Result: {confirmed_action}</text></message>
       <message id="approval"><text>{applicant}<br/>Group: {source_name}<br/>Result: Approved</text></message>
       <message id="denial"><text>{applicant}<br/>Group: {source_name}<br/>Result: Denied</text></message>
       <message id="manual_finish"><text>{applicant}<br/>Group: {source_name}<br/>Gateway review finished following a departure from this room. Any remaining source-group action is left to its administrators.</text></message>
-      <message id="administrator_notification"><text>{admins}<br/>{applicant} has completed Gateway screening.<br/><br/>Requested groups:<br/>{requested_groups}<br/><br/>Known memberships in configured groups:<br/>{known_memberships}<br/><br/>{decision_commands}</text></message>
+      <message id="administrator_notification"><text>{admins}<br/>{applicant} has submitted a qualifying response to the Gateway screening question. Please evaluate the answer before approving.<br/><br/>Requested groups:<br/>{requested_groups}<br/><br/>Known memberships in configured groups:<br/>{known_memberships}<br/><br/>{decision_commands}</text></message>
       <message id="dm_status"><text>{operation_status}</text></message>
       <message id="groupid"><text>{group_name}<br/><br/>Group ID:<br/>{group_id}</text></message>
       <message id="dm_delivery_failure"><text>The private response could not be sent.</text></message>
@@ -39,8 +42,8 @@
       <section scope="public"><text>Use !groups to browse configured public groups.</text></section>
       <section scope="group-admin"><text>!groupid — receive this group's ID privately.</text></section>
       <section scope="group-scan"><text>!scan — check this group's members against the ACI-Blocklist.</text></section>
-      <section scope="source-admin"><text>Gateway source controls (results by DM):<br/>!gateway<br/>!gateway enable / disable<br/>!gateway group &lt;groupID&gt;<br/>!gateway admin enable / disable<br/>!gateway mentionadmins enable / disable<br/>!gateway spamtext &lt;text&gt;<br/>!gateway reminder &lt;hours|default&gt;<br/>!gateway removal &lt;hours|default&gt;</text></section>
-      <section scope="gateway-admin"><text>Gateway room controls:<br/>!gateway deletemedia enable<br/>!gateway deletemedia disable<br/>!gateway admit &lt;review-id&gt; — override a Gateway room ban and start screening using the review ID in its notice. Requires administration of both the source group and Gateway room; the ACI-Blocklist still applies.</text></section>
+      <section scope="source-admin"><text>Gateway source controls (results by DM):<br/>!gateway<br/>!gateway enable / disable<br/>!gateway group &lt;groupID&gt;<br/>!gateway admin enable / disable<br/>!gateway mentionadmins enable / disable<br/>!gateway spamtext &lt;text&gt;<br/>!gateway minresponsechars &lt;characters|default&gt;<br/>!gateway reminder &lt;hours|default&gt;<br/>!gateway removal &lt;hours|default&gt;</text></section>
+      <section scope="gateway-admin"><text>Gateway room controls:<br/>!gateway deletemedia enable<br/>!gateway deletemedia disable<br/>!gateway isolateusers enable / disable — delete applicant messages from other non-admin members after delivery; messages may be visible before deletion.<br/>!gateway admit &lt;review-id&gt; — override a Gateway room ban and start screening using the review ID in its notice. Requires administration of both the source group and Gateway room; the ACI-Blocklist still applies.</text></section>
       <section scope="review-admin"><text>For requests to groups you administer, select the applicant with a native Signal mention. You may approve before the applicant answers.</text></section>
       <section scope="review-approve"><text>!approve @user [number]</text></section>
       <section scope="review-deny"><text>!deny @user [number]</text></section>
@@ -63,6 +66,7 @@
           <groupid>__signal_group__v2__!REPLACE_WITH_GATEWAY_ID_HEX</groupid>
           <admin>0</admin>
           <deletemedia>0</deletemedia>
+          <isolateusers>0</isolateusers>
           <mentionadmins>0</mentionadmins>
           <throttle>0</throttle>
         </gateway>
@@ -87,9 +91,10 @@
           <admin>0</admin>
           <spamtext>Please tell us briefly why you would like to join this group.</spamtext>
           <deletemedia>0</deletemedia>
+          <isolateusers>0</isolateusers>
           <mentionadmins>1</mentionadmins>
           <throttle>0</throttle>
-          <!-- Optional overrides: reminderhours, removalhours, admissionhours. Omit to use defaults. -->
+          <!-- Optional overrides: reminderhours, removalhours, admissionhours, minresponsechars. Omit to use defaults. -->
         </gateway>
       </group>
     </category>
@@ -107,6 +112,7 @@
           <groupid>__signal_group__v2__!REPLACE_WITH_GATEWAY_ID_HEX</groupid>
           <admin>0</admin>
           <deletemedia>0</deletemedia>
+          <isolateusers>0</isolateusers>
           <mentionadmins>1</mentionadmins>
           <throttle>0</throttle>
         </gateway>

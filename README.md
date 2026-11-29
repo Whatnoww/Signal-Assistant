@@ -21,7 +21,9 @@ source groups can share one lobby. A source can also use itself as the lobby,
 with the different admission behavior explained below.
 
 Applicants are identified by ACI. A normal text answer, including a reply quoting
-another message, completes screening for the outstanding questions in that lobby.
+another message, completes screening only for outstanding questions whose minimum
+answer length it meets. Applicants are asked to wait while administrators evaluate
+their request. The answer is not automatically judged for correctness.
 Relevant source administrators can then approve or deny. They can also decide
 **before the applicant answers**. Passing screening never automatically approves
 a source-group request.
@@ -46,6 +48,7 @@ if `!gateway` says it is not configured, ask an Assistant owner to register it.
    !gateway admin enable
    !gateway mentionadmins enable
    !gateway spamtext Please tell us why you would like to join.
+   !gateway minresponsechars 20
    !gateway enable
    ```
 
@@ -53,8 +56,10 @@ if `!gateway` says it is not configured, ask an Assistant owner to register it.
    and settings privately.
 
 Applicants will be added to the Gateway room and asked your question. After
-they answer, source administrators can use the displayed `!approve` or `!deny`
-commands in that room. Select the applicant with a native Signal mention and
+they submit a qualifying answer, they receive a waiting message. Only the relevant
+source administrators who are members of that room receive the completion notice,
+known memberships and `!approve` / `!deny` commands. These notices remain private
+to those administrators even when `mentionadmins` is disabled. Select the applicant with a native Signal mention and
 include the displayed request number when needed.
 
 If a previous removal blocks admission, use `!gateway admit <review-id>` in the
@@ -135,6 +140,8 @@ the template's explicit values are not automatically supplied to existing groups
 | `groupid` | No implicit destination | Persistent lobby's Group V2 ID. Several sources may share it. |
 | `admin` | Off (`0`) | Allow Gateway to change membership/requests in this source, subject to actual Signal permissions. |
 | `spamtext` | Inherit universal question when omitted | Source-specific question. The bot prepends a native applicant mention. |
+| `minresponsechars` | Inherit universal value | Minimum non-whitespace Unicode characters in an answer, 0–4096. Zero disables the length check. |
+| `isolateusers` | Off (`0`) | Room policy: delete active applicants’ messages from other non-admin members after delivery, retaining the author’s, Assistant’s and administrators’ copies. |
 | `deletemedia` | Off (`0`) | Delete active applicants' media in **this group's role as a lobby**. The destination room's value governs a shared lobby. |
 | `mentionadmins` | Off when omitted; source template explicitly sets `1` | Mention this source's administrators after a qualifying applicant answer. |
 | `throttle` | Off (`0`) | Owner-controlled silent pause of all Gateway functionality for this group. This also pauses sources using a throttled lobby. |
@@ -189,12 +196,14 @@ acknowledgement.
 | `!gateway group <groupID>` | Set the lobby. Resolve active reviews before changing the destination. |
 | `!gateway admin enable` / `!gateway admin disable` | Allow/disallow source membership actions. Disable same-group screening before turning these actions off. |
 | `!gateway mentionadmins enable` / `!gateway mentionadmins disable` | Enable/disable this source's post-answer administrator mentions. |
+| `!gateway minresponsechars <characters>` / `!gateway minresponsechars default` | Require 0–4096 non-whitespace characters, or inherit the universal default. Short answers repeat the question without extending the deadline. |
 | `!gateway spamtext <text>` | Set this source's question. Multiline text is supported. Remove its XML override to inherit the universal question; there is no spamtext-reset command. |
 | `!gateway reminder <hours>` / `!gateway reminder default` | Set a source reminder override, or remove it to inherit the universal value. |
 | `!gateway removal <hours>` / `!gateway removal default` | Set a source expiration override, or remove it to inherit the universal value. |
 
 | Lobby command | Who may use it / effect |
 | --- | --- |
+| `!gateway isolateusers enable` / `!gateway isolateusers disable` | Current **lobby** administrators, in the lobby. Applies to active applicants from all sources using that room; preserves room and corresponding source administrators’ copies. |
 | `!gateway deletemedia enable` / `!gateway deletemedia disable` | Current **lobby** administrators, in the lobby. Applies to active applicants from all sources using that room. Source administration alone does not grant this room permission. |
 | `!approve @user` / `!approve @user <number>` | A current administrator of the selected **source**, in its lobby. Requires source `admin=1`; may be used before the applicant answers. |
 | `!deny @user` / `!deny @user <number>` | Same source authorization as approval. Denies only the selected request. |
@@ -228,6 +237,7 @@ omitted from an existing `<defaults>` section:
 | Universal XML path, relative to `<commands><gateway>` | Initial value | Behavior |
 | --- | --- | --- |
 | `paused` | `0` | Global emergency pause state; the owner's all-command controls update it. |
+| `defaults/minresponsechars` | Template: `20`; omitted: `0` | Minimum answer length inherited by sources. Counts Unicode code points excluding whitespace, controls and invisible formatting. |
 | `defaults/spamtext` | Template: `Please tell us briefly why you would like to join this group.` | Question inherited by sources without an override. If omitted, the built-in fallback is `Please tell us briefly why you would like to join.` |
 | `defaults/reminderhours` | `72` | Reminder after a successfully sent question remains unanswered. |
 | `defaults/removalhours` | `96` | Expiration after a successfully sent question remains unanswered. |
@@ -262,7 +272,7 @@ and cooldown values. Keep placeholders when customizing wording. Available IDs:
 
 - Greetings/status: `greeting`, `status`, `gateway_status`, `dm_status`, `groupid`.
 - Errors: `error`, `permission_error`, `dm_delivery_failure`.
-- Screening/audit: `spam_reminder`, `timeout`, `blocklist_rejection`, `approval`,
+- Screening/audit: `waiting_for_review`, `response_too_short`, `spam_reminder`, `timeout`, `blocklist_rejection`, `approval`,
   `denial`, `manual_finish`, `administrator_notification`.
 - Scans: `scan`, `scan_cooldown`, `scan_wait`, `scan_ready`, `scan_no_groups`.
 
@@ -346,6 +356,25 @@ edits, commands, empty messages and quoted-only content do not pass screening.
 A plain URL without native preview metadata remains text. Deletion is subject
 to current Signal permissions and its deletion window; it is best effort.
 Signal's long-text transport attachment is treated as text rather than media.
+
+With `isolateusers` enabled in the lobby, Assistant sends an admin delete for
+each active applicant's message only to other non-admin members. The author,
+Assistant (including linked devices), room admins and source admins retain their
+copies. The queued recipient list cannot grow, and current admin roles and policy
+are checked again before each attempt. Existing `deletemedia` takes precedence
+for attachments and previews: those are still deleted for everyone.
+
+This is moderation after delivery, not a private conversation: other members may
+see the original or notification before deletion, retain screenshots, or use a
+client that ignores deletes. It does not prevent direct messages between members.
+Use separate rooms or private messaging when confidentiality is required.
+
+The new responses can be customized in XML. `response_too_short` supports
+`{min_response_chars}`, `{response_chars}` and `{spamtext}`, as well as
+`{applicant}` and `{source_name}`. Both new responses have built-in fallback
+text for existing configurations. Short-answer reminders are limited to once
+per source every 30 seconds; individual short messages are never combined to
+reach the minimum.
 
 Gateway keeps current workflow/timer state in its separate encrypted database,
 and the room chat supplies the human audit trail. Completed tracking is pruned

@@ -2,7 +2,6 @@
 <resources>
   <string name="preferences_chats__backups">Резервні копії</string>
   <string name="preferences_chats__chat_backups">Резервні копії чатів</string>
-  <string name="preferences_storage__none">Без обмежень</string>
   <!--arrays.xml-->
   <string name="arrays__import_export_orig">Імпорт / експорт</string>
   <string name="arrays__enabled">Увімкнено</string>

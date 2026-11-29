@@ -98,7 +98,7 @@ object GatewayRuntime {
     val request = store.request(outgoing.first)
     val source = request?.let { config?.groups?.get(it.source) }
     val stopped = outgoing.second == "cancelled-review" || paused(context) || request != null && (source == null || config?.isPaused(source) == true || source.destination != request.room ||
-      (!request.active || request.data.optBoolean("departed")) && outgoing.second in setOf("spam", "spam_reminder", "administrator_notification"))
+      (!request.active || request.data.optBoolean("departed")) && outgoing.second in setOf("spam", "spam_reminder", "administrator_notification", "waiting_for_review", "response_too_short"))
     if (!stopped) return true
     store.transaction {
       val invocation = store.outgoingInvocation(timestamp)
@@ -238,7 +238,7 @@ object GatewayRuntime {
     }
     if (messageId != 0L) {
       val message = SignalDatabase.messages.getMessageRecordOrNull(messageId)?.withAttachments() ?: return
-      if (message.isOutgoing || message.isRemoteDelete || message.isEditMessage || message.fromRecipient.isSelf || message.fromRecipient.isBlocked) return
+      if (message.isOutgoing || message.isRemoteDelete || message.fromRecipient.isSelf || message.fromRecipient.isBlocked) return
       val recipient = SignalDatabase.threads.getRecipientForThreadId(message.threadId) ?: return
       val room = recipient.groupId.orElse(null)?.toString() ?: return
       val aci = message.fromRecipient.aci.orElse(null)?.toString() ?: return
@@ -252,17 +252,20 @@ object GatewayRuntime {
       val mms = message as? org.thoughtcrime.securesms.database.model.MmsMessageRecord
       // Link-preview thumbnails are stored separately from the message's slide deck.
       val media = mms?.linkPreviews?.isNotEmpty() == true || mms?.slideDeck?.slides?.any { !org.thoughtcrime.securesms.util.MediaUtil.isLongTextType(it.contentType) } == true
+      if (!media || config.groups[room]?.deleteMedia != true) {
+        org.thoughtcrime.securesms.jobs.GatewayIsolationDeleteJob.create(context, message.id)?.let(AppDependencies.jobManager::add)
+      }
       if (media) {
         if (config.groups[room]?.deleteMedia == true && platform.group(room, true).botAdmin && MessageConstraintsUtil.isValidAdminDeleteSend(listOf(message), platform.now(), true)) {
           AdminDeleteSendJob.create(message.id, emptyList())?.let { store.trackMediaDelete(message.id); AppDependencies.jobManager.add(it) }
         }
-      } else if (message.body.isNotBlank() && message.body.trimStart().first() !in "!#" && mms?.hasSharedContact() != true && mms?.hasPoll() != true &&
+      } else if (!message.isEditMessage && message.body.isNotBlank() && message.body.trimStart().first() !in "!#" && mms?.hasSharedContact() != true && mms?.hasPoll() != true &&
         mms?.hasSticker() != true && mms?.hasGiftBadge() != true && !message.isPaymentNotification && !message.isPaymentTombstone &&
         !message.isUpdate) {
         // A reply may quote any message. Only the applicant's own body counts;
         // quoted text/attachments are separate from the body and media checked above.
         // Compare local receive/send clocks, never applicant or server clock skew.
-        engine.answer(room, aci, message.id, message.dateReceived)
+        engine.answer(room, aci, message.id, message.dateReceived, message.body)
       }
       return
     }

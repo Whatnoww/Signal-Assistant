@@ -97,6 +97,11 @@ object EditMessageProcessor {
 
     if (insertResult != null) {
       batchCache.addDeliveryReceipt(senderRecipient.id, groupId, message.timestamp!!, MessageId(insertResult.messageId))
+      if (groupId != null && org.thoughtcrime.securesms.gateway.GatewayRuntime.observes(groupId.toString()) &&
+        !senderRecipient.isSelf && !senderRecipient.isBlocked && targetMessage.parentStoryId == null) {
+        // Edits remain ineligible as screening answers, but still need room moderation.
+        batchCache.addJob(org.thoughtcrime.securesms.jobs.GatewayWorkJob(insertResult.messageId, true, groupId.toString()))
+      }
 
       if (insertResult.needsThreadUpdate) {
         batchCache.addIncomingMessageInsertThreadUpdate(insertResult.threadId)
@@ -152,7 +157,6 @@ object EditMessageProcessor {
       serverTimeMillis = envelope.serverTimestamp!!,
       receivedTimeMillis = targetMessage.dateReceived,
       expiresIn = targetMessage.expiresIn,
-      isViewOnce = message.isViewOnce == true,
       isUnidentified = metadata.sealedSender,
       body = message.body,
       groupId = groupId,

@@ -2,7 +2,6 @@
 <resources>
   <string name="preferences_chats__backups">Резервне копије</string>
   <string name="preferences_chats__chat_backups">Резерве ћаскања</string>
-  <string name="preferences_storage__none">Неограничен</string>
   <string name="arrays__import_export_orig">Увоз/извоз</string>
   <string name="arrays__enabled">Укључено</string>
   <string name="arrays__disabled">Искључено</string>

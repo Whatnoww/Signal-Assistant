@@ -2,7 +2,6 @@
 <resources>
   <string name="preferences_chats__backups">Αντίγραφα ασφαλείας</string>
   <string name="preferences_chats__chat_backups">Αντίγραφα ασφαλείας συνομιλιών</string>
-  <string name="preferences_storage__none">Κανένα</string>
   <!--arrays.xml-->
   <string name="arrays__import_export_orig">Εισαγωγή / εξαγωγή</string>
   <string name="arrays__enabled">Ενεργοποιημένο</string>

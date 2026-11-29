@@ -2,7 +2,6 @@
 <resources>
   <string name="preferences_chats__backups">Atsarginės kopijos</string>
   <string name="preferences_chats__chat_backups">Pokalbių atsarginės kopijos</string>
-  <string name="preferences_storage__none">Nėra</string>
   <string name="arrays__import_export_orig">Importuoti / eksportuoti</string>
   <string name="arrays__enabled">Įjungta</string>
   <string name="arrays__disabled">Išjungta</string>

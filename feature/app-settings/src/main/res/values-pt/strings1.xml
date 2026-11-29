@@ -2,7 +2,6 @@
 <resources>
   <string name="preferences_chats__backups">Cópias de segurança</string>
   <string name="preferences_chats__chat_backups">Cópias de segurança dos chats</string>
-  <string name="preferences_storage__none">Ilimitado</string>
   <!--arrays.xml-->
   <string name="arrays__import_export_orig">Importar / Exportar</string>
   <string name="arrays__enabled">Ativada</string>

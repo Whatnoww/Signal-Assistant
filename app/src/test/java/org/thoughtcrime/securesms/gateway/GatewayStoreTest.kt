@@ -169,6 +169,23 @@ class GatewayStoreTest {
     assertEquals("manual", store.request(request.id)!!.data.getString("reason"))
   }
 
+  @Test fun `version one migration preserves reviews and separates audience from workflow kind`() {
+    val request = intake()
+    store.reserveOutgoing("review:0", request.id, "administrator_notification", 1234)
+    db.execSQL("DROP TABLE audience") // The remaining tables are the version-one schema.
+    GatewayStore.upgradeSchema(db, 1, 2)
+    val metadata = GatewayAudience(setOf("admin"), setOf("screening-review"), reviews = setOf(request.id)).encode()
+    store.setAudience(1234, metadata)
+    store.setAudience(1234, GatewayAudience(setOf("someone-else"), setOf("screening-review")).encode())
+    assertEquals(metadata, store.audience(1234))
+    assertEquals(request.id to "administrator_notification", store.outgoingRequest(1234))
+    store.finish(request, "approved")
+    store.compactFinished(store.request(request.id)!!)
+    store.prune(store.request(request.id)!!, true, true, true)
+    store.forgetTimestamp(1234)
+    assertEquals(metadata, store.audience(1234))
+  }
+
   @Test fun `finishing one review preserves shared notifications while cancelling its own pending prompt`() {
     val first = intake()
     val second = store.intake(source.copy(id = "second"), "applicant", 1, GatewayDefaults(), 1000)

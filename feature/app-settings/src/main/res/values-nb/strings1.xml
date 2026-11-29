@@ -2,7 +2,6 @@
 <resources>
   <string name="preferences_chats__backups">Sikkerhetskopiering</string>
   <string name="preferences_chats__chat_backups">Sikkerhetskopi av samtaler</string>
-  <string name="preferences_storage__none">Ingen</string>
   <string name="arrays__import_export_orig">Importer / eksporter</string>
   <string name="arrays__enabled">Slått på</string>
   <string name="arrays__disabled">Slått av</string>

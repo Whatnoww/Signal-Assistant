@@ -2,7 +2,6 @@
 <resources>
   <string name="preferences_chats__backups">ప్రత్యామ్నాయములు</string>
   <string name="preferences_chats__chat_backups">చాట్ బ్యాకప్‌లు</string>
-  <string name="preferences_storage__none">ఏదీ కాదు</string>
   <!-- arrays.xml -->
   <string name="arrays__import_export_orig">ఎగుమతి</string>
   <string name="arrays__enabled">చేతనం అయింది</string>

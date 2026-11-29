@@ -205,8 +205,7 @@ internal class GatewayEngine(private val store: GatewayStore, private val platfo
       }
       GatewayPhase.WAITING_FOR_DECISION -> {
         if (!request.data.optBoolean("notified")) {
-          val notification = platform.notify(listOf(request), request.data.getLong("replyId"))
-          store.save(request, request.transition { it.put("notified", true).put("notificationId", notification) })
+          notifyReviews(listOf(request), request.data.getLong("replyId"))
         }
       }
       GatewayPhase.APPROVING, GatewayPhase.DENYING -> performDecision(
@@ -243,7 +242,7 @@ internal class GatewayEngine(private val store: GatewayStore, private val platfo
     }
   }
 
-  fun answer(room: String, aci: String, messageId: Long, messageTime: Long) {
+  fun answer(room: String, aci: String, messageId: Long, messageTime: Long, body: String) {
     val config = platform.configuration(false) ?: return
     if (config.paused) return
     // Save a reply that races the native send receipt or the PROMPTING commit.
@@ -258,12 +257,44 @@ internal class GatewayEngine(private val store: GatewayStore, private val platfo
     val eligible = store.requests().filter { it.room == room && it.aci == aci && it.phase == GatewayPhase.WAITING_FOR_RESPONSE &&
       config.groups[it.source]?.let { source -> !config.isPaused(source) } == true }
     if (eligible.isEmpty()) return
-    val ids = store.satisfy(room, aci, messageId, messageTime, eligible.map { it.id }.toSet())
+    val characters = responseCharacters(body)
+    val timely = eligible.filter {
+      it.data.optLong("pausedAt") == 0L && it.data.optLong("responseAfter", it.data.getLong("promptAt")) <= messageTime &&
+        messageTime < it.data.getLong("promptAt") + it.data.getLong("removalMillis")
+    }
+    val (accepted, tooShort) = timely.partition { characters >= config.groups.getValue(it.source).minimumResponseChars(config.defaults) }
+    tooShort.forEach { request ->
+      // One reminder per message, at most once every 30 seconds per source.
+      // Keep the original screening deadline; retries cannot extend it.
+      val previous = request.data.optLong("shortResponseId")
+      if (previous == messageId || request.data.has("shortResponseAt") && platform.now() - request.data.getLong("shortResponseAt") < 30_000) return@forEach
+      val source = config.groups.getValue(request.source)
+      platform.send(request, "short-response:$messageId", "response_too_short", mapOf(
+        "spamtext" to (source.spamText ?: config.defaults.spamText),
+        "min_response_chars" to source.minimumResponseChars(config.defaults).toString(),
+        "response_chars" to characters.toString()
+      ), quoteId = request.data.getLong("promptId"))
+      store.save(request, request.transition { it.put("shortResponseId", messageId).put("shortResponseAt", platform.now()) })
+    }
+    val ids = store.satisfy(room, aci, messageId, messageTime, accepted.map { it.id }.toSet())
     val requests = ids.mapNotNull(store::request)
     if (requests.isNotEmpty()) {
-      val notification = platform.notify(requests, messageId)
-      requests.forEach { request -> store.save(request, request.transition { it.put("notified", true).put("notificationId", notification) }) }
+      requests.forEach { platform.schedule(it.id, platform.now()) }
+      notifyReviews(requests, messageId)
     }
+  }
+
+  private fun notifyReviews(requests: List<GatewayRequest>, messageId: Long) {
+    requests.forEach { platform.send(it, "waiting-for-review", "waiting_for_review") }
+    val notification = platform.notify(requests, messageId)
+    requests.forEach { request -> store.save(request, request.transition { it.put("notified", true).put("notificationId", notification) }) }
+  }
+
+  companion object {
+    /** Unicode code points, excluding whitespace, controls and invisible formatting. */
+    internal fun responseCharacters(body: String): Int = body.codePoints().filter {
+      !Character.isWhitespace(it) && !Character.isSpaceChar(it) && !Character.isISOControl(it) && Character.getType(it) != Character.FORMAT.toInt()
+    }.count().toInt()
   }
 
   fun admit(room: String, reviewId: Long, actor: String, receivedAt: Long = platform.now()): GatewayRequest {

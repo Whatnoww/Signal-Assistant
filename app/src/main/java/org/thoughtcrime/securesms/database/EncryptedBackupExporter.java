@@ -30,9 +30,9 @@ import org.signal.core.util.NoExternalStorageException;
 import org.signal.core.ui.util.StorageUtil;
 
 import org.thoughtcrime.securesms.crypto.AppAttachmentSecretStore;
-import org.thoughtcrime.securesms.crypto.DatabaseSecret;
-import org.thoughtcrime.securesms.crypto.DatabaseSecretProvider;
-import org.thoughtcrime.securesms.keyvalue.PlainTextKeyValueStore;
+import org.signal.storage.database.DatabaseSecret;
+import org.signal.storage.database.DatabaseSecretProvider;
+import org.signal.storage.keyvalue.PlainTextKeyValueStore;
 import org.thoughtcrime.securesms.keyvalue.SignalStore;
 import org.thoughtcrime.securesms.util.FileUtilsJW;
 
@@ -305,7 +305,7 @@ public class EncryptedBackupExporter {
     if (!exportDirectory.exists()) {
       exportDirectory.mkdir();
     }
-    writeStringToFile(new File(getExportDatabaseSecretFullName(context)), dbs.asString());
+    writeStringToFile(new File(getExportDatabaseSecretFullName(context)), dbs.asHex());
     writeStringToFile(new File(getExportAttachmentSecretFullName(context)), ats.serialize());
     writeStringToFile(new File(getExportLogSecretFullName(context)), Base64.encodeWithPadding(lgs));
     if (bks != null) { // Backupkey is optional
@@ -345,7 +345,7 @@ public class EncryptedBackupExporter {
         inputStreamReader.close();
         fIn.close();
 
-        dbs = new DatabaseSecret(encoded);
+        dbs = DatabaseSecret.fromHex(encoded);
       }
     } catch (IOException e) {
       Log.w(TAG, "getDatabaseSecretFromBackup file read failed: " + e.toString());

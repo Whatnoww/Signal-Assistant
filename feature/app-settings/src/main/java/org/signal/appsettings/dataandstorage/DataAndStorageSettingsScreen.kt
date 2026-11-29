@@ -14,6 +14,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.tooling.preview.PreviewWrapper
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import org.signal.appsettings.AppSettingsLazyColumn
 import org.signal.appsettings.R
 import org.signal.core.models.calls.CallDataMode
@@ -53,11 +54,18 @@ fun DataAndStorageSettingsScreen(
   onEvent: (DataAndStorageSettingsEvent) -> Unit,
   modifier: Modifier = Modifier
 ) {
+  LifecycleResumeEffect(Unit) {
+    onEvent(DataAndStorageSettingsEvent.ScreenResumed)
+    onPauseOrDispose {}
+  }
+
   Scaffolds.Settings(
     title = stringResource(R.string.preferences__data_and_storage),
     onNavigationClick = { onEvent(DataAndStorageSettingsEvent.NavigateBackClicked) },
     navigationIcon = SignalIcons.ArrowStart.imageVector,
-    modifier = modifier
+    navigationContentDescription = stringResource(CoreUiR.string.CloseButton__content_description),
+    modifier = modifier,
+    expandableTitle = true
   ) { paddingValues ->
     AppSettingsLazyColumn(
       scaffoldPadding = paddingValues,
@@ -151,9 +159,8 @@ fun DataAndStorageSettingsScreen(
 
       item {
         Rows.ToggleRow(
-          checked = state.isStayConnectedInBackgroundChecked,
+          checked = state.stayConnectedInBackground,
           text = stringResource(R.string.DataAndStorageSettingsFragment__stay_connected_in_background),
-          enabled = state.playServicesAvailable,
           onCheckChanged = { onEvent(DataAndStorageSettingsEvent.StayConnectedInBackgroundToggled(it)) },
           modifier = Modifier.testTag(DataAndStorageSettingsTestTags.ROW_STAY_CONNECTED)
         )
@@ -186,6 +193,17 @@ fun DataAndStorageSettingsScreen(
           confirm = stringResource(R.string.DataAndStorageSettingsFragment__enable),
           dismiss = stringResource(android.R.string.cancel),
           onConfirm = { onEvent(DataAndStorageSettingsEvent.StayConnectedInBackgroundConfirmed) },
+          onDeny = { onEvent(DataAndStorageSettingsEvent.DialogDismissed) },
+          onDismissRequest = { onEvent(DataAndStorageSettingsEvent.DialogDismissed) }
+        )
+      }
+      DataAndStorageSettingsState.Dialog.ConfirmDisableStayConnectedWithoutPush -> {
+        Dialogs.SimpleAlertDialog(
+          title = "",
+          body = stringResource(R.string.DataAndStorageSettingsFragment__play_services_are_not_available_on_this_device),
+          confirm = stringResource(R.string.DataAndStorageSettingsFragment__continue),
+          dismiss = stringResource(android.R.string.cancel),
+          onConfirm = { onEvent(DataAndStorageSettingsEvent.DisableStayConnectedInBackgroundConfirmed) },
           onDeny = { onEvent(DataAndStorageSettingsEvent.DialogDismissed) },
           onDismissRequest = { onEvent(DataAndStorageSettingsEvent.DialogDismissed) }
         )
@@ -276,7 +294,7 @@ private fun DataAndStorageSettingsScreenPreview() {
 @Composable
 private fun DataAndStorageSettingsScreenCalculatingPreview() {
   DataAndStorageSettingsScreen(
-    state = DataAndStorageSettingsState(playServicesAvailable = false),
+    state = DataAndStorageSettingsState(),
     onEvent = {}
   )
 }

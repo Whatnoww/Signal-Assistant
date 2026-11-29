@@ -2,7 +2,6 @@
 <resources>
   <string name="preferences_chats__backups">Babes-kopiak</string>
   <string name="preferences_chats__chat_backups">Txaten babeskopiak</string>
-  <string name="preferences_storage__none">Bat ere ez</string>
   <string name="arrays__import_export_orig">Inportatu / esportatu</string>
   <string name="arrays__enabled">Aktibatuta</string>
   <string name="arrays__disabled">Desaktibatua</string>

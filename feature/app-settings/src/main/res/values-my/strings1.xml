@@ -2,7 +2,6 @@
 <resources>
   <string name="preferences_chats__backups">အရန်သိမ်းဆည်းမှုများ</string>
   <string name="preferences_chats__chat_backups">ချက်(တ်) အရန်သိမ်းဆည်းမှုများ</string>
-  <string name="preferences_storage__none">ဘယ်ဟာမျှမဟုတ်သော</string>
   <string name="arrays__import_export_orig">တင်သွင်း / ပို့</string>
   <string name="arrays__enabled">လုပ်ဆောင်နိုင်သည်</string>
   <string name="arrays__disabled">မလုပ်ဆောင်နိုင်ပါ</string>

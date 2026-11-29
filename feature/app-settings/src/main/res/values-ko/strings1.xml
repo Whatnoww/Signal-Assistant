@@ -2,7 +2,6 @@
 <resources>
   <string name="preferences_chats__backups">백업</string>
   <string name="preferences_chats__chat_backups">대화 백업</string>
-  <string name="preferences_storage__none">없음</string>
   <string name="arrays__import_export_orig">가져오기 / 내보내기</string>
   <string name="arrays__enabled">활성화됨</string>
   <string name="arrays__disabled">비활성화됨</string>

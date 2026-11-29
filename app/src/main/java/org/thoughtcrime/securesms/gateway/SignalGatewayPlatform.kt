@@ -100,7 +100,7 @@ internal class SignalGatewayPlatform(private val context: Context, private val s
         val overrideActor = latest.data.optString("admissionActor").ifBlank { null }
         if (overrideActor != null) {
           require(actor == overrideActor && actor in target.admins && target.botAdmin) { "The Gateway administrator's role changed." }
-          require(sourceState.requests[request.aci] == request.generation) { "The source join request changed." }
+          if (sourceState.requests[request.aci] != request.generation) throw java.io.IOException("The source join request changed; reconcile before retrying.")
         }
         require(target.canAdd && target.canPost && target.applicantsCanPost && (request.aci !in target.banned || overrideActor != null) && !store.session(request.room, request.aci).optBoolean("cleaning")) { "Gateway admission is unavailable." }
       } else {
@@ -108,7 +108,7 @@ internal class SignalGatewayPlatform(private val context: Context, private val s
         require(store.requests().none { it.room == request.room && it.aci == request.aci && it.active }) { "Other reviews still need this member." }
       }
       if (operation == GatewayMutation.APPROVE || operation == GatewayMutation.DENY) {
-        require(sourceState.requests[request.aci] == request.generation) { "The native request changed." }
+        if (sourceState.requests[request.aci] != request.generation) throw java.io.IOException("The native request changed; reconcile before retrying.")
       }
     }
     val member = result != null && result.addedMemberCount > 0
@@ -119,8 +119,14 @@ internal class SignalGatewayPlatform(private val context: Context, private val s
 
   fun template(id: String, values: Map<String, GatewayText> = emptyMap()): CommandReply {
     val config = configuration(false) ?: error("Configuration is unavailable.")
-    val text = if (id == "spam") CommandReply("{applicant}: {spamtext}", emptyList(), emptyList()) else
-      config.messages[id] ?: error("The Gateway response '$id' is not configured.")
+    val fallback = when (id) {
+      "spam" -> "{applicant}: {spamtext}"
+      "waiting_for_review" -> "{applicant}: thank you for answering the question for {source_name}. Please wait while the group administrators evaluate your request."
+      "response_too_short" -> "{applicant}: please answer the spam question for {source_name} using at least {min_response_chars} non-whitespace characters. A yes or no answer is not enough.\n\n{spamtext}"
+      else -> null
+    }
+    val text = config.messages[id] ?: fallback?.let { CommandReply(it, emptyList(), emptyList()) }
+      ?: error("The Gateway response '$id' is not configured.")
     return gatewayReply(text, values)
   }
 
@@ -172,7 +178,7 @@ internal class SignalGatewayPlatform(private val context: Context, private val s
     val config = configuration(false) ?: error("Configuration is unavailable.")
     val room = group(first.room, false)
     require(room.canPost)
-    val all = store.requests().filter { it.room == first.room && it.aci == first.aci && it.active && config.groups[it.source]?.let { source -> !config.isPaused(source) } == true }
+    val all = store.requests().filter { it.room == first.room && it.aci == first.aci && it.phase == GatewayPhase.WAITING_FOR_DECISION && config.groups[it.source]?.let { source -> !config.isPaused(source) } == true }
     val adminsText = administratorMentions(requests, config, room)
     val known = config.groups.values.filter { it.publiclyListed }.filter { policy ->
       runCatching { first.aci in group(policy.id, false).members }.getOrDefault(false)
@@ -188,7 +194,12 @@ internal class SignalGatewayPlatform(private val context: Context, private val s
       "known_memberships" to GatewayText(known.ifBlank { "No memberships in the configured group set are known." }),
       "decision_commands" to GatewayText(commands.text, commands.mentions)
     ))
-    return sendOnce("review-batch:${first.room}:${first.aci}:$messageId", first.id, "administrator_notification", Recipient.externalGroupExact(GroupId.parseOrThrow(first.room)), reply, messageId).first()
+    val reviewers = all.filter { it.phase == GatewayPhase.WAITING_FOR_DECISION }
+    val admins = reviewers.map { it.source }.distinct().flatMap { group(it, false).admins }.toSet()
+      .intersect(room.members) - Recipient.self().requireAci().toString() - first.aci
+    return sendOnce("review-batch:${first.room}:${first.aci}:$messageId", first.id, "administrator_notification",
+      Recipient.externalGroupExact(GroupId.parseOrThrow(first.room)), reply, messageId,
+      audience = GatewayAudience(admins, setOf("screening-review"), reviews = reviewers.map { it.id }.toSet())).first()
   }
 
   private fun administratorMentions(requests: List<GatewayRequest>, config: GatewayConfiguration, room: GatewayGroupState): GatewayText {

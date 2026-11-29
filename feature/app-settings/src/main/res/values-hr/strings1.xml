@@ -2,7 +2,6 @@
 <resources>
   <string name="preferences_chats__backups">Sigurnosne kopije</string>
   <string name="preferences_chats__chat_backups">Sigurnosne kopije razgovora</string>
-  <string name="preferences_storage__none">Nijedno</string>
   <string name="arrays__import_export_orig">Uvoz / izvoz</string>
   <string name="arrays__enabled">Omogućeno</string>
   <string name="arrays__disabled">Onemogućeno</string>

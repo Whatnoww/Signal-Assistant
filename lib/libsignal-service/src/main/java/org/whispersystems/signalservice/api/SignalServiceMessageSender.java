@@ -37,17 +37,17 @@ import org.signal.libsignal.protocol.state.PreKeyBundle;
 import org.signal.libsignal.protocol.state.SessionRecord;
 import org.signal.libsignal.zkgroup.groupsend.GroupSendFullToken;
 import org.signal.network.NetworkResult;
+import org.signal.network.crypto.SealedSenderAccess;
+import org.signal.network.crypto.UnidentifiedAccess;
 import org.signal.network.exceptions.NonSuccessfulResponseCodeException;
 import org.signal.network.exceptions.PushNetworkException;
 import org.signal.network.util.Preconditions;
 import org.whispersystems.signalservice.api.crypto.AttachmentCipherStreamUtil;
 import org.whispersystems.signalservice.api.crypto.ContentHint;
 import org.whispersystems.signalservice.api.crypto.EnvelopeContent;
-import org.whispersystems.signalservice.api.crypto.SealedSenderAccess;
 import org.whispersystems.signalservice.api.crypto.SignalGroupSessionBuilder;
 import org.whispersystems.signalservice.api.crypto.SignalServiceCipher;
 import org.whispersystems.signalservice.api.crypto.SignalSessionBuilder;
-import org.whispersystems.signalservice.api.crypto.UnidentifiedAccess;
 import org.whispersystems.signalservice.api.crypto.UntrustedIdentityException;
 import org.whispersystems.signalservice.api.groupsv2.GroupSendEndorsements;
 import org.whispersystems.signalservice.api.keys.KeysApi;
@@ -496,7 +496,7 @@ public class SignalServiceMessageSender {
 
     sendEvents.onMessageSent();
 
-    if (result.getSuccess() != null && result.getSuccess().isNeedsSync()) {
+    if (!message.isRecipientScopedAdminDelete() && result.getSuccess() != null && result.getSuccess().isNeedsSync()) {
       Content         syncMessage        = createMultiDeviceSentTranscriptContent(content, Optional.of(recipient), timestamp, Collections.singletonList(result), false, Collections.emptySet());
       EnvelopeContent syncMessageContent = EnvelopeContent.encrypted(syncMessage, ContentHint.IMPLICIT, Optional.empty());
 
@@ -599,7 +599,7 @@ public class SignalServiceMessageSender {
 
     sendEvents.onMessageSent();
 
-    if (aciStore.isMultiDevice()) {
+    if (!message.isRecipientScopedAdminDelete() && aciStore.isMultiDevice()) {
       Content         syncMessage        = createMultiDeviceSentTranscriptContent(content, Optional.empty(), message.getTimestamp(), results, isRecipientUpdate, Collections.emptySet());
       EnvelopeContent syncMessageContent = EnvelopeContent.encrypted(syncMessage, ContentHint.IMPLICIT, Optional.empty());
 
@@ -639,13 +639,13 @@ public class SignalServiceMessageSender {
     sendEvents.onMessageSent();
 
     for (SendMessageResult result : results) {
-      if (result.getSuccess() != null && result.getSuccess().isNeedsSync()) {
+      if (!message.isRecipientScopedAdminDelete() && result.getSuccess() != null && result.getSuccess().isNeedsSync()) {
         needsSyncInResults = true;
         break;
       }
     }
 
-    if (needsSyncInResults || aciStore.isMultiDevice()) {
+    if (!message.isRecipientScopedAdminDelete() && (needsSyncInResults || aciStore.isMultiDevice())) {
       Optional<SignalServiceAddress> recipient = Optional.empty();
       if (!message.getGroupContext().isPresent() && recipients.size() == 1) {
         recipient = Optional.of(recipients.get(0));
@@ -691,13 +691,13 @@ public class SignalServiceMessageSender {
     sendEvents.onMessageSent();
 
     for (SendMessageResult result : results) {
-      if (result.getSuccess() != null && result.getSuccess().isNeedsSync()) {
+      if (!message.isRecipientScopedAdminDelete() && result.getSuccess() != null && result.getSuccess().isNeedsSync()) {
         needsSyncInResults = true;
         break;
       }
     }
 
-    if (needsSyncInResults || aciStore.isMultiDevice()) {
+    if (!message.isRecipientScopedAdminDelete() && (needsSyncInResults || aciStore.isMultiDevice())) {
       Optional<SignalServiceAddress> recipient = Optional.empty();
       if (!message.getGroupContext().isPresent() && recipients.size() == 1) {
         recipient = Optional.of(recipients.get(0));

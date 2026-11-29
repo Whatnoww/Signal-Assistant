@@ -8,11 +8,7 @@ package org.signal.appsettings.dataandstorage
 import android.app.Application
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
-import androidx.compose.ui.test.assertIsNotEnabled
-import androidx.compose.ui.test.assertIsOn
-import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
-import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -38,14 +34,23 @@ class DataAndStorageSettingsScreenTest {
   val composeTestRule = createComposeRule()
 
   private val events = mutableListOf<DataAndStorageSettingsEvent>()
+  private val interactionEvents: List<DataAndStorageSettingsEvent>
+    get() = events.filterNot { it == DataAndStorageSettingsEvent.ScreenResumed }
+
+  @Test
+  fun `showing the screen emits ScreenResumed and nothing else`() {
+    setContent(DataAndStorageSettingsState())
+
+    assertThat(events).containsExactly(DataAndStorageSettingsEvent.ScreenResumed)
+  }
 
   @Test
   fun `clicking the navigation icon emits NavigateBackClicked`() {
     setContent(DataAndStorageSettingsState())
 
-    composeTestRule.onNodeWithContentDescription("Navigate up").performClick()
+    composeTestRule.onNodeWithContentDescription("Close").performClick()
 
-    assertThat(events).containsExactly(DataAndStorageSettingsEvent.NavigateBackClicked)
+    assertThat(interactionEvents).containsExactly(DataAndStorageSettingsEvent.NavigateBackClicked)
   }
 
   @Test
@@ -61,7 +66,7 @@ class DataAndStorageSettingsScreenTest {
 
     composeTestRule.onNodeWithTag(DataAndStorageSettingsTestTags.ROW_MANAGE_STORAGE).performClick()
 
-    assertThat(events).containsExactly(DataAndStorageSettingsEvent.ManageStorageClicked)
+    assertThat(interactionEvents).containsExactly(DataAndStorageSettingsEvent.ManageStorageClicked)
   }
 
   /** The multi-select dialog caps its height at the screen height minus 200dp, which pushes its buttons offscreen on Robolectric's default screen. */
@@ -76,7 +81,7 @@ class DataAndStorageSettingsScreenTest {
     composeTestRule.onNodeWithText("Video").performClick()
     composeTestRule.onNodeWithText("OK").performClick()
 
-    assertThat(events).containsExactly(
+    assertThat(interactionEvents).containsExactly(
       DataAndStorageSettingsEvent.AutoDownloadChanged(AutoDownloadNetwork.WIFI, setOf(AutoDownloadMediaType.IMAGES, AutoDownloadMediaType.VIDEO))
     )
   }
@@ -89,7 +94,7 @@ class DataAndStorageSettingsScreenTest {
     composeTestRule.onNodeWithTag(DataAndStorageSettingsTestTags.ROW_SENT_MEDIA_QUALITY).performClick()
     composeTestRule.onNodeWithText("High").performClick()
 
-    assertThat(events).contains(DataAndStorageSettingsEvent.SentMediaQualitySelected(SentMediaQuality.HIGH))
+    assertThat(interactionEvents).contains(DataAndStorageSettingsEvent.SentMediaQualitySelected(SentMediaQuality.HIGH))
   }
 
   @Test
@@ -100,28 +105,31 @@ class DataAndStorageSettingsScreenTest {
     composeTestRule.onNodeWithTag(DataAndStorageSettingsTestTags.ROW_CALL_DATA_MODE).performClick()
     composeTestRule.onNodeWithText("WiFi and mobile data").performClick()
 
-    assertThat(events).contains(DataAndStorageSettingsEvent.CallDataModeSelected(CallDataMode.LOW_ALWAYS))
+    assertThat(interactionEvents).contains(DataAndStorageSettingsEvent.CallDataModeSelected(CallDataMode.LOW_ALWAYS))
   }
 
   @Test
   fun `toggling stay connected in background emits StayConnectedInBackgroundToggled`() {
-    setContent(DataAndStorageSettingsState(forceWebsocketMode = false))
+    setContent(DataAndStorageSettingsState(stayConnectedInBackground = false))
 
     scrollTo(DataAndStorageSettingsTestTags.ROW_STAY_CONNECTED)
     composeTestRule.onNodeWithTag(DataAndStorageSettingsTestTags.ROW_STAY_CONNECTED)
       .assertIsEnabled()
       .performClick()
 
-    assertThat(events).containsExactly(DataAndStorageSettingsEvent.StayConnectedInBackgroundToggled(true))
+    assertThat(interactionEvents).containsExactly(DataAndStorageSettingsEvent.StayConnectedInBackgroundToggled(true))
   }
 
   @Test
-  fun `stay connected in background is locked on without play services`() {
-    setContent(DataAndStorageSettingsState(forceWebsocketMode = false, playServicesAvailable = false))
+  fun `turning off stay connected in background emits StayConnectedInBackgroundToggled`() {
+    setContent(DataAndStorageSettingsState(stayConnectedInBackground = true))
 
     scrollTo(DataAndStorageSettingsTestTags.ROW_STAY_CONNECTED)
-    composeTestRule.onNodeWithTag(DataAndStorageSettingsTestTags.ROW_STAY_CONNECTED).assertIsNotEnabled()
-    composeTestRule.onNode(isToggleable() and hasAnyAncestor(hasTestTag(DataAndStorageSettingsTestTags.ROW_STAY_CONNECTED)), useUnmergedTree = true).assertIsOn()
+    composeTestRule.onNodeWithTag(DataAndStorageSettingsTestTags.ROW_STAY_CONNECTED)
+      .assertIsEnabled()
+      .performClick()
+
+    assertThat(interactionEvents).containsExactly(DataAndStorageSettingsEvent.StayConnectedInBackgroundToggled(false))
   }
 
   @Test
@@ -131,7 +139,7 @@ class DataAndStorageSettingsScreenTest {
     scrollTo(DataAndStorageSettingsTestTags.ROW_USE_PROXY)
     composeTestRule.onNodeWithTag(DataAndStorageSettingsTestTags.ROW_USE_PROXY).performClick()
 
-    assertThat(events).containsExactly(DataAndStorageSettingsEvent.UseProxyClicked)
+    assertThat(interactionEvents).containsExactly(DataAndStorageSettingsEvent.UseProxyClicked)
   }
 
   @Test
@@ -141,8 +149,21 @@ class DataAndStorageSettingsScreenTest {
     composeTestRule.onNodeWithText("Enable").performClick()
     composeTestRule.onNodeWithText("Cancel").performClick()
 
-    assertThat(events).containsExactly(
+    assertThat(interactionEvents).containsExactly(
       DataAndStorageSettingsEvent.StayConnectedInBackgroundConfirmed,
+      DataAndStorageSettingsEvent.DialogDismissed
+    )
+  }
+
+  @Test
+  fun `the disable without push confirmation dialog emits confirm and dismiss events`() {
+    setContent(DataAndStorageSettingsState(isPushAvailable = false, dialog = DataAndStorageSettingsState.Dialog.ConfirmDisableStayConnectedWithoutPush))
+
+    composeTestRule.onNodeWithText("Continue").performClick()
+    composeTestRule.onNodeWithText("Cancel").performClick()
+
+    assertThat(interactionEvents).containsExactly(
+      DataAndStorageSettingsEvent.DisableStayConnectedInBackgroundConfirmed,
       DataAndStorageSettingsEvent.DialogDismissed
     )
   }

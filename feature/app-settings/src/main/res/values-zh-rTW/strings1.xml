@@ -2,7 +2,6 @@
 <resources>
   <string name="preferences_chats__backups">備份</string>
   <string name="preferences_chats__chat_backups">聊天備份</string>
-  <string name="preferences_storage__none">無</string>
   <!--arrays.xml-->
   <string name="arrays__import_export_orig">匯入／匯出</string>
   <string name="arrays__enabled">啟用</string>

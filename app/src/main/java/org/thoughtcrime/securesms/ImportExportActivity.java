@@ -3,7 +3,7 @@ package org.thoughtcrime.securesms;
 import android.os.Bundle;
 import android.view.MenuItem;
 
-import org.thoughtcrime.securesms.util.DynamicLanguage;
+import org.signal.locale.AppLocale;
 import org.thoughtcrime.securesms.util.DynamicTheme;
 
 
@@ -13,7 +13,6 @@ public class ImportExportActivity extends PassphraseRequiredActivity {
   private static final String TAG = ImportExportActivity.class.getSimpleName();
 
   private DynamicTheme    dynamicTheme    = new DynamicTheme();
-  private DynamicLanguage dynamicLanguage = new DynamicLanguage();
 
   @Override
   protected void onPreCreate() {
@@ -24,7 +23,7 @@ public class ImportExportActivity extends PassphraseRequiredActivity {
   protected void onCreate(Bundle savedInstanceState, boolean ready) {
     assert getSupportActionBar() != null;
     getSupportActionBar().setDisplayHomeAsUpEnabled(true);
-    initFragment(android.R.id.content, new ImportExportFragment(), dynamicLanguage.getCurrentLocale());
+    initFragment(android.R.id.content, new ImportExportFragment(), AppLocale.getResolvedLocale());
   }
 
   @Override

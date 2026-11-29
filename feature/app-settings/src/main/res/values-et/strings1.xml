@@ -2,7 +2,6 @@
 <resources>
   <string name="preferences_chats__backups">Varukoopiad</string>
   <string name="preferences_chats__chat_backups">Vestluste varukoopiad</string>
-  <string name="preferences_storage__none">Puudub</string>
   <!--arrays.xml-->
   <string name="arrays__import_export_orig">Impordi / ekspordi</string>
   <string name="import_fragment__import_system_sms_database">Impordi süsteemi SMS-andmebaas</string>

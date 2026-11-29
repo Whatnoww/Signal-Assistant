@@ -56,7 +56,7 @@ import org.thoughtcrime.securesms.recipients.Recipient
 import org.thoughtcrime.securesms.sms.MessageSender
 import org.thoughtcrime.securesms.testing.JdbcSqliteDatabase
 import org.thoughtcrime.securesms.testutil.RecipientTestRule
-import org.thoughtcrime.securesms.util.RemoteConfig
+import org.signal.remoteconfig.RemoteConfig
 import java.io.File
 import java.util.Optional
 
@@ -77,7 +77,7 @@ class GatewayIntegrationTest {
     db = JdbcSqliteDatabase.createInMemory()
     GatewayStore.createSchema(db)
     store = GatewayStore(db)
-    xml = templateFile().readText()
+    xml = templateFile().readText().replace("<minresponsechars>20</minresponsechars>", "<minresponsechars>0</minresponsechars>")
     context.getDatabasePath(GatewayDatabase.NAME).apply { parentFile!!.mkdirs(); createNewFile() }
     mockkObject(GatewayDatabase.Companion)
     every { GatewayDatabase.get(any()) } returns store
@@ -162,6 +162,31 @@ class GatewayIntegrationTest {
       assertTrue(sent.last().body.contains(group.groupId.toString()))
       assertEquals(contact, Recipient.resolved(admin).fresh().isProfileSharing)
     }
+  }
+
+  @Test fun `notification query excludes ordinary unread messages before loading notification state`() {
+    val sender = recipients.createRecipient("Sender")
+    incoming(sender, body = "ordinary message")
+    val command = incoming(sender, body = "!help", timestamp = 101)
+    SignalDatabase.messages.getMessagesForNotificationState(emptyList()).use { cursor ->
+      assertEquals(1, cursor.count)
+      assertTrue(cursor.moveToFirst())
+      assertEquals(command, cursor.getLong(cursor.getColumnIndexOrThrow("_id")))
+    }
+  }
+
+  @Test fun `invalid destination IDs reply privately without changing configuration`() {
+    val admin = recipients.createRecipient("Admin")
+    val group = recipients.createGroup(admin)
+    configureSource(group)
+    acceptConfigurationWrites()
+    val original = xml
+    listOf("invalid", "__signal_group__v2__!zz", "__signal_group__v2__!00", "__textsecure_group__!" + "00".repeat(16)).forEachIndexed { index, destination ->
+      assertTrue(GatewayController.handle(context, incoming(admin, group.groupId, "!gateway group $destination", 100L + index)))
+      assertEquals(original, xml)
+      assertEquals(admin, sent.last().threadRecipient.id)
+    }
+    assertEquals(4, sent.size)
   }
 
   @Test fun `groupid from ordinary member is silent`() {
@@ -330,6 +355,15 @@ class GatewayIntegrationTest {
     assertTrue(notification.body.contains("!deny \uFFFC 2"))
     assertFalse(notification.body.contains("!approve \uFFFC ${rows.first().id}"))
     assertEquals(150L, notification.outgoingQuote!!.id)
+    val native = SignalDatabase.messages.getMessageFor(notification.sentTimeMillis, Recipient.self().id)!!
+    val metadata = GatewayAudience.metadata(context, native.id)
+    assertTrue(metadata.isNotEmpty())
+    assertEquals(rows.first().id to "administrator_notification", store.outgoingRequest(notification.sentTimeMillis))
+    assertEquals(setOf(firstAdmin, secondAdmin), GatewayAudience.targets(context, metadata, notification.threadRecipient))
+    demote(first, firstAdmin)
+    assertEquals(setOf(secondAdmin), GatewayAudience.targets(context, metadata, notification.threadRecipient))
+    update(second.groupId.toString(), "enabled", "0")
+    assertTrue(GatewayAudience.targets(context, metadata, notification.threadRecipient).isEmpty())
   }
 
   @Test fun `gateway ban displays the override command and mentions only the configured source admins once`() {
@@ -436,7 +470,7 @@ class GatewayIntegrationTest {
     engine.step(request.id)
     assertEquals(GatewayPhase.WAITING_FOR_RESPONSE, store.request(request.id)!!.phase)
     val answer = incoming(applicant, room.groupId, "I would like to join")
-    engine.answer(room.groupId.toString(), aci.toString(), answer, System.currentTimeMillis())
+    engine.answer(room.groupId.toString(), aci.toString(), answer, System.currentTimeMillis(), "I would like to join this group.")
     assertEquals(GatewayPhase.WAITING_FOR_DECISION, store.request(request.id)!!.phase)
     engine.decide(room.groupId.toString(), aci.toString(), store.request(request.id)!!.number, Recipient.resolved(admin).requireAci().toString(), true)
     engine.step(request.id)
@@ -480,7 +514,7 @@ class GatewayIntegrationTest {
         checks++
         null
       }
-      assertThrows(if (change == "blocklist") java.io.IOException::class.java else IllegalArgumentException::class.java) {
+      assertThrows(if (change == "role") IllegalArgumentException::class.java else java.io.IOException::class.java) {
         SignalGatewayPlatform(context, store).mutate(request, GatewayMutation.ADD, actor)
       }
       assertEquals(1, checks)
@@ -803,7 +837,7 @@ class GatewayIntegrationTest {
     observe(incoming(applicant, room.groupId, "I found the group on https://example.org/", System.currentTimeMillis()))
     assertEquals(GatewayPhase.WAITING_FOR_DECISION, store.request(request.id)!!.phase)
     assertTrue(jobs.filterIsInstance<AdminDeleteSendJob>().isEmpty())
-    assertEquals(1, sent.size)
+    assertEquals(2, sent.size)
   }
 
   @Test fun `request polling covers sources and other bot-admin groups without forced XML or blocklist checks`() {
@@ -1154,7 +1188,7 @@ class GatewayIntegrationTest {
     verify(exactly = 1) { GroupManager.forceSanityUpdateFromServer(any(), group.masterKey, any()) }
   }
 
-  @Test fun `source mutations refresh the target once when it is the source itself`() {
+  @Test fun `source mutations refresh once and retry safely when the native request changes`() {
     val admin = recipients.createRecipient("Admin")
     val applicant = recipients.createRecipient("Applicant")
     val group = recipients.createGroup(admin)
@@ -1175,6 +1209,17 @@ class GatewayIntegrationTest {
 
     verify(exactly = 1) { GroupManager.forceSanityUpdateFromServer(any(), group.masterKey, any()) }
     verify(exactly = 1) { GitHubAutoReply.configurationSnapshot(any(), true) }
+    every { GatewayGroupActions.apply(any(), any(), any(), any(), any()) } answers {
+      SignalDatabase.groups.update(group.groupId, state.copy(requestingMembers = emptyList()), null)
+      arg<Runnable>(4).run()
+      fail("A changed request must never reach the native mutation.")
+      null
+    }
+    assertThrows(java.io.IOException::class.java) {
+      SignalGatewayPlatform(context, store).mutate(store.request(request.id)!!, GatewayMutation.APPROVE, Recipient.resolved(admin).requireAci().toString())
+    }
+    GatewayEngine(store, SignalGatewayPlatform(context, store)).step(request.id)
+    assertFalse(store.request(request.id)!!.active)
   }
 
   @Test fun `urgent work keeps room serialization and its priority across delayed retries`() {
@@ -1222,7 +1267,8 @@ class GatewayIntegrationTest {
 
       assertEquals(GatewayPhase.WAITING_FOR_DECISION, store.request(request.id)!!.phase)
       assertEquals(answerId, store.request(request.id)!!.data.getLong("replyId"))
-      assertEquals(before + 1, sent.size)
+      assertEquals(before + 2, sent.size)
+      assertTrue(sent[before].body.contains("Please wait"))
       assertEquals(promptAt + 1000, sent.last().outgoingQuote!!.id)
       assertEquals(applicant, sent.last().outgoingQuote!!.author)
     }
@@ -1244,7 +1290,7 @@ class GatewayIntegrationTest {
 
     assertEquals(GatewayPhase.WAITING_FOR_DECISION, store.request(request.id)!!.phase)
     assertTrue(jobs.filterIsInstance<AdminDeleteSendJob>().isEmpty())
-    assertEquals(promptAt + 1000, sent.single().outgoingQuote!!.id)
+    assertEquals(promptAt + 1000, sent.last().outgoingQuote!!.id)
   }
 
   @Test fun `quoted content alone and quoted commands do not satisfy screening`() {
@@ -1301,19 +1347,131 @@ class GatewayIntegrationTest {
       assertEquals(GatewayPhase.WAITING_FOR_DECISION, store.request(it.id)!!.phase)
       assertEquals(answerId, store.request(it.id)!!.data.getLong("replyId"))
     }
-    assertEquals(1, sent.size)
+    assertEquals(3, sent.size)
     val third = waitingForResponse(recipients.createGroup(), room, applicant, promptAt + 2000)
     observe(answerId) // Replayed older work cannot satisfy the new prompt.
     assertEquals(GatewayPhase.WAITING_FOR_RESPONSE, store.request(third.id)!!.phase)
-    assertEquals(1, sent.size)
+    assertEquals(3, sent.size)
 
     val laterAnswer = incoming(applicant, room.groupId, "Another answer", promptAt + 3000, quote = quote, receivedTime = promptAt + 3000)
     observe(laterAnswer)
     assertEquals(GatewayPhase.WAITING_FOR_DECISION, store.request(third.id)!!.phase)
     assertEquals(laterAnswer, store.request(third.id)!!.data.getLong("replyId"))
-    assertEquals(2, sent.size)
+    assertEquals(5, sent.size)
     assertEquals(promptAt + 3000, sent.last().outgoingQuote!!.id)
     listOf(first, second).forEach { assertEquals(answerId, store.request(it.id)!!.data.getLong("replyId")) }
+  }
+
+  @Test fun `minimum response command is private and short replies retain the original deadline`() {
+    val admin = recipients.createRecipient("Admin")
+    val applicant = recipients.createRecipient("Applicant")
+    val room = recipients.createGroup(admin, applicant)
+    demote(room, applicant)
+    val promptAt = System.currentTimeMillis() - 20000
+    val request = waitingForResponse(room, room, applicant, promptAt)
+    acceptConfigurationWrites()
+    GatewayController.handle(context, incoming(admin, room.groupId, "!gateway minresponsechars 20"))
+    assertEquals(admin, sent.last().threadRecipient.id)
+    assertEquals(20, GatewayConfiguration.parse(CommandDocument.parse(xml)).groups.getValue(room.groupId.toString()).minResponseChars)
+    val short = incoming(applicant, room.groupId, "Yes", promptAt + 1000)
+    observe(short); observe(short)
+    assertEquals(GatewayPhase.WAITING_FOR_RESPONSE, store.request(request.id)!!.phase)
+    assertEquals(promptAt, store.request(request.id)!!.data.getLong("promptAt"))
+    assertEquals(2, sent.size)
+    assertTrue(sent.last().body.contains("at least 20"))
+    assertTrue(sent.last().body.contains("Please tell us briefly"))
+    observe(incoming(applicant, room.groupId, "I would like to discuss Signal features", promptAt + 2000))
+    assertEquals(GatewayPhase.WAITING_FOR_DECISION, store.request(request.id)!!.phase)
+    assertTrue(sent[sent.lastIndex - 1].body.contains("Please wait"))
+    val notice = SignalDatabase.messages.getMessageFor(sent.last().sentTimeMillis, Recipient.self().id)!!
+    assertEquals(setOf(admin), GatewayAudience.targets(context, GatewayAudience.metadata(context, notice.id), sent.last().threadRecipient))
+    GatewayController.handle(context, incoming(admin, room.groupId, "!gateway minresponsechars default", promptAt + 3000))
+    assertNull(GatewayConfiguration.parse(CommandDocument.parse(xml)).groups.getValue(room.groupId.toString()).minResponseChars)
+  }
+
+  @Test fun `isolation control requires room administration and preserves source administrators`() {
+    val sourceAdmin = recipients.createRecipient("Source admin")
+    val roomAdmin = recipients.createRecipient("Room admin")
+    val applicant = recipients.createRecipient("Applicant")
+    val peer = recipients.createRecipient("Peer")
+    val source = recipients.createGroup(sourceAdmin)
+    val room = recipients.createGroup(roomAdmin, sourceAdmin, applicant, peer)
+    listOf(sourceAdmin, applicant, peer).forEach { demote(room, it) }
+    waitingForResponse(source, room, applicant, System.currentTimeMillis() - 20000)
+    acceptConfigurationWrites()
+    GatewayController.handle(context, incoming(sourceAdmin, room.groupId, "!gateway isolateusers enable"))
+    assertTrue(sent.isEmpty())
+    GatewayController.handle(context, incoming(roomAdmin, room.groupId, "!gateway isolateusers enable", 101))
+    assertEquals(roomAdmin, sent.single().threadRecipient.id)
+    val message = incoming(applicant, room.groupId, "!hello", System.currentTimeMillis())
+    observe(message)
+    assertEquals(setOf(peer), GatewayIsolation.targets(context, message, fresh = true))
+    assertEquals(1, jobs.filterIsInstance<org.thoughtcrime.securesms.jobs.GatewayIsolationDeleteJob>().size)
+    assertEquals("!hello", SignalDatabase.messages.getMessageRecord(message).body)
+    GatewayController.handle(context, incoming(roomAdmin, room.groupId, "!gateway isolateusers disable", 102))
+    assertTrue(GatewayIsolation.targets(context, message, fresh = true).isEmpty())
+  }
+
+  @Test fun `isolation serializes a shrinking audience and retains the original and linked-device copies`() {
+    val admin = recipients.createRecipient("Admin")
+    val applicant = recipients.createRecipient("Applicant")
+    val peer = recipients.createRecipient("Peer")
+    val formerAdmin = recipients.createRecipient("Former admin")
+    val room = recipients.createGroup(admin, applicant, peer, formerAdmin)
+    listOf(applicant, peer).forEach { demote(room, it) }
+    waitingForResponse(room, room, applicant, System.currentTimeMillis() - 20000)
+    update(room.groupId.toString(), "isolateusers", "1")
+    val messageId = incoming(applicant, room.groupId, "!hello", System.currentTimeMillis())
+    val job = org.thoughtcrime.securesms.jobs.GatewayIsolationDeleteJob.create(context, messageId)!!
+    val restored = org.thoughtcrime.securesms.jobs.GatewayIsolationDeleteJob.Factory().create(job.parameters, job.serialize())
+    demote(room, formerAdmin) // A later non-admin must not be added to the queued cap.
+    mockkStatic(org.thoughtcrime.securesms.messages.GroupSendUtil::class)
+    mockkStatic(org.thoughtcrime.securesms.jobs.GroupSendJobHelper::class)
+    try {
+      every { org.thoughtcrime.securesms.messages.GroupSendUtil.sendUnresendableDataMessage(any(), any(), any(), any(), any(), any(), any(), any()) } answers {
+        assertEquals(listOf(peer), arg<List<Recipient>>(2).map { it.id })
+        val deletion = arg<org.whispersystems.signalservice.api.messages.SignalServiceDataMessage>(5)
+        assertTrue(deletion.isRecipientScopedAdminDelete)
+        assertEquals(SignalDatabase.messages.getMessageRecord(messageId).dateSent, deletion.adminDelete.get().targetSentTimestamp)
+        assertEquals(Recipient.resolved(applicant).requireAci(), deletion.adminDelete.get().targetAuthor)
+        emptyList()
+      }
+      every { org.thoughtcrime.securesms.jobs.GroupSendJobHelper.getCompletedSends(any(), any()) } answers {
+        org.thoughtcrime.securesms.jobs.GroupSendJobHelper.SendResult(firstArg<List<Recipient>>(), emptyList(), emptyList(), emptyList())
+      }
+      restored.setContext(context)
+      assertTrue(restored.run().isSuccess)
+      assertEquals("!hello", SignalDatabase.messages.getMessageRecord(messageId).body)
+      assertFalse(SignalDatabase.messages.getMessageRecord(messageId).isRemoteDelete)
+      assertTrue(org.json.JSONArray(JsonJobData.deserialize(restored.serialize()).getString("recipients")).length() == 0)
+      val noTargets = org.thoughtcrime.securesms.jobs.GatewayIsolationDeleteJob.Factory().create(restored.parameters, restored.serialize())
+      noTargets.setContext(context)
+      assertTrue(noTargets.run().isSuccess)
+      verify(exactly = 1) { org.thoughtcrime.securesms.messages.GroupSendUtil.sendUnresendableDataMessage(any(), any(), any(), any(), any(), any(), any(), any()) }
+    } finally {
+      unmockkStatic(org.thoughtcrime.securesms.messages.GroupSendUtil::class)
+      unmockkStatic(org.thoughtcrime.securesms.jobs.GroupSendJobHelper::class)
+    }
+  }
+
+  @Test fun `isolation protects newly promoted administrators and respects pause`() {
+    val applicant = recipients.createRecipient("Applicant")
+    val peer = recipients.createRecipient("Peer")
+    val room = recipients.createGroup(applicant, peer)
+    listOf(applicant, peer).forEach { demote(room, it) }
+    waitingForResponse(room, room, applicant, System.currentTimeMillis() - 20000)
+    update(room.groupId.toString(), "isolateusers", "1")
+    val message = incoming(applicant, room.groupId, "!hello", System.currentTimeMillis())
+    assertEquals(setOf(peer), GatewayIsolation.targets(context, message, fresh = true))
+    val state = SignalDatabase.groups.requireGroup(room.groupId).requireV2GroupProperties().decryptedGroup
+    val aci = Recipient.resolved(peer).requireAci().toByteString()
+    SignalDatabase.groups.update(room.groupId, state.copy(members = state.members.map { if (it.aciBytes == aci) it.copy(role = Member.Role.ADMINISTRATOR) else it }), null)
+    assertTrue(GatewayIsolation.targets(context, message, fresh = true).isEmpty())
+    demote(room, peer)
+    val document = CommandDocument.parse(xml)
+    GatewayConfiguration.setPaused(document, true)
+    xml = document.toXml()
+    assertTrue(GatewayIsolation.targets(context, message, fresh = true).isEmpty())
   }
 
   private fun waitingForResponse(source: RecipientTestRule.TestGroupInfo, room: RecipientTestRule.TestGroupInfo, applicant: RecipientId, promptAt: Long): GatewayRequest {
@@ -1327,7 +1485,8 @@ class GatewayIntegrationTest {
     xml = document.toXml()
     val config = GatewayConfiguration.parse(document)
     val request = store.intake(config.groups.getValue(id), Recipient.resolved(applicant).requireAci().toString(), 1, config.defaults, promptAt)
-    assertTrue(store.save(request, request.transition(GatewayPhase.WAITING_FOR_RESPONSE) { it.put("promptAt", promptAt) }))
+    val promptId = recipients.insertOutgoingMessage(room.recipientId, "Why would you like to join?", promptAt - request.id - 1)
+    assertTrue(store.save(request, request.transition(GatewayPhase.WAITING_FOR_RESPONSE) { it.put("promptAt", promptAt).put("promptId", promptId) }))
     return store.request(request.id)!!
   }
 

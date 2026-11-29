@@ -2,7 +2,6 @@
 <resources>
   <string name="preferences_chats__backups">Varmuuskopiot</string>
   <string name="preferences_chats__chat_backups">Keskustelujen varmuuskopiot</string>
-  <string name="preferences_storage__none">Ei mitään</string>
   <!--arrays.xml-->
   <string name="arrays__import_export_orig">Varmuuskopiot</string>
   <string name="arrays__enabled">Päällä</string>

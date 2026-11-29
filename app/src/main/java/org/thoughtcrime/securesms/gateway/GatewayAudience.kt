@@ -15,28 +15,30 @@ import org.thoughtcrime.securesms.github.GitHubAutoReply
 import org.thoughtcrime.securesms.recipients.Recipient
 
 /** Durable audience cap; an empty restricted audience must never become a broadcast. */
-internal data class GatewayAudience(val acis: Set<String>, val scopes: Set<String>, val rootTimestamp: Long = 0) {
-  fun encode() = PREFIX + JSONObject().put("acis", JSONArray(acis.toList())).put("scopes", JSONArray(scopes.toList())).put("root", rootTimestamp).toString()
+internal data class GatewayAudience(val acis: Set<String>, val scopes: Set<String>, val rootTimestamp: Long = 0, val reviews: Set<Long> = emptySet()) {
+  fun encode() = PREFIX + JSONObject().put("acis", JSONArray(acis.toList())).put("scopes", JSONArray(scopes.toList())).put("root", rootTimestamp).put("reviews", JSONArray(reviews.toList())).toString()
 
   companion object {
     const val PREFIX = "audience:"
     private fun strings(json: JSONObject, key: String) = json.getJSONArray(key).let { a -> (0 until a.length()).map { a.getString(it) }.toSet() }
-    private fun decode(value: String) = JSONObject(value.removePrefix(PREFIX)).let { GatewayAudience(strings(it, "acis"), strings(it, "scopes"), it.optLong("root")) }
+    private fun decode(value: String) = JSONObject(value.removePrefix(PREFIX)).let { GatewayAudience(strings(it, "acis"), strings(it, "scopes"), it.optLong("root"), it.optJSONArray("reviews")?.let { a -> (0 until a.length()).map { i -> a.getLong(i) }.toSet() }.orEmpty()) }
     private fun store(context: Context) = GatewayDatabase.get(context.applicationContext as Application)
 
-    fun reserve(context: Context, audience: GatewayAudience, timestamp: Long, invocation: Long) {
+    fun reserve(context: Context, audience: GatewayAudience, timestamp: Long, invocation: Long): String {
       val store = store(context)
       // Keep audience metadata only while its native message exists or is pending insertion.
       store.pendingOutgoing().filter { store.outgoingRequest(it.third)?.second?.startsWith(PREFIX) == true && it.second != 0L }
         .filter { SignalDatabase.messages.getMessageRecordOrNull(it.second) == null }.forEach { store.forgetTimestamp(it.third) }
       store.reserveOutgoing("audience:$timestamp", 0, audience.encode(), timestamp, invocation)
+      store.audiences().filter { store.outgoingRequest(it) == null && SignalDatabase.messages.getMessageFor(it, Recipient.self().id) == null }.forEach(store::forgetAudience)
       store.setAudience(timestamp, audience.encode())
+      return store.audience(timestamp)
     }
 
     @JvmStatic fun metadata(context: Context, messageId: Long): String {
       if (!context.getDatabasePath(GatewayDatabase.NAME).exists()) return ""
       val message = SignalDatabase.messages.getMessageRecordOrNull(messageId) ?: return ""
-      return store(context).outgoingRequest(message.dateSent)?.second?.takeIf { it.startsWith(PREFIX) }.orEmpty()
+      return store(context).audience(message.dateSent)
     }
 
     @JvmStatic @JvmOverloads fun prepareReceipts(context: Context, messageId: Long, metadata: String = metadata(context, messageId)) {
@@ -61,6 +63,16 @@ internal data class GatewayAudience(val acis: Set<String>, val scopes: Set<Strin
       if (!state.active || !state.canPost) return emptySet()
       if (audience.scopes.any { it.startsWith("review-") }) {
         store(context).requests().filter { it.active && it.room == state.id }.map { it.source }.distinct().forEach { current(it) }
+      }
+      if (audience.scopes == setOf("screening-review")) {
+        if (config.groups[state.id]?.throttle == true) return emptySet()
+        val reviews = audience.reviews.mapNotNull { store(context).request(it) }.filter {
+          it.room == state.id && it.phase == GatewayPhase.WAITING_FOR_DECISION &&
+            config.groups[it.source]?.let { source -> !config.isPaused(source) && source.destination == state.id } == true
+        }
+        val admins = reviews.map { it.source }.distinct().flatMap { current(it).admins }.toSet()
+        return (audience.acis.intersect(admins).intersect(state.members) - Recipient.self().requireAci().toString())
+          .map { Recipient.externalPush(ACI.parseOrThrow(it)).id }.toSet()
       }
       val document = GitHubAutoReply.configurationDocument(context) ?: return emptySet()
       return audience.acis.filter { aci ->

@@ -1,6 +1,5 @@
 <?xml version='1.0' encoding='UTF-8'?>
 <resources>
-  <string name="preferences_storage__none">Нищо</string>
   <string name="preferences_chats__backups">Архиви</string>
   <string name="preferences_chats__chat_backups">Архив на чатовете</string>
   <!--arrays.xml-->

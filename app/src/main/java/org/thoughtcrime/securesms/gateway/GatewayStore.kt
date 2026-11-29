@@ -9,10 +9,10 @@ import net.zetetic.database.sqlcipher.SQLiteDatabase
 import net.zetetic.database.sqlcipher.SQLiteOpenHelper
 import org.json.JSONObject
 import org.signal.core.util.logging.Log
-import org.thoughtcrime.securesms.crypto.DatabaseSecretProvider
-import org.thoughtcrime.securesms.database.SqlCipherDatabaseHook
-import org.thoughtcrime.securesms.database.SqlCipherErrorHandler
-import org.thoughtcrime.securesms.database.SqlCipherLibraryLoader
+import org.signal.storage.database.DatabaseSecretProvider
+import org.signal.storage.database.SqlCipherDatabaseHook
+import org.signal.storage.database.SqlCipherErrorHandler
+import org.signal.storage.database.SqlCipherLibraryLoader
 
 internal enum class GatewayPhase { INTAKE, ADMITTING, WAITING_FOR_MEMBERSHIP, PROMPTING, WAITING_FOR_RESPONSE, WAITING_FOR_DECISION, APPROVING, DENYING, FINISHED }
 
@@ -35,11 +35,11 @@ internal data class GatewayRequest(
 
 /** Own physical database and migrations; never joins or changes Signal's database schema. */
 internal class GatewayDatabase(application: Application) : SQLiteOpenHelper(
-  application, NAME, DatabaseSecretProvider.getOrCreateDatabaseSecret(application).asString(), null, 1, 0,
+  application, NAME, DatabaseSecretProvider.getOrCreateDatabaseSecret(application).asHex(), null, 2, 0,
   SqlCipherErrorHandler(application, NAME), SqlCipherDatabaseHook(), true
 ) {
   override fun onCreate(db: SQLiteDatabase) = GatewayStore.createSchema(db)
-  override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) { error("Unsupported Gateway schema upgrade: $oldVersion -> $newVersion") }
+  override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = GatewayStore.upgradeSchema(db, oldVersion, newVersion)
   companion object {
     const val NAME = "signal-assistant-gateway.db"
     @Volatile private var instance: GatewayStore? = null
@@ -271,7 +271,7 @@ internal class GatewayStore(private val db: SupportSQLiteDatabase) {
     db.delete("outgoing", "request_id=? AND confirmed_at>0", arrayOf(request.id))
     // Pending native sends can outlive this review. Preserve a cancellation
     // marker until transport consumes it, even after the request is pruned.
-    db.execSQL("UPDATE outgoing SET request_id=0,kind='cancelled-review' WHERE request_id=? AND kind IN ('spam','spam_reminder','administrator_notification')", arrayOf(request.id))
+    db.execSQL("UPDATE outgoing SET request_id=0,kind='cancelled-review' WHERE request_id=? AND kind IN ('spam','spam_reminder','administrator_notification','waiting_for_review','response_too_short')", arrayOf(request.id))
   }
   fun forgetOutgoing(key: String) { db.delete("outgoing", "key=?", arrayOf(key)) }
   fun outgoingRequest(sentAt: Long): Pair<Long, String>? = db.query("SELECT request_id,kind FROM outgoing WHERE sent_at=?", arrayOf(sentAt)).use {
@@ -279,7 +279,16 @@ internal class GatewayStore(private val db: SupportSQLiteDatabase) {
   }
   fun outgoingMessage(sentAt: Long): Long = db.query("SELECT message_id FROM outgoing WHERE sent_at=?", arrayOf(sentAt)).use { if (it.moveToFirst()) it.getLong(0) else 0 }
   fun bindRecipient(sentAt: Long, recipient: Long) { db.execSQL("UPDATE outgoing SET recipient=? WHERE sent_at=?", arrayOf(recipient, sentAt)) }
-  fun setAudience(sentAt: Long, metadata: String) { db.execSQL("UPDATE outgoing SET kind=? WHERE sent_at=?", arrayOf(metadata, sentAt)) }
+  // Keep transport restrictions separate from workflow kind/cancellation bookkeeping.
+  // They survive review pruning so a manual resend cannot turn into a broadcast.
+  fun setAudience(sentAt: Long, metadata: String) {
+    db.insert("audience", 4, ContentValues().apply { put("sent_at", sentAt); put("metadata", metadata) })
+  }
+  fun audience(sentAt: Long): String = db.query("SELECT metadata FROM audience WHERE sent_at=?", arrayOf(sentAt)).use {
+    if (it.moveToFirst()) it.getString(0) else outgoingRequest(sentAt)?.second?.takeIf { kind -> kind.startsWith(GatewayAudience.PREFIX) }.orEmpty()
+  }
+  fun audiences(): List<Long> = db.query("SELECT sent_at FROM audience").use { cursor -> buildList { while (cursor.moveToNext()) add(cursor.getLong(0)) } }
+  fun forgetAudience(sentAt: Long) { db.delete("audience", "sent_at=?", arrayOf(sentAt)) }
   fun bindMessage(sentAt: Long, messageId: Long) { db.execSQL("UPDATE outgoing SET message_id=? WHERE sent_at=?", arrayOf(messageId, sentAt)) }
   fun matchesOutgoing(sentAt: Long, recipient: Long, messageId: Long): Boolean = db.query("SELECT recipient,message_id FROM outgoing WHERE sent_at=?", arrayOf(sentAt)).use {
     it.moveToFirst() && (recipient == 0L || it.getLong(0) == 0L || it.getLong(0) == recipient) && (messageId == 0L || it.getLong(1) == 0L || it.getLong(1) == messageId)
@@ -324,6 +333,13 @@ internal class GatewayStore(private val db: SupportSQLiteDatabase) {
   }
 
   companion object {
+    fun upgradeSchema(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) {
+      require(oldVersion == 1 && newVersion == 2) { "Unsupported Gateway schema upgrade: $oldVersion -> $newVersion" }
+      createAudienceSchema(db)
+    }
+    private fun createAudienceSchema(db: SupportSQLiteDatabase) {
+      db.execSQL("CREATE TABLE audience(sent_at INTEGER PRIMARY KEY, metadata TEXT NOT NULL)")
+    }
     fun createSchema(db: SupportSQLiteDatabase) {
       db.execSQL("CREATE TABLE request(id INTEGER PRIMARY KEY AUTOINCREMENT, source TEXT NOT NULL, room TEXT NOT NULL, aci TEXT NOT NULL, generation INTEGER NOT NULL, phase TEXT NOT NULL, version INTEGER NOT NULL, data TEXT NOT NULL, UNIQUE(source,aci,generation))")
       db.execSQL("CREATE INDEX request_room_aci ON request(room,aci,phase)")
@@ -333,6 +349,7 @@ internal class GatewayStore(private val db: SupportSQLiteDatabase) {
       db.execSQL("CREATE TABLE outgoing(key TEXT PRIMARY KEY, request_id INTEGER NOT NULL, kind TEXT NOT NULL, sent_at INTEGER NOT NULL UNIQUE, message_id INTEGER NOT NULL, confirmed_at INTEGER NOT NULL, invocation INTEGER NOT NULL, recipient INTEGER NOT NULL DEFAULT 0)")
       db.execSQL("CREATE TABLE media_delete(message_id INTEGER PRIMARY KEY)")
       db.execSQL("CREATE TABLE scan_refresh(invocation INTEGER PRIMARY KEY)")
+      createAudienceSchema(db)
     }
   }
 }

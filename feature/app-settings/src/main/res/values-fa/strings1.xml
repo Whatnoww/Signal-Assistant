@@ -2,7 +2,6 @@
 <resources>
   <string name="preferences_chats__backups">نسخه‌های پشتیبان</string>
   <string name="preferences_chats__chat_backups">نسخه‌های پشتیبان گفتگو</string>
-  <string name="preferences_storage__none">هیچ‌کدام</string>
   <string name="arrays__import_export_orig">وارد کردن / خروجی گرفتن</string>
   <string name="arrays__enabled">فعال</string>
   <string name="arrays__disabled">غیرفعال</string>

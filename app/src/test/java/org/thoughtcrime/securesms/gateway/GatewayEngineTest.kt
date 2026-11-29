@@ -35,7 +35,7 @@ class GatewayEngineTest {
   }
   private fun answer(id: Long) {
     val request = store.request(id)!!
-    engine.answer(request.room, request.aci, 77, platform.clock + 1)
+    engine.answer(request.room, request.aci, 77, platform.clock + 1, "I would like to join this group.")
     assertEquals(GatewayPhase.WAITING_FOR_DECISION, store.request(id)!!.phase)
   }
 
@@ -132,7 +132,7 @@ class GatewayEngineTest {
     val thirdId = start("third"); prompted(thirdId)
     assertEquals(GatewayPhase.WAITING_FOR_RESPONSE, store.request(thirdId)!!.phase)
     platform.clock += 10
-    engine.answer("room", "applicant", 78, platform.clock)
+    engine.answer("room", "applicant", 78, platform.clock, "I would like to join this group.")
     assertEquals(listOf(thirdId), platform.notifications.last())
     assertEquals(1, platform.mutations.count { it.second == GatewayMutation.ADD })
   }
@@ -459,7 +459,7 @@ class GatewayEngineTest {
     assertEquals(2, platform.mutations.count { it.second == GatewayMutation.DENY })
     val prompts = platform.sends.count { it.second == "spam" }
     platform.clock += source.removalMillis(GatewayDefaults())
-    engine.answer("room", "applicant", 123, platform.clock)
+    engine.answer("room", "applicant", 123, platform.clock, "I would like to join this group.")
     engine.step(first)
     assertEquals(prompts, platform.sends.count { it.second == "spam" })
     assertTrue(platform.notifications.isEmpty())
@@ -538,7 +538,7 @@ class GatewayEngineTest {
     platform.addSource(source.copy(id = "second", destination = "source"))
     val first = start(); prompted(first)
     val second = start("second"); prompted(second)
-    engine.answer("source", "applicant", 77, platform.clock + 1)
+    engine.answer("source", "applicant", 77, platform.clock + 1, "I would like to join this group.")
     engine.decide("source", "applicant", store.request(first)!!.number, "admin", true); engine.step(first)
     engine.decide("source", "applicant", store.request(second)!!.number, "admin", false); engine.step(second)
     engine.step(second)
@@ -591,13 +591,13 @@ class GatewayEngineTest {
     val id = start()
     platform.pendingReceipt = true
     engine.step(id)
-    engine.answer("room", "applicant", 78, platform.clock + 1)
+    engine.answer("room", "applicant", 78, platform.clock + 1, "I would like to join this group.")
     assertEquals(78L, store.request(id)!!.data.getLong("deferredReplyId"))
     platform.pendingReceipt = false
     val recovered = GatewayEngine(store, platform)
     recovered.step(id)
     assertEquals(listOf(78L), platform.replayed)
-    recovered.answer("room", "applicant", 78, platform.clock + 1)
+    recovered.answer("room", "applicant", 78, platform.clock + 1, "I would like to join this group.")
     assertEquals(GatewayPhase.WAITING_FOR_DECISION, store.request(id)!!.phase)
     assertEquals(1, platform.notifications.size)
   }
@@ -607,14 +607,14 @@ class GatewayEngineTest {
     platform.pendingReceipt = true
     engine.step(id)
     val earlierReply = platform.clock + 1
-    engine.answer("room", "applicant", 78, earlierReply)
+    engine.answer("room", "applicant", 78, earlierReply, "I would like to join this group.")
     platform.clock += 100
     platform.pendingReceipt = false
     engine.step(id)
-    engine.answer("room", "applicant", 78, earlierReply)
+    engine.answer("room", "applicant", 78, earlierReply, "I would like to join this group.")
     assertEquals(GatewayPhase.WAITING_FOR_RESPONSE, store.request(id)!!.phase)
     assertTrue(platform.notifications.isEmpty())
-    engine.answer("room", "applicant", 79, platform.clock + 1)
+    engine.answer("room", "applicant", 79, platform.clock + 1, "I would like to join this group.")
     assertEquals(GatewayPhase.WAITING_FOR_DECISION, store.request(id)!!.phase)
   }
 
@@ -672,6 +672,78 @@ class GatewayEngineTest {
     assertTrue(platform.configReads.none { it })
     assertTrue(platform.groupReads.none { it.second })
     assertEquals(GatewayPhase.WAITING_FOR_RESPONSE, store.request(id)!!.phase)
+  }
+
+  @Test fun `short replies repeat the question without passing or extending the deadline`() {
+    platform.config = platform.config.copy(defaults = platform.config.defaults.copy(minResponseChars = 20))
+    val id = start(); prompted(id)
+    val promptAt = store.request(id)!!.data.getLong("promptAt")
+    engine.answer("room", "applicant", 77, platform.clock + 1, "Yes")
+    engine.answer("room", "applicant", 77, platform.clock + 1, "Yes")
+    engine.answer("room", "applicant", 78, platform.clock + 2, "No")
+    assertEquals(GatewayPhase.WAITING_FOR_RESPONSE, store.request(id)!!.phase)
+    assertEquals(promptAt, store.request(id)!!.data.getLong("promptAt"))
+    assertEquals(1, platform.sends.count { it.second == "response_too_short" })
+    assertEquals("20", platform.fields.last().second["min_response_chars"])
+    assertEquals(platform.config.defaults.spamText, platform.fields.last().second["spamtext"])
+    assertTrue(platform.notifications.isEmpty())
+    engine.answer("room", "applicant", 79, platform.clock + 3, "I would like to discuss photography.")
+    assertEquals(GatewayPhase.WAITING_FOR_DECISION, store.request(id)!!.phase)
+    engine.step(id)
+    assertEquals(1, platform.sends.count { it.second == "waiting_for_review" })
+    assertEquals(1, platform.notifications.size)
+  }
+
+  @Test fun `length counts Unicode code points and ignores padding and format characters`() {
+    assertEquals(2, GatewayEngine.responseCharacters("😀😀"))
+    assertEquals(3, GatewayEngine.responseCharacters("  Y e s\t\n\u00a0\u200b\u200d"))
+    assertEquals(0, GatewayEngine.responseCharacters("\u0000\u200b\u00a0 "))
+    platform.config = platform.config.copy(defaults = platform.config.defaults.copy(minResponseChars = 4))
+    val id = start(); prompted(id)
+    engine.answer("room", "applicant", 77, platform.clock + 1, "😀😀")
+    assertEquals(GatewayPhase.WAITING_FOR_RESPONSE, store.request(id)!!.phase)
+    engine.answer("room", "applicant", 78, platform.clock + 2, "😀😀😀😀")
+    assertEquals(GatewayPhase.WAITING_FOR_DECISION, store.request(id)!!.phase)
+  }
+
+  @Test fun `shared rooms apply each sources minimum without combining short messages`() {
+    platform.addSource(source.copy(minResponseChars = 5))
+    platform.addSource(source.copy(id = "second", minResponseChars = 10))
+    val first = start(); prompted(first)
+    val second = start("second"); prompted(second)
+    engine.answer("room", "applicant", 77, platform.clock + 1, "12345")
+    assertEquals(GatewayPhase.WAITING_FOR_DECISION, store.request(first)!!.phase)
+    assertEquals(GatewayPhase.WAITING_FOR_RESPONSE, store.request(second)!!.phase)
+    assertEquals(listOf(first), platform.notifications.single())
+    engine.answer("room", "applicant", 78, platform.clock + 2, "67890")
+    assertEquals(GatewayPhase.WAITING_FOR_RESPONSE, store.request(second)!!.phase)
+    engine.answer("room", "applicant", 79, platform.clock + 3, "1234567890")
+    assertEquals(GatewayPhase.WAITING_FOR_DECISION, store.request(second)!!.phase)
+    assertEquals(listOf(second), platform.notifications.last())
+  }
+
+  @Test fun `deferred short response is revalidated after receipt recovery`() {
+    platform.config = platform.config.copy(defaults = platform.config.defaults.copy(minResponseChars = 20))
+    val id = start()
+    platform.pendingReceipt = true
+    engine.step(id)
+    engine.answer("room", "applicant", 77, platform.clock + 1, "Yes")
+    platform.pendingReceipt = false
+    GatewayEngine(store, platform).step(id)
+    engine.answer("room", "applicant", 77, platform.clock + 1, "Yes")
+    assertEquals(GatewayPhase.WAITING_FOR_RESPONSE, store.request(id)!!.phase)
+    assertTrue(platform.notifications.isEmpty())
+    assertEquals(1, platform.sends.count { it.second == "response_too_short" })
+  }
+
+  @Test fun `old or expired answers neither qualify nor produce a short-answer reminder`() {
+    platform.config = platform.config.copy(defaults = platform.config.defaults.copy(minResponseChars = 20))
+    val id = start(); prompted(id)
+    engine.answer("room", "applicant", 77, platform.clock - 1, "Yes")
+    engine.answer("room", "applicant", 78, platform.clock + source.removalMillis(platform.config.defaults), "A long enough answer to the question")
+    assertEquals(GatewayPhase.WAITING_FOR_RESPONSE, store.request(id)!!.phase)
+    assertTrue(platform.notifications.isEmpty())
+    assertFalse(platform.sends.any { it.second == "response_too_short" })
   }
 
   private class FakePlatform(source: GatewayGroup) : GatewayPlatform {

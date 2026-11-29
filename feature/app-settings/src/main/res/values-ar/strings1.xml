@@ -1,7 +1,6 @@
 <?xml version='1.0' encoding='UTF-8'?>
 <resources>
   <string name="preferences_chats__backups">النُسخ الاحتياطية</string>
-  <string name="preferences_storage__none">لا شيء</string>
   <!--arrays.xml-->
   <string name="arrays__import_export_orig">استيراد / تصدير</string>
   <string name="arrays__enabled">مُفعَّل</string>

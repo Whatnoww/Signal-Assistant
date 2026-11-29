@@ -3,6 +3,15 @@ package org.thoughtcrime.securesms.keyvalue
 import android.content.Context
 import org.signal.appsettings.usernamelinks.UsernameQrCodeColorScheme
 import org.signal.core.util.logging.Log
+import org.signal.storage.keyvalue.KeyValueStore
+import org.signal.storage.keyvalue.LegacySharedPrefs
+import org.signal.storage.keyvalue.SignalStoreValues
+import org.signal.storage.keyvalue.booleanValue
+import org.signal.storage.keyvalue.integerValue
+import org.signal.storage.keyvalue.longValue
+import org.signal.storage.keyvalue.stringValue
+import org.signal.storage.keyvalue.nullableBlobValue
+import org.signal.storage.keyvalue.protoValue
 import org.thoughtcrime.securesms.database.model.databaseprotos.PendingChangeNumberMetadata
 import org.thoughtcrime.securesms.jobmanager.impl.ChangeNumberConstraintObserver
 import org.thoughtcrime.securesms.jobmanager.impl.SealedSenderConstraint
@@ -45,6 +54,7 @@ class MiscellaneousValues internal constructor(store: KeyValueStore, context: Co
     private const val NEXT_DATABASE_ANALYSIS_TIME = "misc.next_database_analysis_time"
     private const val LAST_NETWORK_RESET_TIME = "misc.last_network_reset_time"
     private const val LAST_WEBSOCKET_CONNECT_TIME = "misc.last_websocket_connect_time"
+    private const val LAST_PROCESS_EXIT_TIMESTAMP_SEEN = "misc.last_process_exit_timestamp_seen"
     private const val LAST_CONNECTIVITY_WARNING_TIME = "misc.last_connectivity_warning_time"
     private const val NEW_LINKED_DEVICE_ID = "misc.new_linked_device_id"
     private const val NEW_LINKED_DEVICE_CREATED_TIME = "misc.new_linked_device_created_time"
@@ -202,7 +212,8 @@ class MiscellaneousValues internal constructor(store: KeyValueStore, context: Co
     putBoolean(STARTED_QUOTE_THUMBNAIL_MIGRATION, true)
   }
 
-  public override fun getKeysToIncludeInBackup(): List<String> {
+  override val keysToIncludeInBackup: List<String>
+    get() {
     return listOf(STARTED_QUOTE_THUMBNAIL_MIGRATION,
                   BACKUP_STORE_ZIPFILE_PREF, // JW: added keys to backup
                   BACKUP_STORE_ZIPFILE_PLAIN_PREF,
@@ -440,6 +451,9 @@ class MiscellaneousValues internal constructor(store: KeyValueStore, context: Co
    * The last time you successfully connected to the websocket.
    */
   var lastWebSocketConnectTime: Long by longValue(LAST_WEBSOCKET_CONNECT_TIME, System.currentTimeMillis())
+
+  /** The timestamp of the newest process exit we have already logged, so each exit is only reported once. */
+  var lastProcessExitTimestampSeen: Long by longValue(LAST_PROCESS_EXIT_TIMESTAMP_SEEN, 0)
 
   /**
    * The last time we prompted the user regarding a [org.thoughtcrime.securesms.util.ConnectivityWarning].

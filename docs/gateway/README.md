@@ -3,8 +3,10 @@
 Gateway reviews native Group V2 join requests in a persistent room. Identity is
 always the applicant ACI. Each source request has a durable generation and stable
 number; one applicant can have several requests in the same room. One new plain
-text answer satisfies the prompts already issued for that batch. A later prompt
-requires another answer.
+text answer satisfies the prompts already issued for that batch whose minimum
+response length it meets. A later prompt requires another answer. Applicants get a
+waiting message; only current source administrators present in the room receive
+the detailed completion notice, irrespective of whether admin mentions are on.
 
 ## Configuration
 
@@ -167,6 +169,21 @@ Plain text URLs without preview metadata remain text. Media/captions, edits,
 reactions and commands do not pass screening. Signal's
 long-text transport attachment is treated as text.
 
+The source command `!gateway minresponsechars <0–4096|default>` controls minimum
+non-whitespace Unicode characters per answer. The template default is 20; older
+XML without a value keeps the previous behavior (0). Short replies repeat the
+question at most once every 30 seconds without extending the original deadline.
+They never count toward another short reply's length.
+
+Room administrators can enable `!gateway isolateusers enable` to send targeted
+admin deletes to other non-admin members for active applicants' messages. The
+author, Assistant and room/source admins retain their copies. Recipients are
+capped when queued and rechecked before each attempt. Deletes are not synced to
+Assistant's linked devices and cannot be replayed through the native resend log.
+The existing `deletemedia` policy takes precedence for media. This is best effort
+moderation after delivery: it cannot prevent previews, screenshots, modified
+clients ignoring deletes, or direct messages. It is not a confidentiality boundary.
+
 ## Jobs, races and storage
 
 Incoming processing only classifies events and enqueues immutable identifiers.
@@ -198,7 +215,8 @@ state online; permission/conflict guards and approval blocklist checks remain in
 place. The configured 30-second discovery fallback remains unchanged. Request-ID
 lookups query a single row rather than loading all active tracking.
 
-The separate SQLCipher file is `signal-assistant-gateway.db`, schema version 1.
+The separate SQLCipher file is `signal-assistant-gateway.db`, schema version 2.
+The version 1 migration adds a durable audience table without changing reviews.
 There are no Gateway tables or migrations in Signal's primary database. Tracking
 holds active work, session ownership, pending transport metadata, cooldowns and
 minimal suppression markers. Completed transport records are compacted; finished
@@ -244,8 +262,8 @@ empty audience never becomes a broadcast. Native sender-key fanout is used where
 eligible, with Signal's normal individual-send fallback, including one-recipient
 owner edits. The group sender key remains shared group cryptographic state; this
 controls delivery rather than creating a separate private conversation. Audience
-metadata stays in Gateway's existing outgoing tracking while the native message
-exists; no Signal database schema migration is introduced.
+metadata stays in Gateway's separate audience table while the native message
+exists, even after a review is pruned; no Signal database schema migration is introduced.
 
 The old global mark-all-conversations-read hook has been removed from successful
 group and individual sends. In the supplied log, the sender-key transmission

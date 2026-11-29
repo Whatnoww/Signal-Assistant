@@ -1,6 +1,5 @@
 <?xml version='1.0' encoding='UTF-8'?>
 <resources>
-  <string name="preferences_storage__none">Cap</string>
   <string name="preferences_chats__backups">Còpies de seguretat</string>
   <string name="preferences_chats__chat_backups">Còpies de seguretat de xats</string>
   <!--arrays.xml-->

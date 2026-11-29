@@ -168,10 +168,10 @@ class GitHubAutoReplyJob private constructor(parameters: Parameters, private val
         messageToEdit = messageToEdit,
         outgoingQuote = quote
       )
-      audience?.let { org.thoughtcrime.securesms.gateway.GatewayAudience.reserve(context, it, timestamp, invocation) }
+      val audienceMetadata = audience?.let { org.thoughtcrime.securesms.gateway.GatewayAudience.reserve(context, it, timestamp, invocation) }
       org.thoughtcrime.securesms.gateway.GatewayRuntime.prepareSend(context, recipient, timestamp, invocation, ownerRecovery)
       if (audience == null) MessageSender.send(context, outgoing, threadId, MessageSender.SendType.SIGNAL, null, null)
-      else MessageSender.sendAssistantGroupReply(context, outgoing, threadId, audience.encode())
+      else MessageSender.sendAssistantGroupReply(context, outgoing, threadId, requireNotNull(audienceMetadata))
       return outgoing
     }
   }

@@ -18,6 +18,29 @@ class GatewayConfigurationTest {
     </category></groups></response></command></commands>
   """.trimIndent())
 
+  @Test fun `minimum response and isolation settings validate inherit and reset`() {
+    val doc = document("<minresponsechars>40</minresponsechars><isolateusers>1</isolateusers>", "<minresponsechars>20</minresponsechars>")
+    var config = GatewayConfiguration.parse(doc)
+    assertEquals(40, config.groups.getValue("source").minimumResponseChars(config.defaults))
+    assertTrue(config.groups.getValue("source").isolateUsers)
+    GatewayConfiguration.set(doc, "source", "minresponsechars", null)
+    config = GatewayConfiguration.parse(doc)
+    assertEquals(20, config.groups.getValue("source").minimumResponseChars(config.defaults))
+    GatewayConfiguration.set(doc, "source", "minresponsechars", "0")
+    config = GatewayConfiguration.parse(doc)
+    assertEquals(0, config.groups.getValue("source").minimumResponseChars(config.defaults))
+    assertEquals(0, GatewayConfiguration.parse(document()).defaults.minResponseChars)
+    listOf("-1", "4097", "999999999999", "yes", "").forEach { invalid ->
+      assertThrows(IllegalArgumentException::class.java) { GatewayConfiguration.parse(document("<minresponsechars>$invalid</minresponsechars>")) }
+      assertThrows(IllegalArgumentException::class.java) { GatewayConfiguration.parse(document(defaults = "<minresponsechars>$invalid</minresponsechars>")) }
+    }
+    assertThrows(IllegalArgumentException::class.java) { GatewayConfiguration.parse(document("<isolateusers>true</isolateusers>")) }
+    assertEquals(GatewayCommand.Set("isolateusers", "1"), GatewayCommand.parse("!gateway isolateusers enable", emptyList()))
+    assertEquals(GatewayCommand.Set("minresponsechars", "20"), GatewayCommand.parse("!gateway minresponsechars 20", emptyList()))
+    assertEquals(GatewayCommand.Set("minresponsechars", null), GatewayCommand.parse("!gateway minresponsechars default", emptyList()))
+    assertThrows(IllegalArgumentException::class.java) { GatewayCommand.parse("!gateway minresponsechars 4097", emptyList()) }
+  }
+
   @Test fun `missing booleans are disabled and timing defaults are distinct`() {
     val config = GatewayConfiguration.parse(document())
     val group = config.groups.getValue("source")

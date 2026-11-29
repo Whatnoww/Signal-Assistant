@@ -140,6 +140,7 @@ public final class JobManagerFactories {
     return new HashMap<>() {{
       put(AccountConsistencyWorkerJob.KEY,             new AccountConsistencyWorkerJob.Factory());
       put(AdminDeleteSendJob.KEY,                      new AdminDeleteSendJob.Factory());
+      put(GatewayIsolationDeleteJob.KEY,               new GatewayIsolationDeleteJob.Factory());
       put(AnalyzeDatabaseJob.KEY,                      new AnalyzeDatabaseJob.Factory());
       put(ApkUpdateJob.KEY,                            new ApkUpdateJob.Factory());
       put(ArchiveAttachmentBackfillJob.KEY,            new ArchiveAttachmentBackfillJob.Factory());

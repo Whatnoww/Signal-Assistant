@@ -15,7 +15,8 @@ internal data class GatewayDefaults(
   val admissionHours: Long = 96,
   val dmScanMinutes: Long = 15,
   val groupScanMinutes: Long = 0,
-  val joinPollSeconds: Long = 30
+  val joinPollSeconds: Long = 30,
+  val minResponseChars: Int = 0
 )
 
 internal data class GatewayGroup(
@@ -31,8 +32,11 @@ internal data class GatewayGroup(
   val spamText: String? = null,
   val reminderHours: Long? = null,
   val removalHours: Long? = null,
-  val admissionHours: Long? = null
+  val admissionHours: Long? = null,
+  val minResponseChars: Int? = null,
+  val isolateUsers: Boolean = false
 ) {
+  fun minimumResponseChars(defaults: GatewayDefaults) = minResponseChars ?: defaults.minResponseChars
   fun reminderMillis(defaults: GatewayDefaults) = TimeUnit.HOURS.toMillis(reminderHours ?: defaults.reminderHours)
   fun removalMillis(defaults: GatewayDefaults) = TimeUnit.HOURS.toMillis(removalHours ?: defaults.removalHours)
   fun admissionMillis(defaults: GatewayDefaults) = TimeUnit.HOURS.toMillis(admissionHours ?: defaults.admissionHours)
@@ -69,7 +73,8 @@ internal data class GatewayConfiguration(
         groupScanMinutes = defaults?.direct("scancooldowns").minutes("groupminutes") ?: fallback.groupScanMinutes,
         joinPollSeconds = defaults?.value("joinpollseconds")?.let { value ->
           requireNotNull(value.toLongOrNull()?.takeIf { it == 0L || it in 15L..3600L }) { "joinpollseconds must be 0 or between 15 and 3600 seconds." }
-        } ?: fallback.joinPollSeconds
+        } ?: fallback.joinPollSeconds,
+        minResponseChars = defaults.characters("minresponsechars") ?: fallback.minResponseChars
       )
       require(times.reminderHours < times.removalHours) { "Reminder must precede removal." }
       val groups = linkedMapOf<String, GatewayGroup>()
@@ -85,7 +90,8 @@ internal data class GatewayConfiguration(
           block.boolean("enabled"), block?.value("groupid").orEmpty(), block.boolean("admin"),
           block.boolean("deletemedia"), block.boolean("mentionadmins"), block.boolean("throttle"),
           block?.value("spamtext")?.also { require(it.isNotBlank()) { "Spam question must not be empty." } },
-          block.hours("reminderhours"), block.hours("removalhours"), block.hours("admissionhours")
+          block.hours("reminderhours"), block.hours("removalhours"), block.hours("admissionhours"),
+          block.characters("minresponsechars"), block.boolean("isolateusers")
         )
         require((settings.reminderHours ?: times.reminderHours) < (settings.removalHours ?: times.removalHours)) { "Reminder must precede removal for ${settings.name}." }
         require(!settings.enabled || settings.destination.isNotBlank()) { "An enabled Gateway needs a destination." }
@@ -131,11 +137,11 @@ internal data class GatewayConfiguration(
       group.set("silent", "1")
       val policy = group.ensure("gateway")
       policy.set("groupid", id)
-      listOf("enabled", "admin", "deletemedia", "mentionadmins", "throttle").forEach { policy.set(it, "0") }
+      listOf("enabled", "admin", "deletemedia", "isolateusers", "mentionadmins", "throttle").forEach { policy.set(it, "0") }
     }
 
     fun set(commands: CommandDocument, id: String, field: String, value: String?) {
-      require(field in setOf("enabled", "groupid", "admin", "deletemedia", "mentionadmins", "throttle", "spamtext", "reminderhours", "removalhours", "admissionhours"))
+      require(field in setOf("enabled", "groupid", "admin", "deletemedia", "mentionadmins", "throttle", "spamtext", "reminderhours", "removalhours", "admissionhours", "minresponsechars", "isolateusers"))
       val nodes = commands.document.getElementsByTagName("group")
       val matches = (0 until nodes.length).map { nodes.item(it) as Element }.filter { it.value("groupid") == id }
       require(matches.size == 1) { "Group must have exactly one configuration entry." }
@@ -153,6 +159,9 @@ private fun Element?.boolean(tag: String): Boolean {
   val value = this?.value(tag) ?: return false
   require(value == "0" || value == "1") { "$tag must be 0 or 1." }
   return value == "1"
+}
+private fun Element?.characters(tag: String): Int? = this?.value(tag)?.let { value ->
+  requireNotNull(value.toIntOrNull()?.takeIf { it in 0..4096 }) { "$tag must be between 0 and 4096 characters." }
 }
 private fun Element?.hours(tag: String): Long? = this?.value(tag)?.let { value -> value.toLongOrNull()?.also { require(it in 1..87600) { "$tag must be positive hours (at most ten years)." } } ?: error("$tag must be hours.") }
 private fun Element?.minutes(tag: String): Long? = this?.value(tag)?.let { value -> value.toLongOrNull()?.also { require(it in 0..5256000) } ?: error("$tag must be minutes.") }

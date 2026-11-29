@@ -2,7 +2,6 @@
 <resources>
   <string name="preferences_chats__backups">Sauvegardes</string>
   <string name="preferences_chats__chat_backups">Sauvegarde des conversations</string>
-  <string name="preferences_storage__none">Aucune</string>
   <!--arrays.xml-->
   <string name="arrays__import_export_orig">Importer / exporter</string>
   <string name="arrays__enabled">Activé</string>

@@ -2,7 +2,6 @@
 <resources>
   <string name="preferences_chats__backups">Kopie zapasowe</string>
   <string name="preferences_chats__chat_backups">Kopia zapasowa czatów</string>
-  <string name="preferences_storage__none">Brak</string>
   <!--arrays.xml-->
   <string name="arrays__import_export_orig">Import / eksport</string>
   <string name="arrays__enabled">Włączone</string>

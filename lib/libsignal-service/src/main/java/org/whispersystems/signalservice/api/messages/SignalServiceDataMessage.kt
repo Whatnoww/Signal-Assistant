@@ -54,7 +54,9 @@ class SignalServiceDataMessage private constructor(
   val pollTerminate: Optional<PollTerminate>,
   val pinnedMessage: Optional<PinnedMessage>,
   val unpinnedMessage: Optional<UnpinnedMessage>,
-  val adminDelete: Optional<AdminDelete>
+  val adminDelete: Optional<AdminDelete>,
+  /** Local transport policy only: never serialized into the recipient's message. */
+  val isRecipientScopedAdminDelete: Boolean
 ) {
   val isActivatePaymentsRequest: Boolean = payment.map { it.isActivationRequest }.orElse(false)
   val isPaymentsActivated: Boolean = payment.map { it.isActivation }.orElse(false)
@@ -111,6 +113,7 @@ class SignalServiceDataMessage private constructor(
     private var pinnedMessage: PinnedMessage? = null
     private var unpinnedMessage: UnpinnedMessage? = null
     private var adminDelete: AdminDelete? = null
+    private var recipientScopedAdminDelete: Boolean = false
 
     fun withTimestamp(timestamp: Long): Builder {
       this.timestamp = timestamp
@@ -255,6 +258,14 @@ class SignalServiceDataMessage private constructor(
 
     fun withAdminDelete(adminDelete: AdminDelete?): Builder {
       this.adminDelete = adminDelete
+      recipientScopedAdminDelete = false
+      return this
+    }
+
+    /** Delete only at explicit recipients, retaining the sender's linked-device copies. */
+    fun withRecipientScopedAdminDelete(adminDelete: AdminDelete): Builder {
+      this.adminDelete = adminDelete
+      recipientScopedAdminDelete = true
       return this
     }
 
@@ -291,7 +302,8 @@ class SignalServiceDataMessage private constructor(
         pollTerminate = pollTerminate.asOptional(),
         pinnedMessage = pinnedMessage.asOptional(),
         unpinnedMessage = unpinnedMessage.asOptional(),
-        adminDelete = adminDelete.asOptional()
+        adminDelete = adminDelete.asOptional(),
+        isRecipientScopedAdminDelete = recipientScopedAdminDelete
       )
     }
   }

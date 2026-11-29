@@ -2,7 +2,6 @@
 <resources>
   <string name="preferences_chats__backups">Säkerhetskopior</string>
   <string name="preferences_chats__chat_backups">Säkerhetskopior av chattar</string>
-  <string name="preferences_storage__none">Ingen</string>
   <!--arrays.xml-->
   <string name="arrays__import_export_orig">Importera/exportera</string>
   <string name="arrays__enabled">Aktiverad</string>

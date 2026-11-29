@@ -2,7 +2,6 @@
 <resources>
   <string name="preferences_chats__backups">גיבויים</string>
   <string name="preferences_chats__chat_backups">גיבויי צ׳אטים</string>
-  <string name="preferences_storage__none">אין</string>
   <string name="arrays__import_export_orig">ייבא / ייצא</string>
   <string name="arrays__enabled">מאופשר</string>
   <string name="arrays__disabled">מושבת</string>

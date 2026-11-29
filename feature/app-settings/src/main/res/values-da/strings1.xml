@@ -1,6 +1,5 @@
 <?xml version='1.0' encoding='UTF-8'?>
 <resources>
-  <string name="preferences_storage__none">Ingen</string>
   <string name="preferences_chats__backups">Sikkerhedskopier</string>
   <string name="preferences_chats__chat_backups">Sikkerhedskopier af chats</string>
   <!--arrays.xml-->

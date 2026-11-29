@@ -97,7 +97,7 @@ internal object GatewayController {
     if (command is GatewayCommand.Throttle) {
       if (!AdminCommands.isAuthorized(BuildConfig.ADMIN_ACI, aci)) return true
       try {
-        GroupId.parseOrThrow(command.group).requireV2()
+        require(GroupId.parse(command.group).isV2) { "Use the group ID returned by !groupid in a Signal group." }
         val target = platform.group(command.group, false)
         GitHubAutoReply.updateConfiguration(context) { document ->
           GatewayConfiguration.ensureRoom(document, command.group, target.name)
@@ -150,17 +150,18 @@ internal object GatewayController {
           val room = config.groups[if (isRoom) groupId else policy?.destination]
           val status = policy?.let { "${it.name}${if (!it.publiclyListed) " [silent]" else ""}: Gateway ${if (it.enabled) "enabled" else "disabled"}; destination ${it.destination}; administrative actions ${if (it.admin) "enabled" else "disabled"}." }
             ?: "This group is not configured. Add a group entry to the XML; use <silent>1</silent> to keep it out of public listings."
-          val media = room?.let { "Media deletion in ${it.name}: ${if (it.deleteMedia) "enabled" else "disabled"}." }.orEmpty()
+          val media = room?.let { "Media deletion in ${it.name}: ${if (it.deleteMedia) "enabled" else "disabled"}; applicant message isolation: ${if (it.isolateUsers) "enabled" else "disabled"}." }.orEmpty()
+          val minimum = policy?.let { "Minimum screening response: ${it.minimumResponseChars(config.defaults)} non-whitespace characters." }.orEmpty()
           val controls = listOfNotNull(config.help["source-admin"].takeIf { policy != null }, config.help["gateway-admin"].takeIf { isRoom })
-          val details = concatenate(listOf(platform.template("gateway_status", mapOf("gateway_status" to GatewayText(listOf(status, media).filter { it.isNotEmpty() }.joinToString("\n"))))) + controls)
+          val details = concatenate(listOf(platform.template("gateway_status", mapOf("gateway_status" to GatewayText(listOf(status, media, minimum).filter { it.isNotEmpty() }.joinToString("\n"))))) + controls)
           platform.sendOnce("command:$messageId", 0, "gateway_status", sender, details)
         }
         is GatewayCommand.Set -> {
           var changeDescription = ""
           GitHubAutoReply.updateConfiguration(context) { document ->
             val latest = GatewayConfiguration.parse(document)
-            if (command.field == "deletemedia") {
-              require(latest.groups.values.any { it.destination == groupId }) { "Run !gateway deletemedia in the configured Gateway group." }
+            if (command.field in setOf("deletemedia", "isolateusers")) {
+              require(latest.groups.values.any { it.destination == groupId }) { "Run !gateway ${command.field} in the configured Gateway group." }
               GatewayConfiguration.ensureRoom(document, groupId, platform.group(groupId, false).name)
             }
             val policy = GatewayConfiguration.parse(document).groups[groupId] ?: error("Group is not configured.")
@@ -168,7 +169,7 @@ internal object GatewayController {
             require(aci in platform.group(groupId, true).admins) { "Your administrator role changed." }
             if (command.field == "groupid") {
               val destination = requireNotNull(command.value)
-              GroupId.parseOrThrow(destination).requireV2()
+              require(GroupId.parse(destination).isV2) { "Use the group ID returned by !groupid in the Gateway group." }
               require(store.requests().none { it.source == groupId && it.active }) { "Resolve active reviews before changing the Gateway destination." }
               require(destination !in reportingGroups()) { "Reporting groups cannot be Gateway destinations." }
               require(platform.group(destination, true).let { it.active && it.botAdmin && it.canPost && it.canAdd && it.applicantsCanPost }) { "The destination requires bot administration and must allow applicants to send messages." }
@@ -240,6 +241,8 @@ internal object GatewayController {
       "enabled" -> if (group.enabled) "enabled" else "disabled"
       "admin" -> if (group.admin) "enabled" else "disabled"
       "deletemedia" -> if (group.deleteMedia) "enabled" else "disabled"
+      "isolateusers" -> if (group.isolateUsers) "enabled" else "disabled"
+      "minresponsechars" -> group.minResponseChars?.let { "$it non-whitespace characters" } ?: "universal default"
       "mentionadmins" -> if (group.mentionAdmins) "enabled" else "disabled"
       "groupid" -> group.destination.ifBlank { "not configured" }
       "spamtext" -> group.spamText ?: "universal default"
@@ -251,6 +254,8 @@ internal object GatewayController {
       "enabled" -> "Gateway processing"
       "admin" -> "Source administrative actions"
       "deletemedia" -> "Media deletion"
+      "isolateusers" -> "Applicant message isolation (deletion after delivery)"
+      "minresponsechars" -> "Minimum screening response"
       "mentionadmins" -> "Administrator mentions"
       "groupid" -> "Gateway destination"
       "spamtext" -> "Spam question"
