@@ -28,10 +28,11 @@ Relevant source administrators can then approve or deny. They can also decide
 **before the applicant answers**. Passing screening never automatically approves
 a source-group request.
 
-In a group chat, each sender can receive two public `!groups` / `!group`
-directory replies within a rolling five-minute window. Configured aliases and
-numbered category requests share that allowance. Further requests receive the
-directory privately and a group reply quoting their command saying “Sent privately”.
+Each group chat can receive two public `!groups` / `!group` directory replies
+within a rolling five-minute window, shared by all senders in that group.
+Configured aliases and numbered category requests share that allowance. Further
+requests receive the directory privately and a group reply quoting their command
+saying “Sent privately”.
 Private responses do not accept the sender as a contact or enable profile sharing.
 They do not extend the window; public slots reopen as the earlier commands age
 past five minutes. Link-refresh edits stay in the original reply's chat.

@@ -225,7 +225,7 @@ internal class GatewayStore(private val db: SupportSQLiteDatabase) {
     if (requests().none { it.room == room && it.aci == aci && it.active }) db.delete("session", "room=? AND aci=?", arrayOf(room, aci))
   }
 
-  /** Two public directory invocations per sender/room in a rolling five-minute window. */
+  /** Two public directory invocations shared by all senders in a room in a rolling five-minute window. */
   fun reserveGroupReply(room: String, aci: String, invocation: Long, now: Long, nextTimestamp: () -> Long): GroupReplyDelivery = transaction {
     clearExpired(now)
     val existing = db.query("SELECT room,aci,private_reply,response_at,notice_at FROM group_reply WHERE invocation=?", arrayOf(invocation)).use {
@@ -235,7 +235,7 @@ internal class GatewayStore(private val db: SupportSQLiteDatabase) {
       } else null
     }
     existing ?: run {
-      val count = db.query("SELECT COUNT(*) FROM group_reply WHERE room=? AND aci=? AND private_reply=0 AND created_at>?", arrayOf(room, aci, now - 300_000L)).use {
+      val count = db.query("SELECT COUNT(*) FROM group_reply WHERE room=? AND private_reply=0 AND created_at>?", arrayOf(room, now - 300_000L)).use {
         it.moveToFirst(); it.getInt(0)
       }
       val delivery = GroupReplyDelivery(count >= 2, nextTimestamp(), nextTimestamp())

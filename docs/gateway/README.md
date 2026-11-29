@@ -241,11 +241,12 @@ state online; permission/conflict guards and approval blocklist checks remain in
 place. The configured 30-second discovery fallback remains unchanged. Request-ID
 lookups query a single row rather than loading all active tracking.
 
-The separate SQLCipher file is `signal-assistant-gateway.db`, schema version 2.
+The separate SQLCipher file is `signal-assistant-gateway.db`, schema version 3.
 The version 1 migration adds a durable audience table without changing reviews.
-Schema version 3 also stores directory-command routing and the per-sender, per-room
-five-minute public reply allowance. Routing metadata expires after one day; no
-message bodies are stored there. Upgrades preserve existing reviews and audiences.
+Schema version 3 also stores directory-command routing and the per-room
+five-minute public reply allowance shared by all senders. Routing metadata expires
+after one day; no message bodies are stored there. Upgrades preserve existing
+reviews and audiences.
 There are no Gateway tables or migrations in Signal's primary database. Tracking
 holds active work, session ownership, pending transport metadata, cooldowns and
 minimal suppression markers. Completed transport records are compacted; finished

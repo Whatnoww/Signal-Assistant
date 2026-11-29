@@ -21,27 +21,27 @@ class GatewayStoreTest {
   @After fun cleanup() = db.close()
   private fun intake(generation: Long = 1) = store.intake(source, "applicant", generation, GatewayDefaults(), 1000)
 
-  @Test fun `directory allowance is per sender and room and survives restart without private requests extending it`() {
+  @Test fun `directory allowance is shared by all senders in a room and survives restart without private requests extending it`() {
     var stamp = 1000L
     fun reserve(room: String, aci: String, id: Long, now: Long) =
       GatewayStore(db).reserveGroupReply(room, aci, id, now) { ++stamp }
     val first = reserve("room", "alice", 1, 1000)
     assertFalse(first.privately)
-    assertFalse(reserve("room", "alice", 2, 61000).privately)
-    assertTrue(reserve("room", "alice", 3, 62000).privately)
-    assertFalse(reserve("room", "bob", 4, 62000).privately)
+    assertFalse(reserve("room", "bob", 2, 61000).privately)
+    assertTrue(reserve("room", "charlie", 3, 62000).privately)
+    assertTrue(reserve("room", "bob", 4, 62000).privately)
     assertFalse(reserve("other", "alice", 5, 62000).privately)
     assertEquals(first, reserve("room", "alice", 1, 100000))
-    assertTrue(reserve("room", "alice", 6, 300999).privately)
-    assertFalse(reserve("room", "alice", 7, 301000).privately)
+    assertTrue(reserve("room", "bob", 6, 300999).privately)
+    assertFalse(reserve("room", "charlie", 7, 301000).privately)
     assertTrue(reserve("room", "alice", 8, 360999).privately)
-    assertFalse(reserve("room", "alice", 9, 361000).privately)
+    assertFalse(reserve("room", "bob", 9, 361000).privately)
     // A previously private invocation stays private even once both public slots reopen.
     val privateDelivery = reserve("room", "alice", 10, 362000)
     assertTrue(privateDelivery.privately)
     assertEquals(privateDelivery, reserve("room", "alice", 10, 700000))
-    assertFalse(reserve("room", "alice", 11, 700000).privately)
-    assertFalse(reserve("room", "alice", 12, 700000).privately)
+    assertFalse(reserve("room", "bob", 11, 700000).privately)
+    assertFalse(reserve("room", "charlie", 12, 700000).privately)
     assertTrue(reserve("room", "alice", 13, 700000).privately)
   }
 

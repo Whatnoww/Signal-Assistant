@@ -641,18 +641,30 @@ class GitHubAutoReplyJobTest {
   }
 
   @Test
-  fun `directory allowance does not affect other senders rooms commands or direct chats`() {
+  fun `directory allowance is shared by senders without affecting other rooms commands or direct chats`() {
     directoryCommands()
     val alice = recipients.createRecipient("Alice", profileSharing = false)
     val bob = recipients.createRecipient("Bob")
-    val first = recipients.createGroup(alice, bob)
+    val charlie = recipients.createRecipient("Charlie", profileSharing = false)
+    val first = recipients.createGroup(alice, bob, charlie)
     val second = recipients.createGroup(alice)
-    repeat(3) { runJob(insertRequest(alice, first.groupId, "!groups", 1000L + it)) }
-    runJob(insertRequest(bob, first.groupId, "!groups", 2000))
+    runJob(insertRequest(alice, first.groupId, "!groups", 1000))
+    runJob(insertRequest(bob, first.groupId, "!group 1", 1001))
+    val privateRequest = insertRequest(charlie, first.groupId, "!links", 1002)
+    runJob(privateRequest)
+    assertEquals(listOf(first.recipientId, first.recipientId, charlie, first.recipientId), sentMessages.map { it.threadRecipient.id })
+    assertEquals(listOf("Group Chats", "Group Chats", "Group Chats", "Sent privately"), sentMessages.map { it.body })
+    val request = SignalDatabase.messages.getMessageRecord(privateRequest)
+    assertEquals(request.dateSent, sentMessages.last().outgoingQuote!!.id)
+    assertEquals(charlie, sentMessages.last().outgoingQuote!!.author)
+    assertEquals(request.body, sentMessages.last().outgoingQuote!!.text)
+    assertTrue(org.thoughtcrime.securesms.gateway.GatewayRuntime.preservesContact(RuntimeEnvironment.getApplication(), charlie.toLong(), sentMessages[2].sentTimeMillis))
+    assertFalse(Recipient.resolved(charlie).fresh().isProfileSharing)
+    assertFalse(Recipient.resolved(charlie).fresh().isSystemContact)
     runJob(insertRequest(alice, second.groupId, "!group", 2001))
-    runJob(insertRequest(alice, first.groupId, "!other", 2002))
+    runJob(insertRequest(charlie, first.groupId, "!other", 2002))
     runJob(insertRequest(bob, body = "!groups", timestamp = 2003))
-    assertEquals(listOf(first.recipientId, second.recipientId, first.recipientId, bob), sentMessages.takeLast(4).map { it.threadRecipient.id })
+    assertEquals(listOf(second.recipientId, first.recipientId, bob), sentMessages.takeLast(3).map { it.threadRecipient.id })
   }
 
   @Test
