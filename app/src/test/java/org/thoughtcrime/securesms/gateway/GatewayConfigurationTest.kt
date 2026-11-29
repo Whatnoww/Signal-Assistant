@@ -54,6 +54,50 @@ class GatewayConfigurationTest {
     assertEquals(30L, config.defaults.joinPollSeconds)
   }
 
+  @Test fun `administrator review periods default inherit override and reset independently of screening`() {
+    val legacy = GatewayConfiguration.parse(document())
+    assertEquals(12L, legacy.defaults.adminReminderHours)
+    assertEquals(72L, legacy.defaults.autoDenyHours)
+    val doc = document("<adminreminderhours>6</adminreminderhours><autodenyhours>48</autodenyhours>",
+      "<adminreminderhours>24</adminreminderhours><autodenyhours>96</autodenyhours>")
+    var config = GatewayConfiguration.parse(doc)
+    var source = config.groups.getValue("source")
+    assertEquals(6 * 3_600_000L, source.adminReminderMillis(config.defaults))
+    assertEquals(48 * 3_600_000L, source.autoDenyMillis(config.defaults))
+    GatewayConfiguration.set(doc, "source", "adminreminderhours", null)
+    GatewayConfiguration.set(doc, "source", "autodenyhours", null)
+    config = GatewayConfiguration.parse(doc)
+    source = config.groups.getValue("source")
+    assertNull(source.adminReminderHours)
+    assertNull(source.autoDenyHours)
+    assertEquals(24 * 3_600_000L, source.adminReminderMillis(config.defaults))
+    assertEquals(96 * 3_600_000L, source.autoDenyMillis(config.defaults))
+    assertEquals(72L, config.defaults.reminderHours)
+    assertEquals(96L, config.defaults.removalHours)
+    listOf("adminreminder", "autodeny").forEach { command ->
+      assertEquals(GatewayCommand.Set("${command}hours", "24"), GatewayCommand.parse("!gateway $command 24", emptyList()))
+      assertEquals(GatewayCommand.Set("${command}hours", null), GatewayCommand.parse("!gateway $command default", emptyList()))
+    }
+  }
+
+  @Test fun `review periods reject invalid values and require the effective reminder before denial`() {
+    listOf("adminreminder", "autodeny").forEach { command ->
+      listOf("0", "-1", "1.5", "87601", "9223372036854775808", "yes", "").forEach { value ->
+        assertThrows(IllegalArgumentException::class.java) { GatewayCommand.parse("!gateway $command $value", emptyList()) }
+        assertThrows(IllegalArgumentException::class.java) { GatewayConfiguration.parse(document("<${command}hours>$value</${command}hours>")) }
+        assertThrows(IllegalArgumentException::class.java) { GatewayConfiguration.parse(document(defaults = "<${command}hours>$value</${command}hours>")) }
+      }
+    }
+    listOf("<adminreminderhours>72</adminreminderhours>", "<autodenyhours>12</autodenyhours>",
+      "<adminreminderhours>48</adminreminderhours><autodenyhours>24</autodenyhours>").forEach { invalid ->
+      assertThrows(IllegalArgumentException::class.java) { GatewayConfiguration.parse(document(invalid)) }
+      assertThrows(IllegalArgumentException::class.java) { GatewayConfiguration.parse(document(defaults = invalid)) }
+    }
+    assertThrows(IllegalArgumentException::class.java) {
+      GatewayConfiguration.parse(document("<autodenyhours>24</autodenyhours>", "<adminreminderhours>36</adminreminderhours>"))
+    }
+  }
+
   @Test fun `join polling interval supports an explicit off switch and bounded seconds`() {
     listOf(0L, 15L, 30L, 60L, 3600L).forEach { seconds ->
       assertEquals(seconds, GatewayConfiguration.parse(document(defaults = "<joinpollseconds>$seconds</joinpollseconds>")).defaults.joinPollSeconds)

@@ -21,6 +21,51 @@ class GatewayStoreTest {
   @After fun cleanup() = db.close()
   private fun intake(generation: Long = 1) = store.intake(source, "applicant", generation, GatewayDefaults(), 1000)
 
+  @Test fun `directory allowance is per sender and room and survives restart without private requests extending it`() {
+    var stamp = 1000L
+    fun reserve(room: String, aci: String, id: Long, now: Long) =
+      GatewayStore(db).reserveGroupReply(room, aci, id, now) { ++stamp }
+    val first = reserve("room", "alice", 1, 1000)
+    assertFalse(first.privately)
+    assertFalse(reserve("room", "alice", 2, 61000).privately)
+    assertTrue(reserve("room", "alice", 3, 62000).privately)
+    assertFalse(reserve("room", "bob", 4, 62000).privately)
+    assertFalse(reserve("other", "alice", 5, 62000).privately)
+    assertEquals(first, reserve("room", "alice", 1, 100000))
+    assertTrue(reserve("room", "alice", 6, 300999).privately)
+    assertFalse(reserve("room", "alice", 7, 301000).privately)
+    assertTrue(reserve("room", "alice", 8, 360999).privately)
+    assertFalse(reserve("room", "alice", 9, 361000).privately)
+    // A previously private invocation stays private even once both public slots reopen.
+    val privateDelivery = reserve("room", "alice", 10, 362000)
+    assertTrue(privateDelivery.privately)
+    assertEquals(privateDelivery, reserve("room", "alice", 10, 700000))
+    assertFalse(reserve("room", "alice", 11, 700000).privately)
+    assertFalse(reserve("room", "alice", 12, 700000).privately)
+    assertTrue(reserve("room", "alice", 13, 700000).privately)
+  }
+
+  @Test fun `version two upgrade adds directory routing without changing existing reviews or audiences`() {
+    val request = intake()
+    store.setAudience(100, "metadata")
+    db.execSQL("DROP TABLE group_reply")
+    GatewayStore.upgradeSchema(db, 2, 3)
+    assertEquals(request.id, store.requests().single().id)
+    assertEquals("metadata", store.audience(100))
+    assertFalse(store.reserveGroupReply("room", "alice", 1, 1000) { 100L }.privately)
+  }
+
+  @Test fun `version one can upgrade directly to the current schema`() {
+    val request = intake()
+    db.execSQL("DROP TABLE group_reply")
+    db.execSQL("DROP TABLE audience")
+    GatewayStore.upgradeSchema(db, 1, 3)
+    assertEquals(request.id, store.requests().single().id)
+    store.setAudience(100, "metadata")
+    assertEquals("metadata", store.audience(100))
+    assertFalse(store.reserveGroupReply("room", "alice", 1, 1000) { 100L }.privately)
+  }
+
   @Test fun `approval and denial claims have only one winner`() {
     val request = intake()
     val competing = store.request(request.id)!!

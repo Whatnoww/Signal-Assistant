@@ -204,13 +204,34 @@ internal class GatewayEngine(private val store: GatewayStore, private val platfo
         }
       }
       GatewayPhase.WAITING_FOR_DECISION -> {
+        request = initializeReviewTimer(request, source, config.defaults) ?: return
+        val reviewAt = request.data.getLong("reviewAt")
+        val expiresAt = reviewAt + request.data.getLong("autoDenyMillis")
+        if (now >= expiresAt) {
+          reviewTimeout(request, source)
+          return
+        }
+        val reminderAt = reviewAt + request.data.getLong("adminReminderMillis")
+        // Persist the next wake-up before sending, including when notification delivery fails.
+        platform.schedule(id, if (now < reminderAt && !request.data.optBoolean("adminReminded")) reminderAt else expiresAt)
         if (!request.data.optBoolean("notified")) {
           notifyReviews(listOf(request), request.data.getLong("replyId"))
+          request = store.request(id)?.takeIf { it.phase == GatewayPhase.WAITING_FOR_DECISION } ?: return
+        }
+        if (now >= reminderAt && !request.data.optBoolean("adminReminded")) {
+          val remainingHours = (expiresAt - now + 3_599_999) / 3_600_000
+          platform.send(request, "admin-reminder", "administrator_reminder",
+            mapOf("remaining_hours" to remainingHours.toString()), quoteId = request.data.getLong("replyId"))
+          store.save(request, request.transition { it.put("adminReminded", true) })
         }
       }
-      GatewayPhase.APPROVING, GatewayPhase.DENYING -> performDecision(
-        request, request.phase == GatewayPhase.APPROVING, request.data.optString("actor").ifBlank { null }, request.data.optString("outcome", "denied")
-      )
+      GatewayPhase.APPROVING, GatewayPhase.DENYING -> {
+        if (request.phase == GatewayPhase.DENYING && request.data.optString("outcome") == "review_expired") {
+          reviewTimeout(request, source)
+        } else performDecision(
+          request, request.phase == GatewayPhase.APPROVING, request.data.optString("actor").ifBlank { null }, request.data.optString("outcome", "denied")
+        )
+      }
       GatewayPhase.FINISHED -> Unit
     }
   }
@@ -218,6 +239,8 @@ internal class GatewayEngine(private val store: GatewayStore, private val platfo
   private fun deadlineDue(request: GatewayRequest, now: Long): Boolean = when (request.phase) {
     GatewayPhase.WAITING_FOR_RESPONSE -> now >= request.data.getLong("promptAt") +
       request.data.getLong(if (request.data.optBoolean("reminded")) "removalMillis" else "reminderMillis")
+    GatewayPhase.WAITING_FOR_DECISION -> request.data.has("reviewAt") && request.data.has("adminReminderMillis") && request.data.has("autoDenyMillis") &&
+      now >= request.data.getLong("reviewAt") + request.data.getLong(if (request.data.optBoolean("adminReminded")) "autoDenyMillis" else "adminReminderMillis")
     GatewayPhase.WAITING_FOR_MEMBERSHIP -> request.data.has("admissionAt") &&
       now >= request.data.getLong("admissionAt") + request.data.getLong("admissionMillis")
     else -> false
@@ -276,7 +299,7 @@ internal class GatewayEngine(private val store: GatewayStore, private val platfo
       ), quoteId = request.data.getLong("promptId"))
       store.save(request, request.transition { it.put("shortResponseId", messageId).put("shortResponseAt", platform.now()) })
     }
-    val ids = store.satisfy(room, aci, messageId, messageTime, accepted.map { it.id }.toSet())
+    val ids = store.satisfy(room, aci, messageId, messageTime, accepted.map { it.id }.toSet(), reviewAt = platform.now())
     val requests = ids.mapNotNull(store::request)
     if (requests.isNotEmpty()) {
       requests.forEach { platform.schedule(it.id, platform.now()) }
@@ -413,6 +436,34 @@ internal class GatewayEngine(private val store: GatewayStore, private val platfo
     if (store.save(request, request.transition(previous) { it.remove("actor"); it.remove("outcome"); it.remove("decisionFrom") })) {
       platform.schedule(request.id, platform.now())
     }
+  }
+
+  private fun initializeReviewTimer(request: GatewayRequest, source: GatewayGroup, defaults: GatewayDefaults): GatewayRequest? {
+    if (request.data.has("reviewAt") && request.data.has("adminReminderMillis") && request.data.has("autoDenyMillis")) return request
+    // Reviews created before these timers existed get a full window on recovery.
+    // Never infer their age from the prompt or deny a backlog immediately after upgrading.
+    if (!store.save(request, request.transition {
+        if (!it.has("reviewAt")) it.put("reviewAt", platform.now())
+        if (!it.has("adminReminderMillis")) it.put("adminReminderMillis", source.adminReminderMillis(defaults))
+        if (!it.has("autoDenyMillis")) it.put("autoDenyMillis", source.autoDenyMillis(defaults))
+      })) return null
+    return store.request(request.id)?.takeIf { it.phase == GatewayPhase.WAITING_FOR_DECISION }
+  }
+
+  private fun reviewTimeout(request: GatewayRequest, source: GatewayGroup) {
+    if (!source.admin) {
+      if (store.finish(request, "review_expired; source request pending; manual action required")) platform.schedule(request.id, platform.now())
+      return
+    }
+    val claimed = if (request.phase == GatewayPhase.WAITING_FOR_DECISION) {
+      // Compete with a manual approval using the same version guard as other decisions.
+      if (!store.save(request, request.transition(GatewayPhase.DENYING) { it.put("outcome", "review_expired") })) return
+      store.request(request.id)?.takeIf { it.phase == GatewayPhase.DENYING && it.version == request.version + 1 } ?: return
+    } else request
+    // Permission loss or an interrupted native operation must not strand the denial
+    // or create an immediate retry loop. Group changes can also retry sooner.
+    platform.schedule(claimed.id, platform.now() + 15 * 60_000L)
+    performDecision(claimed, false, null, "review_expired")
   }
 
   private fun timeout(request: GatewayRequest, source: GatewayGroup) {

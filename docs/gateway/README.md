@@ -44,10 +44,35 @@ private room policy when absent. Use the verb `enable`, not `enabled`. There is
 currently no silence command; `<silent>1</silent>` is the XML visibility option.
 
 Missing booleans are disabled. Omit timing overrides to inherit universal values.
-Initial defaults are reminder 72 hours, removal 96 hours, admission/invitation wait
-96 hours, DM scan cooldown 15 minutes and group scan cooldown zero. Reminder must
-precede removal. Durations are snapshotted per request; changing configuration
-does not shorten an existing applicant's allotted time.
+Initial defaults are unanswered reminder 72 hours, unanswered removal 96 hours,
+admission/invitation wait 96 hours, administrator reminder 12 hours and automatic
+denial 72 hours after a qualifying answer. DM scan cooldown is 15 minutes; group
+scan cooldown is zero. Each reminder must precede its corresponding deadline.
+Durations are snapshotted per request; changing configuration does not shorten an
+existing applicant's allotted time.
+
+Source admins can configure review periods with `!gateway adminreminder <hours|default>`
+and `!gateway autodeny <hours|default>`. XML uses `adminreminderhours` and
+`autodenyhours` in universal defaults or a source's `<gateway>`. Both accept whole
+hours from 1 to 87600. Omitting overrides inherits the defaults.
+
+Once Assistant accepts a qualifying answer, a durable `reviewAt` clock starts.
+One `administrator_reminder` quotes that answer, includes native decision commands,
+and is sent only to that source's current admins in the room. `mentionadmins`
+controls mentions independently of delivery. Subsequent applicant messages do
+not reset the timer. At the automatic-denial deadline, Gateway atomically claims
+a denial only if the request is still awaiting a decision, then revalidates the
+native request and bot permissions. A manual approval already claimed wins.
+Separate-source requests are denied; same-group provisional members are removed.
+`review_timeout` distinguishes this outcome from unanswered screening.
+
+With `admin=0`, the review ends locally at the deadline with a manual-action
+notice; the native request stays pending. Temporary bot permission loss preserves
+the automatic-denial claim and retries after 15 minutes or a group-state event.
+Both review timers freeze during pauses and survive restarts. Older waiting
+reviews without a stored review clock receive a full window on first recovery,
+so upgrading cannot immediately deny an old backlog. The new messages have
+fallback text for older XML; update scoped source help to display the commands.
 
 The exact command-family triggers `!gateway`, `!groupid`, `!approve`, `!deny` and
 `!scan` remain XML enable/disable switches. Arguments are handled separately;
@@ -139,7 +164,8 @@ only after every active request using it has finished. Preexisting members remai
 
 In same-group mode, admission consumes the native join request and gives ordinary
 full membership before screening. Approval confirms the local review; denial,
-blocklist rejection and unanswered expiration remove that provisional member.
+blocklist rejection, unanswered expiration and administrator review expiration
+remove that provisional member.
 Approval makes membership permanent, including when another source still uses
 this room. A bot-initiated removal from such a shared room also ends its remaining reviews
 without mutating their other source requests. Signal provides no quarantine role.
@@ -194,7 +220,7 @@ a room is serialized; SQL version/phase comparisons also protect decisions from
 other command/event queues. Timer jobs have separate queues and enqueue immediate
 work when due, so a delayed reminder cannot hold up an approval.
 An in-flight admission cannot overwrite a later administrative decision. Pending
-spam prompts/reminders retain minimal cancellation markers until native
+spam prompts and screening/review reminders retain minimal cancellation markers until native
 transport consumes them, even after completed request tracking is pruned.
 At most two expensive Gateway workers run together; busy work yields without
 blocking a worker thread. Network retries use separate wakeups so they cannot
@@ -217,6 +243,9 @@ lookups query a single row rather than loading all active tracking.
 
 The separate SQLCipher file is `signal-assistant-gateway.db`, schema version 2.
 The version 1 migration adds a durable audience table without changing reviews.
+Schema version 3 also stores directory-command routing and the per-sender, per-room
+five-minute public reply allowance. Routing metadata expires after one day; no
+message bodies are stored there. Upgrades preserve existing reviews and audiences.
 There are no Gateway tables or migrations in Signal's primary database. Tracking
 holds active work, session ownership, pending transport metadata, cooldowns and
 minimal suppression markers. Completed transport records are compacted; finished
@@ -238,7 +267,8 @@ the last valid cache if the download fails. Missing blocklist/XML cache pauses t
 operation. Membership/permission failures never fall back to stale authorization.
 Unknown remote results are reconciled before another operation is attempted.
 
-Grace periods start on successful native prompt sending, after every page sends.
+Unanswered grace periods start on successful native prompt sending, after every page sends.
+Administrator review periods start when Assistant accepts a qualifying answer.
 Send receipts, pending answer identifiers and job state survive process restart.
 Deadline jobs revalidate current state when they run; network/OS availability can
 delay execution. Owner throttle silently pauses all Gateway work for that group.

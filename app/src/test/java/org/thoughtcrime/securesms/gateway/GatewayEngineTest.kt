@@ -522,15 +522,16 @@ class GatewayEngineTest {
     assertTrue("applicant" in platform.groups.getValue("source").members)
   }
 
-  @Test fun `reminder is sent once and answered requests do not time out`() {
+  @Test fun `unanswered reminder is sent once and an answer starts a separate review window`() {
     val id = start(); prompted(id)
     platform.clock += source.reminderMillis(GatewayDefaults())
     engine.step(id); engine.step(id)
     assertEquals(1, platform.sends.count { it.second == "spam_reminder" })
     answer(id)
-    platform.clock += source.removalMillis(GatewayDefaults())
+    platform.clock += source.removalMillis(GatewayDefaults()) - source.reminderMillis(GatewayDefaults())
     engine.step(id)
     assertEquals(GatewayPhase.WAITING_FOR_DECISION, store.request(id)!!.phase)
+    assertEquals(1, platform.sends.count { it.second == "administrator_reminder" })
   }
 
   @Test fun `same-group approval preserves permanent room membership after another source finishes`() {
@@ -744,6 +745,198 @@ class GatewayEngineTest {
     assertEquals(GatewayPhase.WAITING_FOR_RESPONSE, store.request(id)!!.phase)
     assertTrue(platform.notifications.isEmpty())
     assertFalse(platform.sends.any { it.second == "response_too_short" })
+  }
+
+
+  @Test fun `review timers start with the accepted answer and send one reminder at twelve hours`() {
+    val id = start(); prompted(id)
+    platform.clock += 10 * 3_600_000L
+    answer(id)
+    val reviewAt = platform.clock
+    assertEquals(reviewAt, store.request(id)!!.data.getLong("reviewAt"))
+    platform.clock = reviewAt + 12 * 3_600_000L - 1
+    engine.step(id)
+    assertFalse(platform.sends.any { it.second == "administrator_reminder" })
+    assertEquals(id to reviewAt + 12 * 3_600_000L, platform.scheduled.last())
+    platform.clock++
+    engine.step(id)
+    GatewayEngine(GatewayStore(db), platform).step(id)
+    assertEquals(1, platform.sends.count { it.second == "administrator_reminder" })
+    assertEquals("60", platform.fields.last().second["remaining_hours"])
+    assertEquals(id to reviewAt + 72 * 3_600_000L, platform.scheduled.last())
+    assertEquals(GatewayPhase.WAITING_FOR_DECISION, store.request(id)!!.phase)
+    assertTrue(platform.configReads.any { it })
+    assertTrue(platform.groupReads.contains("source" to true))
+  }
+
+  @Test fun `review auto denial occurs at seventy two hours and uses native denial and lobby cleanup`() {
+    val id = start(); prompted(id); answer(id)
+    val reviewAt = platform.clock
+    platform.clock = reviewAt + 72 * 3_600_000L - 1
+    engine.step(id)
+    assertFalse(platform.mutations.any { it.second == GatewayMutation.DENY })
+    platform.clock++
+    GatewayEngine(GatewayStore(db), platform).step(id)
+    assertEquals("review_expired", store.request(id)!!.data.getString("reason"))
+    assertEquals(1, platform.mutations.count { it.second == GatewayMutation.DENY })
+    assertFalse("applicant" in platform.groups.getValue("source").requests)
+    engine.step(id)
+    assertEquals(1, platform.mutations.count { it.second == GatewayMutation.CLEANUP })
+    assertFalse("applicant" in platform.groups.getValue("room").members)
+    engine.step(id)
+    assertEquals(1, platform.mutations.count { it.second == GatewayMutation.DENY })
+  }
+
+  @Test fun `overdue recovery denies without sending an obsolete reminder`() {
+    val id = start(); prompted(id); answer(id)
+    platform.clock += 80 * 3_600_000L
+    engine.step(id)
+    assertEquals("review_expired", store.request(id)!!.data.getString("reason"))
+    assertFalse(platform.sends.any { it.second == "administrator_reminder" })
+  }
+
+  @Test fun `each source snapshots its review periods and one timeout leaves other reviews active`() {
+    platform.addSource(source.copy(id = "second", adminReminderHours = 24, autoDenyHours = 96))
+    val first = start(); prompted(first)
+    val second = start("second"); prompted(second)
+    answer(first)
+    platform.config = platform.config.copy(defaults = platform.config.defaults.copy(adminReminderHours = 1, autoDenyHours = 2))
+    platform.clock += 12 * 3_600_000L
+    engine.step(first); engine.step(second)
+    assertEquals(listOf(first to "administrator_reminder"), platform.sends.filter { it.second == "administrator_reminder" })
+    platform.clock += 60 * 3_600_000L
+    engine.step(first); engine.step(second); engine.step(first)
+    assertEquals(GatewayPhase.WAITING_FOR_DECISION, store.request(second)!!.phase)
+    assertFalse(platform.mutations.any { it.second == GatewayMutation.CLEANUP })
+    assertTrue("applicant" in platform.groups.getValue("room").members)
+    assertTrue("applicant" in platform.groups.getValue("second").requests)
+  }
+
+  @Test fun `extra answers do not postpone the administrator deadline`() {
+    val id = start(); prompted(id); answer(id)
+    val reviewAt = platform.clock
+    platform.clock += 71 * 3_600_000L
+    engine.answer("room", "applicant", 78, platform.clock, "Here is some more information")
+    assertEquals(reviewAt, store.request(id)!!.data.getLong("reviewAt"))
+    platform.clock += 3_600_000L
+    engine.step(id)
+    assertEquals("review_expired", store.request(id)!!.data.getString("reason"))
+  }
+
+  @Test fun `pause freezes review reminder and auto denial across restart`() {
+    val id = start(); prompted(id); answer(id)
+    val reviewAt = platform.clock
+    platform.clock += 6 * 3_600_000L
+    platform.config = platform.config.copy(paused = true)
+    engine.step(id)
+    platform.clock += 100 * 3_600_000L
+    GatewayEngine(GatewayStore(db), platform).step(id)
+    assertFalse(platform.sends.any { it.second == "administrator_reminder" })
+    assertFalse(platform.mutations.any { it.second == GatewayMutation.DENY })
+    platform.config = platform.config.copy(paused = false)
+    engine.step(id)
+    val resumedAt = reviewAt + 100 * 3_600_000L
+    assertEquals(resumedAt, store.request(id)!!.data.getLong("reviewAt"))
+    platform.clock = resumedAt + 12 * 3_600_000L
+    engine.step(id)
+    assertEquals(1, platform.sends.count { it.second == "administrator_reminder" })
+    platform.clock = resumedAt + 72 * 3_600_000L
+    engine.step(id)
+    assertEquals("review_expired", store.request(id)!!.data.getString("reason"))
+  }
+
+  @Test fun `legacy reviews receive a full window on recovery without resetting on the next restart`() {
+    val id = start(); prompted(id); answer(id)
+    val row = store.request(id)!!
+    store.save(row, row.transition { it.remove("reviewAt"); it.remove("adminReminderMillis"); it.remove("autoDenyMillis") })
+    platform.clock += 1000 * 3_600_000L
+    GatewayEngine(GatewayStore(db), platform).step(id)
+    val recoveredAt = platform.clock
+    assertEquals(recoveredAt, store.request(id)!!.data.getLong("reviewAt"))
+    assertEquals(GatewayPhase.WAITING_FOR_DECISION, store.request(id)!!.phase)
+    platform.clock += 72 * 3_600_000L
+    GatewayEngine(GatewayStore(db), platform).step(id)
+    assertEquals("review_expired", store.request(id)!!.data.getString("reason"))
+  }
+
+  @Test fun `a claimed manual approval wins over the review deadline`() {
+    val id = start(); prompted(id); answer(id)
+    platform.clock += 72 * 3_600_000L
+    engine.decide("room", "applicant", null, "admin", true)
+    engine.step(id)
+    assertEquals("approved", store.request(id)!!.data.getString("reason"))
+    assertFalse(platform.mutations.any { it.second == GatewayMutation.DENY })
+    assertFalse(platform.sends.any { it.second == "administrator_reminder" })
+  }
+
+  @Test fun `approval racing review timeout validation wins the version guard`() {
+    val id = start(); prompted(id); answer(id)
+    platform.clock += 72 * 3_600_000L
+    platform.onGroup = {
+      platform.onGroup = {}
+      engine.decide("room", "applicant", null, "admin", true)
+    }
+    engine.step(id)
+    assertEquals(GatewayPhase.APPROVING, store.request(id)!!.phase)
+    assertFalse(platform.mutations.any { it.second == GatewayMutation.DENY })
+    engine.step(id)
+    assertEquals("approved", store.request(id)!!.data.getString("reason"))
+  }
+
+  @Test fun `review deadline reconciles external approval cancellation and a replaced native request`() {
+    listOf("approved", "cancelled", "replaced").forEach { outcome ->
+      platform.addSource(source.copy(id = outcome))
+      val id = start(outcome); prompted(id)
+      answer(id)
+      val before = platform.groups.getValue(outcome)
+      platform.groups[outcome] = when (outcome) {
+        "approved" -> before.copy(requests = emptyMap(), members = before.members + "applicant")
+        "cancelled" -> before.copy(requests = emptyMap())
+        else -> before.copy(requests = mapOf("applicant" to 2L))
+      }
+      platform.clock += 72 * 3_600_000L
+      engine.step(id)
+      assertEquals(GatewayPhase.FINISHED, store.request(id)!!.phase)
+      assertFalse(platform.mutations.any { it.first == id && it.second == GatewayMutation.DENY })
+    }
+  }
+
+  @Test fun `automatic review denial retries permission loss without a busy loop or duplicate warning`() {
+    val id = start(); prompted(id); answer(id)
+    platform.clock += 72 * 3_600_000L
+    platform.groups["source"] = platform.groups.getValue("source").copy(botAdmin = false)
+    platform.scheduled.clear()
+    engine.step(id)
+    GatewayEngine(GatewayStore(db), platform).step(id)
+    assertEquals(GatewayPhase.DENYING, store.request(id)!!.phase)
+    assertTrue(platform.scheduled.all { it.first == id && it.second == platform.clock + 15 * 60_000L })
+    assertEquals(1, platform.sends.count { it.second == "permission_error" })
+    assertFalse(platform.mutations.any { it.second == GatewayMutation.DENY })
+    platform.groups["source"] = platform.groups.getValue("source").copy(botAdmin = true)
+    engine.step(id)
+    assertEquals("review_expired", store.request(id)!!.data.getString("reason"))
+    assertEquals(1, platform.mutations.count { it.second == GatewayMutation.DENY })
+  }
+
+  @Test fun `automatic review denial without source admin actions leaves the native request pending`() {
+    val id = start(); prompted(id); answer(id)
+    platform.config = platform.config.copy(groups = platform.config.groups + ("source" to source.copy(admin = false)))
+    platform.clock += 72 * 3_600_000L
+    engine.step(id)
+    assertEquals("review_expired; source request pending; manual action required", store.request(id)!!.data.getString("reason"))
+    assertTrue("applicant" in platform.groups.getValue("source").requests)
+    assertFalse(platform.mutations.any { it.second == GatewayMutation.DENY })
+  }
+
+  @Test fun `same-group review timeout removes provisional membership and retains its timeout reason`() {
+    platform.config = platform.config.copy(groups = mapOf("source" to source.copy(destination = "source")))
+    val id = start(); prompted(id); answer(id)
+    platform.clock += 72 * 3_600_000L
+    engine.step(id)
+    store.finishDeparture("source", "applicant")
+    assertEquals("review_expired", store.request(id)!!.data.getString("reason"))
+    assertEquals(1, platform.mutations.count { it.second == GatewayMutation.REMOVE })
+    assertFalse("applicant" in platform.groups.getValue("source").members)
   }
 
   private class FakePlatform(source: GatewayGroup) : GatewayPlatform {

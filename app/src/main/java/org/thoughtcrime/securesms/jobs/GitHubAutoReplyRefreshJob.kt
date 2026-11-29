@@ -27,20 +27,21 @@ class GitHubAutoReplyRefreshJob private constructor(
   private val replyId: Long,
   private val previousHash: String,
   private val continuationIds: List<Long>,
-  private val continuationHashes: List<String>
+  private val continuationHashes: List<String>,
+  private val privateReply: Boolean
 ) : BaseJob(parameters) {
-  constructor(requestId: Long, replyId: Long, previousHash: String, continuationIds: List<Long> = emptyList(), continuationHashes: List<String> = emptyList()) : this(
+  constructor(requestId: Long, replyId: Long, previousHash: String, continuationIds: List<Long> = emptyList(), continuationHashes: List<String> = emptyList(), privateReply: Boolean = false) : this(
     Parameters.Builder().setQueue("$KEY:$replyId")
       .addConstraint(NetworkConstraint.KEY).setMaxAttempts(Parameters.UNLIMITED)
       .setLifespan(TimeUnit.HOURS.toMillis(1)).build(),
-    requestId, replyId, previousHash, continuationIds, continuationHashes
+    requestId, replyId, previousHash, continuationIds, continuationHashes, privateReply
   )
 
   override fun getFactoryKey(): String = KEY
 
   override fun serialize(): ByteArray? = JsonJobData.Builder()
     .putLong("request_id", requestId).putLong("reply_id", replyId).putString("previous_hash", previousHash)
-    .putLongArray("continuation_ids", continuationIds.toLongArray()).putStringArray("continuation_hashes", continuationHashes.toTypedArray()).serialize()
+    .putLongArray("continuation_ids", continuationIds.toLongArray()).putStringArray("continuation_hashes", continuationHashes.toTypedArray()).putBoolean("private_reply", privateReply).serialize()
 
   override fun onRun() {
     if (org.thoughtcrime.securesms.gateway.GatewayRuntime.paused(context)) return
@@ -50,7 +51,10 @@ class GitHubAutoReplyRefreshJob private constructor(
     if (!GitHubAutoReplyJob.canReply(recipient, request.threadId)) return
     val isScan = request.body == GroupScanCommand.TRIGGER
     if (isScan && GroupScanCommand.authorizedGroup(recipient, request.fromRecipient) == null) return
-    val original = editableReply(request.threadId) ?: return
+    if (privateReply && (!recipient.isGroup || isScan || !canReceivePrivateReply(Recipient.resolved(request.fromRecipient.id)))) return
+    val replyRecipient = if (privateReply) Recipient.resolved(request.fromRecipient.id) else recipient
+    val replyThread = if (privateReply) SignalDatabase.threads.getOrCreateThreadIdFor(replyRecipient) else request.threadId
+    val original = editableReply(replyThread) ?: return
     if (original.isPending) throw RetryLaterException()
 
     val configured = if (GitHubAutoReply.needsRefresh(request.body)) {
@@ -77,10 +81,13 @@ class GitHubAutoReplyRefreshJob private constructor(
       return
     }
     if (updated.contentHash() == previousHash) return
-    val latestReply = editableReply(request.threadId) ?: return
+    val target = if (privateReply) Recipient.resolved(request.fromRecipient.id).takeIf(::canReceivePrivateReply) ?: return else latestRecipient
+    val latestReply = editableReply(replyThread) ?: return
     if (latestReply.isPending || !MessageConstraintsUtil.isValidEditMessageSend(latestReply, System.currentTimeMillis())) return
-    GitHubAutoReplyJob.sendReply(context, updated, latestRecipient, request.threadId, messageToEdit = replyId)
+    GitHubAutoReplyJob.sendReply(context, updated, target, replyThread, messageToEdit = replyId)
   }
+
+  private fun canReceivePrivateReply(recipient: Recipient) = recipient.isIndividual && recipient.isRegistered && !recipient.isBlocked && !recipient.isHidden && !recipient.isSelf
 
   private fun updateScanPages(updated: CommandReply, recipient: Recipient, threadId: Long, sender: Recipient) {
     val ids = listOf(replyId) + continuationIds
@@ -118,7 +125,8 @@ class GitHubAutoReplyRefreshJob private constructor(
       return GitHubAutoReplyRefreshJob(
         parameters, data.getLong("request_id"), data.getLong("reply_id"), data.getString("previous_hash"),
         if (data.hasLongArray("continuation_ids")) data.getLongArray("continuation_ids").toList() else emptyList(),
-        if (data.hasStringArray("continuation_hashes")) data.getStringArray("continuation_hashes").toList() else emptyList()
+        if (data.hasStringArray("continuation_hashes")) data.getStringArray("continuation_hashes").toList() else emptyList(),
+        data.getBooleanOrDefault("private_reply", false)
       )
     }
   }

@@ -82,12 +82,7 @@ internal class CommandDocument private constructor(internal val document: Docume
   }
 
   fun render(input: String, resolve: (CommandGroup) -> CommandLinkState): CommandReply? {
-    val commands = document.documentElement.children("command")
-    val exact = commands.firstOrNull { command ->
-      command.isCommandActive() && command.child("triggers")?.children("trigger")?.any { it.textContent == input } == true
-    }
-    val selection = if (exact == null) categorySelection(commands, input) else null
-    val command = exact ?: selection?.command ?: return null
+    val (command, selection) = match(input) ?: return null
     val response = command.child("response") ?: return null
     val renderer = Renderer(resolve)
     if (selection == null) {
@@ -103,6 +98,19 @@ internal class CommandDocument private constructor(internal val document: Docume
       if (length > 0) range.copy(length = length) else null
     }
     return CommandReply(text, styles, renderer.linkUpdates)
+  }
+
+  /** Directory aliases and numbered categories share one public-response allowance. */
+  fun isGroupDirectoryCommand(input: String): Boolean =
+    match(input)?.first?.child("response")?.descendants("groups")?.isNotEmpty() == true
+
+  private fun match(input: String): Pair<Element, CategorySelection?>? {
+    val commands = document.documentElement.children("command")
+    val exact = commands.firstOrNull { command ->
+      command.isCommandActive() && command.child("triggers")?.children("trigger")?.any { it.textContent == input } == true
+    }
+    if (exact != null) return exact to null
+    return categorySelection(commands, input)?.let { it.command to it }
   }
 
   private data class CategorySelection(val command: Element, val groups: Element, val trigger: String, val number: String)

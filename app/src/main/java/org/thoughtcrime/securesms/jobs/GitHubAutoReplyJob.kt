@@ -5,12 +5,15 @@
 
 package org.thoughtcrime.securesms.jobs
 
+import android.app.Application
 import android.content.Context
 import org.signal.core.util.logging.Log
 import org.thoughtcrime.securesms.database.SignalDatabase
 import org.thoughtcrime.securesms.database.model.addStyle
 import org.thoughtcrime.securesms.database.model.databaseprotos.BodyRangeList
 import org.thoughtcrime.securesms.dependencies.AppDependencies
+import org.thoughtcrime.securesms.gateway.GatewayDatabase
+import org.thoughtcrime.securesms.gateway.SignalGatewayPlatform
 import org.thoughtcrime.securesms.github.CommandReply
 import org.thoughtcrime.securesms.github.CommandStyle
 import org.thoughtcrime.securesms.github.GitHubAutoReply
@@ -82,6 +85,10 @@ class GitHubAutoReplyJob private constructor(parameters: Parameters, private val
     if (org.thoughtcrime.securesms.gateway.GatewayRuntime.paused(context) && !ownerRecovery) return
 
     val shouldRefresh = isScan || (cached != null && GitHubAutoReply.needsRefresh(request.body))
+    if (!isScan && !isAdmin && latestRecipient.isGroup && GitHubAutoReply.configurationDocument(context)?.isGroupDirectoryCommand(request.body) == true) {
+      sendGroupDirectoryReply(latestRecipient, Recipient.resolved(request.fromRecipient.id), reply, shouldRefresh)
+      return
+    }
     val finalReply = if (isScan) {
       val group = GroupScanCommand.authorizedGroup(latestRecipient, Recipient.resolved(request.fromRecipient.id)) ?: return
       GroupScanCommand.reply(reply, group)
@@ -103,6 +110,24 @@ class GitHubAutoReplyJob private constructor(parameters: Parameters, private val
         GitHubAutoReplyRefreshJob(requestId, replyIds.first(), replies.first().contentHash(), replyIds.drop(1), replies.drop(1).map { it.contentHash() })
       )
     }
+  }
+
+  private fun sendGroupDirectoryReply(group: Recipient, sender: Recipient, reply: CommandReply, refresh: Boolean) {
+    if (!sender.isIndividual || !sender.isRegistered || sender.isBlocked || sender.isHidden || sender.isSelf) return
+    val aci = sender.aci.orElse(null)?.toString() ?: return
+    val store = GatewayDatabase.get(context.applicationContext as Application)
+    val delivery = store.reserveGroupReply(group.requireGroupId().toString(), aci, requestId, System.currentTimeMillis(), ::nextSentTimeMillis)
+    val platform = SignalGatewayPlatform(context, store)
+    val target = if (delivery.privately) sender else group
+    // The scoped private-send path preserves contact/profile-sharing state, including
+    // noncontacts. Stable timestamps keep retries on the same destination and message.
+    val replyId = platform.sendOnce("groups:$requestId:response", 0, "groups", target, reply,
+      invocation = requestId, paginate = false, sentAt = delivery.responseAt).single()
+    if (delivery.privately) {
+      platform.sendOnce("groups:$requestId:notice", 0, "groups-notice", group, platform.template("groups_sent_privately"),
+        quoteId = requestId, invocation = requestId, paginate = false, sentAt = delivery.noticeAt)
+    }
+    if (refresh) AppDependencies.jobManager.add(GitHubAutoReplyRefreshJob(requestId, replyId, reply.contentHash(), privateReply = delivery.privately))
   }
 
   override fun onShouldRetry(e: Exception): Boolean = false

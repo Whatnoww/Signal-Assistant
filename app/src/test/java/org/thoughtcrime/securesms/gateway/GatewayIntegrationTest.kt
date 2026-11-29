@@ -988,7 +988,8 @@ class GatewayIntegrationTest {
     val request = waitingForResponse(source, room, applicant, System.currentTimeMillis() - 20000)
     jobs.clear()
     GatewayRuntime.work(context, 0, room.groupId.toString(), emptyList(), 0)
-    assertTrue(jobs.isEmpty())
+    // Inserting the prompt can asynchronously enqueue unrelated Signal thread trimming.
+    assertTrue(jobs.joinToString { "${it.factoryKey}: ${it.parameters.queue}" }, jobs.none { it is GatewayWorkJob })
     assertEquals(GatewayPhase.WAITING_FOR_RESPONSE, store.request(request.id)!!.phase)
     verify(exactly = 0) { GroupManager.forceSanityUpdateFromServer(any(), any(), any()) }
     verify(exactly = 0) { GitHubAutoReply.configurationSnapshot(any(), true) }
@@ -1472,6 +1473,119 @@ class GatewayIntegrationTest {
     GatewayConfiguration.setPaused(document, true)
     xml = document.toXml()
     assertTrue(GatewayIsolation.targets(context, message, fresh = true).isEmpty())
+  }
+
+  @Test fun `review timing commands require source administration confirm privately and restore defaults`() {
+    val admin = recipients.createRecipient("Admin")
+    val applicant = recipients.createRecipient("Applicant")
+    val room = recipients.createGroup(admin, applicant)
+    demote(room, applicant)
+    waitingForResponse(room, room, applicant, System.currentTimeMillis() - 20000)
+    acceptConfigurationWrites()
+    GatewayController.handle(context, incoming(applicant, room.groupId, "!gateway autodeny 24"))
+    assertTrue(sent.isEmpty())
+    GatewayController.handle(context, incoming(admin, room.groupId, "!gateway adminreminder 6", 101))
+    GatewayController.handle(context, incoming(admin, room.groupId, "!gateway autodeny 48", 102))
+    var policy = GatewayConfiguration.parse(CommandDocument.parse(xml)).groups.getValue(room.groupId.toString())
+    assertEquals(6L, policy.adminReminderHours)
+    assertEquals(48L, policy.autoDenyHours)
+    assertTrue(sent.all { it.threadRecipient.id == admin })
+    assertTrue(sent.last().body.contains("Automatic denial period after screening"))
+    GatewayController.handle(context, incoming(admin, room.groupId, "!gateway", 103))
+    assertTrue(sent.last().body.contains("after 6 hours"))
+    assertTrue(sent.last().body.contains("after 48 hours"))
+    assertTrue(sent.last().body.contains("!gateway adminreminder"))
+    GatewayController.handle(context, incoming(admin, room.groupId, "!gateway autodeny 6", 104))
+    assertTrue(sent.last().body.contains("Administrator reminder must precede automatic denial"))
+    assertEquals(48L, GatewayConfiguration.parse(CommandDocument.parse(xml)).groups.getValue(room.groupId.toString()).autoDenyHours)
+    GatewayController.handle(context, incoming(admin, room.groupId, "!gateway adminreminder default", 105))
+    GatewayController.handle(context, incoming(admin, room.groupId, "!gateway autodeny default", 106))
+    policy = GatewayConfiguration.parse(CommandDocument.parse(xml)).groups.getValue(room.groupId.toString())
+    assertNull(policy.adminReminderHours)
+    assertNull(policy.autoDenyHours)
+    GatewayController.handle(context, incoming(admin, room.groupId, "!gateway", 107))
+    assertTrue(sent.last().body.contains("after 12 hours"))
+    assertTrue(sent.last().body.contains("after 72 hours"))
+  }
+
+  @Test fun `elapsed review reminders quote the answer and target only that sources current admins`() {
+    listOf(true, false).forEachIndexed { index, mentionAdmins ->
+      val admin = recipients.createRecipient("Source admin $index")
+      val absentAdmin = recipients.createRecipient("Absent source admin $index")
+      val otherAdmin = recipients.createRecipient("Other source admin $index")
+      val applicant = recipients.createRecipient("Applicant $index")
+      val source = recipients.createGroup(admin, absentAdmin)
+      val other = recipients.createGroup(otherAdmin)
+      val room = recipients.createGroup(admin, otherAdmin, applicant)
+      val now = System.currentTimeMillis()
+      val request = waitingForResponse(source, room, applicant, now - 20000)
+      waitingForResponse(other, room, applicant, now - 20000)
+      update(source.groupId.toString(), "mentionadmins", if (mentionAdmins) "1" else "0")
+      val aci = Recipient.resolved(applicant).requireAci()
+      val state = SignalDatabase.groups.requireGroup(source.groupId).requireV2GroupProperties().decryptedGroup
+      SignalDatabase.groups.update(source.groupId, state.copy(requestingMembers = listOf(DecryptedRequestingMember(aciBytes = aci.toByteString(), timestamp = 1))), null)
+      val replyId = incoming(applicant, room.groupId, "I would like to join", now - 10000)
+      store.satisfy(room.groupId.toString(), aci.toString(), replyId, now)
+      val reviewing = store.request(request.id)!!
+      store.save(reviewing, reviewing.transition { it.put("reviewAt", now - 13 * 3_600_000L).put("notified", true) })
+      sent.clear()
+      val engine = GatewayEngine(store, SignalGatewayPlatform(context, store))
+      engine.step(request.id); engine.step(request.id)
+      val reminder = sent.single()
+      assertTrue(reminder.body.contains("still waiting for a decision"))
+      assertTrue(reminder.body.contains("!approve ￼ 1"))
+      assertFalse(reminder.body.contains("!approve ￼ 2"))
+      assertFalse(reminder.body.contains("{remaining_hours}"))
+      assertEquals(now - 10000, reminder.outgoingQuote!!.id)
+      assertEquals(mentionAdmins, reminder.mentions.any { it.recipientId == admin })
+      assertFalse(reminder.mentions.any { it.recipientId == otherAdmin || it.recipientId == absentAdmin || it.recipientId == recipients.self })
+      val native = SignalDatabase.messages.getMessageFor(reminder.sentTimeMillis, Recipient.self().id)!!
+      val metadata = GatewayAudience.metadata(context, native.id)
+      assertEquals(request.id to "administrator_reminder", store.outgoingRequest(reminder.sentTimeMillis))
+      assertEquals(setOf(admin), GatewayAudience.targets(context, metadata, reminder.threadRecipient))
+      demote(source, admin)
+      assertTrue(GatewayAudience.targets(context, metadata, reminder.threadRecipient).isEmpty())
+      val claimed = store.request(request.id)!!
+      store.save(claimed, claimed.transition(GatewayPhase.APPROVING))
+      assertFalse(GatewayRuntime.maySend(context, reminder.sentTimeMillis, room.recipientId.toLong(), native.id))
+    }
+  }
+
+  @Test fun `review reminder supports legacy XML and an empty admin audience stays restricted`() {
+    val applicant = recipients.createRecipient("Applicant")
+    val absentAdmin = recipients.createRecipient("Absent admin")
+    val source = recipients.createGroup(absentAdmin)
+    val room = recipients.createGroup(applicant)
+    val now = System.currentTimeMillis()
+    val request = waitingForResponse(source, room, applicant, now - 20000)
+    val replyId = incoming(applicant, room.groupId, "An answer", now - 10000)
+    store.satisfy(room.groupId.toString(), request.aci, replyId, now)
+    val document = CommandDocument.parse(xml)
+    val responses = document.document.documentElement.direct("gateway")!!.direct("responses")!!
+    listOf("administrator_reminder", "review_timeout").forEach { name ->
+      responses.directChildren("message").first { it.getAttribute("id") == name }.let(responses::removeChild)
+    }
+    xml = document.toXml()
+    val platform = SignalGatewayPlatform(context, store)
+    val reviewing = store.request(request.id)!!
+    platform.send(reviewing, "admin-reminder", "administrator_reminder", mapOf("remaining_hours" to "60"), replyId)
+    val reminder = sent.single()
+    assertTrue(reminder.body.contains("within 60 hour(s)"))
+    val native = SignalDatabase.messages.getMessageFor(reminder.sentTimeMillis, Recipient.self().id)!!
+    val metadata = GatewayAudience.metadata(context, native.id)
+    assertTrue(metadata.isNotEmpty())
+    assertTrue(GatewayAudience.targets(context, metadata, reminder.threadRecipient).isEmpty())
+    store.finish(reviewing, "review_expired")
+    val finished = store.request(request.id)!!
+    store.compactFinished(finished)
+    store.prune(finished, true, true, true)
+    assertNull(store.request(request.id))
+    assertFalse(GatewayRuntime.maySend(context, reminder.sentTimeMillis, room.recipientId.toLong(), native.id))
+    platform.send(finished, "outcome", "outcome", mapOf("confirmed_result" to "review_expired"))
+    assertTrue(sent.last().body.contains("Denied because no administrator approved"))
+    platform.send(finished, "manual-outcome", "outcome", mapOf("confirmed_result" to "review_expired; source request pending; manual action required"))
+    assertTrue(sent.last().body.contains("join request remains pending"))
+    assertFalse(sent.last().body.contains("Result: Denied"))
   }
 
   private fun waitingForResponse(source: RecipientTestRule.TestGroupInfo, room: RecipientTestRule.TestGroupInfo, applicant: RecipientId, promptAt: Long): GatewayRequest {

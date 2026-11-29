@@ -90,6 +90,7 @@ class GitHubAutoReplyJobTest {
   fun tearDown() {
     unmockkObject(org.thoughtcrime.securesms.gateway.GatewayDatabase.Companion)
     gatewayDb.close()
+    RuntimeEnvironment.getApplication().getDatabasePath(org.thoughtcrime.securesms.gateway.GatewayDatabase.NAME).delete()
     unmockkObject(GitHubAutoReply)
     unmockkObject(GroupTable.Companion)
     unmockkStatic(MessageSender::class)
@@ -603,6 +604,133 @@ class GitHubAutoReplyJobTest {
     assertEquals(listOf(replyId, continuationId), sentMessages.map { it.messageToEdit })
     assertTrue(sentMessages.last().body.startsWith("No additional group members"))
     assertTrue(sentMessages.all { it.mentions.isEmpty() })
+  }
+
+  @Test
+  fun `directory aliases share two public replies then send privately with a quoted acknowledgement`() {
+    directoryCommands()
+    val sender = recipients.createRecipient("Unknown sender", profileSharing = false)
+    val group = recipients.createGroup(sender)
+    val requests = listOf("!groups", "!group 1", "!links", "!groups 1").mapIndexed { index, body ->
+      insertRequest(sender, group.groupId, body, 1000L + index).also(::runJob)
+    }
+    assertEquals(6, sentMessages.size)
+    assertEquals(listOf(group.recipientId, group.recipientId, sender, group.recipientId, sender, group.recipientId), sentMessages.map { it.threadRecipient.id })
+    assertEquals(listOf("Group Chats", "Group Chats", "Group Chats", "Sent privately", "Group Chats", "Sent privately"), sentMessages.map { it.body })
+    listOf(3, 5).forEachIndexed { index, notice ->
+      val request = SignalDatabase.messages.getMessageRecord(requests[index + 2])
+      assertEquals(request.dateSent, sentMessages[notice].outgoingQuote!!.id)
+      assertEquals(sender, sentMessages[notice].outgoingQuote!!.author)
+      assertEquals(request.body, sentMessages[notice].outgoingQuote!!.text)
+    }
+    val dm = sentMessages[2]
+    assertTrue(org.thoughtcrime.securesms.gateway.GatewayRuntime.preservesContact(RuntimeEnvironment.getApplication(), sender.toLong(), dm.sentTimeMillis))
+    assertFalse(Recipient.resolved(sender).fresh().isProfileSharing)
+    assertFalse(Recipient.resolved(sender).fresh().isSystemContact)
+    assertFalse(Recipient.resolved(sender).fresh().isHidden)
+    assertFalse(GitHubAutoReplyJob.canReply(Recipient.resolved(sender), SignalDatabase.messages.getMessageFor(dm.sentTimeMillis, Recipient.self().id)!!.threadId))
+    // Confirmed sends lose their pending metadata; rerunning still recovers the same messages.
+    sentMessages.toList().forEach {
+      val native = SignalDatabase.messages.getMessageFor(it.sentTimeMillis, Recipient.self().id)!!
+      SignalDatabase.messages.markAsSent(native.id)
+      org.thoughtcrime.securesms.gateway.GatewayRuntime.sent(RuntimeEnvironment.getApplication(), it.threadRecipient.id.toLong(), it.sentTimeMillis, native.id)
+    }
+    runJob(requests.last())
+    assertEquals(6, sentMessages.size)
+    assertFalse(Recipient.resolved(sender).fresh().isProfileSharing)
+  }
+
+  @Test
+  fun `directory allowance does not affect other senders rooms commands or direct chats`() {
+    directoryCommands()
+    val alice = recipients.createRecipient("Alice", profileSharing = false)
+    val bob = recipients.createRecipient("Bob")
+    val first = recipients.createGroup(alice, bob)
+    val second = recipients.createGroup(alice)
+    repeat(3) { runJob(insertRequest(alice, first.groupId, "!groups", 1000L + it)) }
+    runJob(insertRequest(bob, first.groupId, "!groups", 2000))
+    runJob(insertRequest(alice, second.groupId, "!group", 2001))
+    runJob(insertRequest(alice, first.groupId, "!other", 2002))
+    runJob(insertRequest(bob, body = "!groups", timestamp = 2003))
+    assertEquals(listOf(first.recipientId, second.recipientId, first.recipientId, bob), sentMessages.takeLast(4).map { it.threadRecipient.id })
+  }
+
+  @Test
+  fun `private directory refresh edits only the DM after serialization without accepting the sender`() {
+    val jobs = directoryCommands(refresh = true)
+    val sender = recipients.createRecipient("Unknown sender", profileSharing = false)
+    val group = recipients.createGroup(sender)
+    repeat(3) { runJob(insertRequest(sender, group.groupId, "!groups", 1000L + it)) }
+    val privateMessage = sentMessages[2]
+    val original = SignalDatabase.messages.getMessageFor(privateMessage.sentTimeMillis, Recipient.self().id)!!
+    SignalDatabase.messages.markAsSent(original.id)
+    every { GitHubAutoReply.getReplyFor(any(), any()) } returns reply.copy(text = "Updated directory")
+    val queued = jobs.filterIsInstance<GitHubAutoReplyRefreshJob>().last()
+    val restored = GitHubAutoReplyRefreshJob.Factory().create(queued.parameters, queued.serialize()).apply { setContext(RuntimeEnvironment.getApplication()) }
+    sentMessages.clear()
+    assertTrue(restored.run().isSuccess)
+    val edit = sentMessages.single()
+    assertEquals(sender, edit.threadRecipient.id)
+    assertEquals(original.id, edit.messageToEdit)
+    assertEquals("Updated directory", edit.body)
+    assertTrue(org.thoughtcrime.securesms.gateway.GatewayRuntime.preservesContact(RuntimeEnvironment.getApplication(), sender.toLong(), edit.sentTimeMillis))
+    assertFalse(Recipient.resolved(sender).fresh().isProfileSharing)
+  }
+
+  @Test
+  fun `private directory refresh stops if its recipient becomes blocked`() {
+    val jobs = directoryCommands(refresh = true)
+    val sender = recipients.createRecipient("Unknown sender", profileSharing = false)
+    val group = recipients.createGroup(sender)
+    repeat(3) { runJob(insertRequest(sender, group.groupId, "!groups", 1000L + it)) }
+    val native = SignalDatabase.messages.getMessageFor(sentMessages[2].sentTimeMillis, Recipient.self().id)!!
+    SignalDatabase.messages.markAsSent(native.id)
+    SignalDatabase.recipients.setBlocked(sender, true, System.currentTimeMillis())
+    Recipient.live(sender).refresh()
+    sentMessages.clear()
+    val job = jobs.filterIsInstance<GitHubAutoReplyRefreshJob>().last().apply { setContext(RuntimeEnvironment.getApplication()) }
+    assertTrue(job.run().isSuccess)
+    assertTrue(sentMessages.isEmpty())
+  }
+
+  @Test
+  fun `reserved scans keep their admin audience even when the XML contains a directory`() {
+    directoryCommands()
+    val context = RuntimeEnvironment.getApplication()
+    val document = GitHubAutoReply.configurationDocument(context)!!
+    val triggers = document.document.getElementsByTagName("triggers").item(0)
+    triggers.appendChild(document.document.createElement("trigger").apply { textContent = "!scan" })
+    val xml = document.toXml()
+    every { GitHubAutoReply.configurationSnapshot(any(), any()) } returns org.thoughtcrime.securesms.github.CommandsSnapshot(xml, xml, null)
+    val admin = recipients.createRecipient("Admin")
+    val group = recipients.createGroup(admin)
+    runJob(insertRequest(admin, group.groupId, "!scan", 1000))
+    val message = SignalDatabase.messages.getMessageFor(sentMessages.single().sentTimeMillis, Recipient.self().id)!!
+    assertTrue(org.thoughtcrime.securesms.gateway.GatewayAudience.metadata(context, message.id).isNotEmpty())
+    runJob(insertRequest(admin, group.groupId, "!groups", 1001))
+    runJob(insertRequest(admin, group.groupId, "!group 1", 1002))
+    assertEquals(3, sentMessages.size)
+    assertTrue(sentMessages.all { it.threadRecipient.id == group.recipientId })
+  }
+
+  private fun directoryCommands(refresh: Boolean = false): MutableList<Job> {
+    val context = RuntimeEnvironment.getApplication()
+    context.getDatabasePath(org.thoughtcrime.securesms.gateway.GatewayDatabase.NAME).apply { parentFile!!.mkdirs(); createNewFile() }
+    val xml = """<commands><gateway><defaults/></gateway>
+      <command><triggers><trigger>!groups</trigger><trigger>!group</trigger><trigger>!links</trigger></triggers>
+      <response><groups view="categories"><category name="Tech"><group><groupid>0</groupid><description>Example</description><link>https://signal.group/#example</link></group></category></groups></response></command>
+      <command><triggers><trigger>!other</trigger></triggers><response><text>Other</text></response></command></commands>"""
+    every { GitHubAutoReply.configurationDocument(any(), any()) } returns CommandDocument.parse(xml)
+    every { GitHubAutoReply.configurationSnapshot(any(), any()) } returns org.thoughtcrime.securesms.github.CommandsSnapshot(xml, xml, null)
+    every { GitHubAutoReply.getCachedReplyFor(any(), any()) } returns reply
+    every { GitHubAutoReply.needsRefresh(any()) } returns refresh
+    every { MessageSender.send(any(), capture(sentMessages), any(), any(), any(), any()) } answers {
+      SignalDatabase.messages.insertMessageOutbox(secondArg(), thirdArg())
+      thirdArg<Long>()
+    }
+    val jobs = mutableListOf<Job>()
+    justRun { AppDependencies.jobManager.add(capture(jobs)) }
+    return jobs
   }
 
   private fun demote(group: RecipientTestRule.TestGroupInfo, member: RecipientId) {

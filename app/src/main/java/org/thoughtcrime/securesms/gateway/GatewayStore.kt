@@ -33,9 +33,11 @@ internal data class GatewayRequest(
     copy(phase = phase, data = JSONObject(data.toString()).also(edit))
 }
 
+internal data class GroupReplyDelivery(val privately: Boolean, val responseAt: Long, val noticeAt: Long)
+
 /** Own physical database and migrations; never joins or changes Signal's database schema. */
 internal class GatewayDatabase(application: Application) : SQLiteOpenHelper(
-  application, NAME, DatabaseSecretProvider.getOrCreateDatabaseSecret(application).asHex(), null, 2, 0,
+  application, NAME, DatabaseSecretProvider.getOrCreateDatabaseSecret(application).asHex(), null, 3, 0,
   SqlCipherErrorHandler(application, NAME), SqlCipherDatabaseHook(), true
 ) {
   override fun onCreate(db: SQLiteDatabase) = GatewayStore.createSchema(db)
@@ -86,7 +88,8 @@ internal class GatewayStore(private val db: SupportSQLiteDatabase) {
       val previousNumber = if (active.isEmpty()) 0L else maxOf(session.optLong("lastNumber"), active.maxOf { it.number })
       val number = Math.addExact(previousNumber, 1L)
       val data = JSONObject().put("created", now).put("admissionMillis", source.admissionMillis(defaults))
-        .put("reminderMillis", source.reminderMillis(defaults)).put("removalMillis", source.removalMillis(defaults)).put("number", number)
+        .put("reminderMillis", source.reminderMillis(defaults)).put("removalMillis", source.removalMillis(defaults))
+        .put("adminReminderMillis", source.adminReminderMillis(defaults)).put("autoDenyMillis", source.autoDenyMillis(defaults)).put("number", number)
       val values = ContentValues().apply {
         put("source", source.id); put("room", source.destination); put("aci", aci); put("generation", generation)
         put("phase", GatewayPhase.INTAKE.name); put("version", 0); put("data", data.toString())
@@ -109,6 +112,7 @@ internal class GatewayStore(private val db: SupportSQLiteDatabase) {
     val number = Math.addExact(previousNumber, 1L)
     val data = JSONObject().put("created", now).put("admissionMillis", source.admissionMillis(defaults))
       .put("reminderMillis", source.reminderMillis(defaults)).put("removalMillis", source.removalMillis(defaults))
+      .put("adminReminderMillis", source.adminReminderMillis(defaults)).put("autoDenyMillis", source.autoDenyMillis(defaults))
       .put("number", number).put("admissionActor", actor).put("admissionCommandAt", commandAt).put("screeningAttempt", expected.version + 1)
     require(!expected.active && expected.data.optString("reason") == "gateway_banned; source request unchanged") { "This review is not waiting for a Gateway ban override." }
     require(save(expected, expected.copy(phase = GatewayPhase.INTAKE, data = data))) { "The review changed; try again." }
@@ -157,7 +161,7 @@ internal class GatewayStore(private val db: SupportSQLiteDatabase) {
     return save(request, request.transition { data ->
       if (paused) data.put("pausedAt", now) else {
         val duration = maxOf(0, now - since)
-        listOf("promptAt", "admissionAt").forEach { key -> if (data.has(key)) data.put(key, data.getLong(key) + duration) }
+        listOf("promptAt", "admissionAt", "reviewAt").forEach { key -> if (data.has(key)) data.put(key, data.getLong(key) + duration) }
         if (!data.has("promptAt") && data.has("promptId")) {
           val confirmations = outgoingEvent(data.getLong("promptId")).map { confirmedAt(it.second) }
           if (confirmations.isNotEmpty() && confirmations.all { it != null }) {
@@ -171,12 +175,12 @@ internal class GatewayStore(private val db: SupportSQLiteDatabase) {
     })
   }
 
-  fun satisfy(room: String, aci: String, messageId: Long, messageTime: Long, allowed: Set<Long>? = null): List<Long> = transaction {
+  fun satisfy(room: String, aci: String, messageId: Long, messageTime: Long, allowed: Set<Long>? = null, reviewAt: Long = messageTime): List<Long> = transaction {
     requests().filter {
       it.room == room && it.aci == aci && (allowed == null || it.id in allowed) && it.phase == GatewayPhase.WAITING_FOR_RESPONSE &&
         it.data.optLong("pausedAt", 0) == 0L && it.data.optLong("responseAfter", it.data.optLong("promptAt", Long.MAX_VALUE)) <= messageTime
     }.mapNotNull { request ->
-      if (save(request, request.transition(GatewayPhase.WAITING_FOR_DECISION) { it.put("replyId", messageId); it.remove("deferredReplyId") })) request.id else null
+      if (save(request, request.transition(GatewayPhase.WAITING_FOR_DECISION) { it.put("replyId", messageId).put("reviewAt", reviewAt); it.remove("deferredReplyId") })) request.id else null
     }
   }
 
@@ -219,6 +223,29 @@ internal class GatewayStore(private val db: SupportSQLiteDatabase) {
   }
   fun removeSession(room: String, aci: String) = transaction {
     if (requests().none { it.room == room && it.aci == aci && it.active }) db.delete("session", "room=? AND aci=?", arrayOf(room, aci))
+  }
+
+  /** Two public directory invocations per sender/room in a rolling five-minute window. */
+  fun reserveGroupReply(room: String, aci: String, invocation: Long, now: Long, nextTimestamp: () -> Long): GroupReplyDelivery = transaction {
+    clearExpired(now)
+    val existing = db.query("SELECT room,aci,private_reply,response_at,notice_at FROM group_reply WHERE invocation=?", arrayOf(invocation)).use {
+      if (it.moveToFirst()) {
+        require(it.getString(0) == room && it.getString(1) == aci) { "Group command identity changed." }
+        GroupReplyDelivery(it.getInt(2) != 0, it.getLong(3), it.getLong(4))
+      } else null
+    }
+    existing ?: run {
+      val count = db.query("SELECT COUNT(*) FROM group_reply WHERE room=? AND aci=? AND private_reply=0 AND created_at>?", arrayOf(room, aci, now - 300_000L)).use {
+        it.moveToFirst(); it.getInt(0)
+      }
+      val delivery = GroupReplyDelivery(count >= 2, nextTimestamp(), nextTimestamp())
+      db.insert("group_reply", 0, ContentValues().apply {
+        put("invocation", invocation); put("room", room); put("aci", aci); put("created_at", now)
+        put("private_reply", if (delivery.privately) 1 else 0)
+        put("response_at", delivery.responseAt); put("notice_at", delivery.noticeAt)
+      })
+      delivery
+    }
   }
 
   /** A durable reservation prevents concurrent invocations from bypassing cooldowns. */
@@ -271,7 +298,7 @@ internal class GatewayStore(private val db: SupportSQLiteDatabase) {
     db.delete("outgoing", "request_id=? AND confirmed_at>0", arrayOf(request.id))
     // Pending native sends can outlive this review. Preserve a cancellation
     // marker until transport consumes it, even after the request is pruned.
-    db.execSQL("UPDATE outgoing SET request_id=0,kind='cancelled-review' WHERE request_id=? AND kind IN ('spam','spam_reminder','administrator_notification','waiting_for_review','response_too_short')", arrayOf(request.id))
+    db.execSQL("UPDATE outgoing SET request_id=0,kind='cancelled-review' WHERE request_id=? AND kind IN ('spam','spam_reminder','administrator_notification','administrator_reminder','waiting_for_review','response_too_short')", arrayOf(request.id))
   }
   fun forgetOutgoing(key: String) { db.delete("outgoing", "key=?", arrayOf(key)) }
   fun outgoingRequest(sentAt: Long): Pair<Long, String>? = db.query("SELECT request_id,kind FROM outgoing WHERE sent_at=?", arrayOf(sentAt)).use {
@@ -330,12 +357,19 @@ internal class GatewayStore(private val db: SupportSQLiteDatabase) {
   fun finishScanRefresh(id: Long) { db.delete("scan_refresh", "invocation=?", arrayOf(id)) }
   fun clearExpired(now: Long) {
     db.delete("cooldown", "until_at<=? AND consumed=1 OR until_at+86400000<=? AND consumed=0", arrayOf(now, now))
+    // Retain routing identities beyond the one-hour command/refresh job lifespan.
+    db.delete("group_reply", "created_at<=?", arrayOf(now - 86_400_000L))
   }
 
   companion object {
     fun upgradeSchema(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) {
-      require(oldVersion == 1 && newVersion == 2) { "Unsupported Gateway schema upgrade: $oldVersion -> $newVersion" }
-      createAudienceSchema(db)
+      require(oldVersion in 1..2 && newVersion in (oldVersion + 1)..3) { "Unsupported Gateway schema upgrade: $oldVersion -> $newVersion" }
+      if (oldVersion < 2) createAudienceSchema(db)
+      if (newVersion >= 3) createGroupReplySchema(db)
+    }
+    private fun createGroupReplySchema(db: SupportSQLiteDatabase) {
+      db.execSQL("CREATE TABLE group_reply(invocation INTEGER PRIMARY KEY, room TEXT NOT NULL, aci TEXT NOT NULL, created_at INTEGER NOT NULL, private_reply INTEGER NOT NULL, response_at INTEGER NOT NULL, notice_at INTEGER NOT NULL)")
+      db.execSQL("CREATE INDEX group_reply_window ON group_reply(room,aci,private_reply,created_at)")
     }
     private fun createAudienceSchema(db: SupportSQLiteDatabase) {
       db.execSQL("CREATE TABLE audience(sent_at INTEGER PRIMARY KEY, metadata TEXT NOT NULL)")
@@ -350,6 +384,7 @@ internal class GatewayStore(private val db: SupportSQLiteDatabase) {
       db.execSQL("CREATE TABLE media_delete(message_id INTEGER PRIMARY KEY)")
       db.execSQL("CREATE TABLE scan_refresh(invocation INTEGER PRIMARY KEY)")
       createAudienceSchema(db)
+      createGroupReplySchema(db)
     }
   }
 }

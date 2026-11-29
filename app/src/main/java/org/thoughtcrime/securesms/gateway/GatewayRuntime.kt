@@ -98,7 +98,8 @@ object GatewayRuntime {
     val request = store.request(outgoing.first)
     val source = request?.let { config?.groups?.get(it.source) }
     val stopped = outgoing.second == "cancelled-review" || paused(context) || request != null && (source == null || config?.isPaused(source) == true || source.destination != request.room ||
-      (!request.active || request.data.optBoolean("departed")) && outgoing.second in setOf("spam", "spam_reminder", "administrator_notification", "waiting_for_review", "response_too_short"))
+      outgoing.second == "administrator_reminder" && request.phase != GatewayPhase.WAITING_FOR_DECISION ||
+      (!request.active || request.data.optBoolean("departed")) && outgoing.second in setOf("spam", "spam_reminder", "administrator_notification", "administrator_reminder", "waiting_for_review", "response_too_short"))
     if (!stopped) return true
     store.transaction {
       val invocation = store.outgoingInvocation(timestamp)
@@ -106,6 +107,7 @@ object GatewayRuntime {
         when (outgoing.second) {
           "spam" -> if (request.phase == GatewayPhase.PROMPTING) store.save(request, request.transition(GatewayPhase.WAITING_FOR_MEMBERSHIP) { it.remove("promptId") })
           "spam_reminder" -> store.save(request, request.transition { it.remove("reminded") })
+          "administrator_reminder" -> if (request.phase == GatewayPhase.WAITING_FOR_DECISION) store.save(request, request.transition { it.remove("adminReminded") })
           "administrator_notification" -> store.requests().filter { it.room == request.room && it.aci == request.aci && it.data.optLong("notificationId") == store.outgoingEvent(store.outgoingMessage(timestamp)).firstOrNull()?.second }
             .forEach { store.save(it, it.transition { data -> data.remove("notified"); data.remove("notificationId") }) }
           else -> if (request.data.has("auditId")) store.save(request, request.transition { it.remove("auditId") })

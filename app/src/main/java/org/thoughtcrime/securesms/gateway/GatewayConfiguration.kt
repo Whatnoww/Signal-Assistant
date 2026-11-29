@@ -16,7 +16,9 @@ internal data class GatewayDefaults(
   val dmScanMinutes: Long = 15,
   val groupScanMinutes: Long = 0,
   val joinPollSeconds: Long = 30,
-  val minResponseChars: Int = 0
+  val minResponseChars: Int = 0,
+  val adminReminderHours: Long = 12,
+  val autoDenyHours: Long = 72
 )
 
 internal data class GatewayGroup(
@@ -34,12 +36,16 @@ internal data class GatewayGroup(
   val removalHours: Long? = null,
   val admissionHours: Long? = null,
   val minResponseChars: Int? = null,
-  val isolateUsers: Boolean = false
+  val isolateUsers: Boolean = false,
+  val adminReminderHours: Long? = null,
+  val autoDenyHours: Long? = null
 ) {
   fun minimumResponseChars(defaults: GatewayDefaults) = minResponseChars ?: defaults.minResponseChars
   fun reminderMillis(defaults: GatewayDefaults) = TimeUnit.HOURS.toMillis(reminderHours ?: defaults.reminderHours)
   fun removalMillis(defaults: GatewayDefaults) = TimeUnit.HOURS.toMillis(removalHours ?: defaults.removalHours)
   fun admissionMillis(defaults: GatewayDefaults) = TimeUnit.HOURS.toMillis(admissionHours ?: defaults.admissionHours)
+  fun adminReminderMillis(defaults: GatewayDefaults) = TimeUnit.HOURS.toMillis(adminReminderHours ?: defaults.adminReminderHours)
+  fun autoDenyMillis(defaults: GatewayDefaults) = TimeUnit.HOURS.toMillis(autoDenyHours ?: defaults.autoDenyHours)
 }
 
 /** Read-only configuration snapshot. No applicant state is published to GitHub. */
@@ -74,9 +80,12 @@ internal data class GatewayConfiguration(
         joinPollSeconds = defaults?.value("joinpollseconds")?.let { value ->
           requireNotNull(value.toLongOrNull()?.takeIf { it == 0L || it in 15L..3600L }) { "joinpollseconds must be 0 or between 15 and 3600 seconds." }
         } ?: fallback.joinPollSeconds,
-        minResponseChars = defaults.characters("minresponsechars") ?: fallback.minResponseChars
+        minResponseChars = defaults.characters("minresponsechars") ?: fallback.minResponseChars,
+        adminReminderHours = defaults.hours("adminreminderhours") ?: fallback.adminReminderHours,
+        autoDenyHours = defaults.hours("autodenyhours") ?: fallback.autoDenyHours
       )
       require(times.reminderHours < times.removalHours) { "Reminder must precede removal." }
+      require(times.adminReminderHours < times.autoDenyHours) { "Administrator reminder must precede automatic denial." }
       val groups = linkedMapOf<String, GatewayGroup>()
       val defined = mutableSetOf<String>()
       fun add(element: Element, publiclyListed: Boolean) {
@@ -91,9 +100,11 @@ internal data class GatewayConfiguration(
           block.boolean("deletemedia"), block.boolean("mentionadmins"), block.boolean("throttle"),
           block?.value("spamtext")?.also { require(it.isNotBlank()) { "Spam question must not be empty." } },
           block.hours("reminderhours"), block.hours("removalhours"), block.hours("admissionhours"),
-          block.characters("minresponsechars"), block.boolean("isolateusers")
+          block.characters("minresponsechars"), block.boolean("isolateusers"),
+          block.hours("adminreminderhours"), block.hours("autodenyhours")
         )
         require((settings.reminderHours ?: times.reminderHours) < (settings.removalHours ?: times.removalHours)) { "Reminder must precede removal for ${settings.name}." }
+        require(settings.adminReminderMillis(times) < settings.autoDenyMillis(times)) { "Administrator reminder must precede automatic denial for ${settings.name}." }
         require(!settings.enabled || settings.destination.isNotBlank()) { "An enabled Gateway needs a destination." }
         // An online manual admin=0 edit must suspend same-group work, not reject
         // the snapshot and accidentally keep using a cached admin=1 policy.
@@ -141,7 +152,7 @@ internal data class GatewayConfiguration(
     }
 
     fun set(commands: CommandDocument, id: String, field: String, value: String?) {
-      require(field in setOf("enabled", "groupid", "admin", "deletemedia", "mentionadmins", "throttle", "spamtext", "reminderhours", "removalhours", "admissionhours", "minresponsechars", "isolateusers"))
+      require(field in setOf("enabled", "groupid", "admin", "deletemedia", "mentionadmins", "throttle", "spamtext", "reminderhours", "removalhours", "admissionhours", "minresponsechars", "isolateusers", "adminreminderhours", "autodenyhours"))
       val nodes = commands.document.getElementsByTagName("group")
       val matches = (0 until nodes.length).map { nodes.item(it) as Element }.filter { it.value("groupid") == id }
       require(matches.size == 1) { "Group must have exactly one configuration entry." }
@@ -163,7 +174,9 @@ private fun Element?.boolean(tag: String): Boolean {
 private fun Element?.characters(tag: String): Int? = this?.value(tag)?.let { value ->
   requireNotNull(value.toIntOrNull()?.takeIf { it in 0..4096 }) { "$tag must be between 0 and 4096 characters." }
 }
-private fun Element?.hours(tag: String): Long? = this?.value(tag)?.let { value -> value.toLongOrNull()?.also { require(it in 1..87600) { "$tag must be positive hours (at most ten years)." } } ?: error("$tag must be hours.") }
+private fun Element?.hours(tag: String): Long? = this?.value(tag)?.let { value ->
+  requireNotNull(value.toLongOrNull()?.takeIf { it in 1..87600 }) { "$tag must be positive whole hours (at most ten years)." }
+}
 private fun Element?.minutes(tag: String): Long? = this?.value(tag)?.let { value -> value.toLongOrNull()?.also { require(it in 0..5256000) } ?: error("$tag must be minutes.") }
 private fun Element.ensure(tag: String): Element = direct(tag) ?: ownerDocument.createElement(tag).also { appendChild(it) }
 private fun Element.set(tag: String, value: String) { ensure(tag).textContent = value }

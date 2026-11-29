@@ -152,8 +152,9 @@ internal object GatewayController {
             ?: "This group is not configured. Add a group entry to the XML; use <silent>1</silent> to keep it out of public listings."
           val media = room?.let { "Media deletion in ${it.name}: ${if (it.deleteMedia) "enabled" else "disabled"}; applicant message isolation: ${if (it.isolateUsers) "enabled" else "disabled"}." }.orEmpty()
           val minimum = policy?.let { "Minimum screening response: ${it.minimumResponseChars(config.defaults)} non-whitespace characters." }.orEmpty()
+          val reviewTimers = policy?.let { "After screening: remind administrators after ${it.adminReminderHours ?: config.defaults.adminReminderHours} hours; automatically deny after ${it.autoDenyHours ?: config.defaults.autoDenyHours} hours (source administrative actions required)." }.orEmpty()
           val controls = listOfNotNull(config.help["source-admin"].takeIf { policy != null }, config.help["gateway-admin"].takeIf { isRoom })
-          val details = concatenate(listOf(platform.template("gateway_status", mapOf("gateway_status" to GatewayText(listOf(status, media, minimum).filter { it.isNotEmpty() }.joinToString("\n"))))) + controls)
+          val details = concatenate(listOf(platform.template("gateway_status", mapOf("gateway_status" to GatewayText(listOf(status, media, minimum, reviewTimers).filter { it.isNotEmpty() }.joinToString("\n"))))) + controls)
           platform.sendOnce("command:$messageId", 0, "gateway_status", sender, details)
         }
         is GatewayCommand.Set -> {
@@ -248,6 +249,8 @@ internal object GatewayController {
       "spamtext" -> group.spamText ?: "universal default"
       "reminderhours" -> group.reminderHours?.let { "$it hours" } ?: "universal default"
       "removalhours" -> group.removalHours?.let { "$it hours" } ?: "universal default"
+      "adminreminderhours" -> group.adminReminderHours?.let { "$it hours" } ?: "universal default"
+      "autodenyhours" -> group.autoDenyHours?.let { "$it hours" } ?: "universal default"
       else -> error("Unsupported Gateway setting")
     }
     val label = when (field) {
@@ -261,6 +264,8 @@ internal object GatewayController {
       "spamtext" -> "Spam question"
       "reminderhours" -> "Reminder period"
       "removalhours" -> "Removal period"
+      "adminreminderhours" -> "Administrator reminder period after screening"
+      "autodenyhours" -> "Automatic denial period after screening"
       else -> error("Unsupported Gateway setting")
     }
     return "${after.name}\n$label: ${value(before)} → ${value(after)}"

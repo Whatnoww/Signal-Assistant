@@ -123,6 +123,9 @@ internal class SignalGatewayPlatform(private val context: Context, private val s
       "spam" -> "{applicant}: {spamtext}"
       "waiting_for_review" -> "{applicant}: thank you for answering the question for {source_name}. Please wait while the group administrators evaluate your request."
       "response_too_short" -> "{applicant}: please answer the spam question for {source_name} using at least {min_response_chars} non-whitespace characters. A yes or no answer is not enough.\n\n{spamtext}"
+      "administrator_reminder" -> "{admins}\n{applicant} is still waiting for a decision on joining {source_name}. Please evaluate their screening answer and approve or deny the request within {remaining_hours} hour(s), before the review deadline.\n\n{decision_commands}"
+      "groups_sent_privately" -> "Sent privately"
+      "review_timeout" -> "{applicant}\nGroup: {source_name}\nThe administrator review deadline passed without approval.\nResult: {confirmed_action}"
       else -> null
     }
     val text = config.messages[id] ?: fallback?.let { CommandReply(it, emptyList(), emptyList()) }
@@ -136,6 +139,7 @@ internal class SignalGatewayPlatform(private val context: Context, private val s
       reason.startsWith("ACI-Blocklist") -> "blocklist_rejection"
       reason == "approved" -> "approval"
       reason == "denied" -> "denial"
+      reason.startsWith("review_expired") -> "review_timeout"
       reason.startsWith("expired") -> "timeout"
       reason == "unplanned_gateway_departure" -> "manual_finish"
       else -> "status"
@@ -152,7 +156,9 @@ internal class SignalGatewayPlatform(private val context: Context, private val s
       reason == "spam_test_failed_departure" -> "Denied: spam test failed after leaving Gateway."
       else -> reason.replace('_', ' ')
     }
-    val admins = if (gatewayBanned) administratorMentions(listOf(request), config, group(request.room, false)) else GatewayText("")
+    val adminReminder = response == "administrator_reminder"
+    val room = if (gatewayBanned || adminReminder) group(request.room, false) else null
+    val admins = if (room != null) administratorMentions(listOf(request), config, room) else GatewayText("")
     val status = if (gatewayBanned) {
       val rendered = gatewayReply(CommandReply(if (admins.text.isBlank()) description else "{admins}\n$description", emptyList(), emptyList()),
         mapOf("admins" to admins, "review_id" to GatewayText(request.id.toString())))
@@ -162,6 +168,8 @@ internal class SignalGatewayPlatform(private val context: Context, private val s
     values["confirmed_action"] = if (gatewayBanned) status else GatewayText(when (reason) {
       "ACI-Blocklist" -> "Denied"
       "expired" -> "Denied after the screening deadline"
+      "review_expired" -> "Denied because no administrator approved before the review deadline"
+      "review_expired; source request pending; manual action required" -> "Gateway review expired; source administrative actions are disabled. The join request remains pending and requires manual action."
       "externally_resolved" -> "No longer pending; resolved or cancelled outside Gateway"
       else -> reason.replace('_', ' ')
     })
@@ -169,8 +177,15 @@ internal class SignalGatewayPlatform(private val context: Context, private val s
     values["gateway_status"] = status
     values["safe_reason"] = status
     values["source_requests_status"] = GatewayText("Source requests are reconciled separately.")
+    val audience = if (adminReminder) {
+      val commands = gatewayReply(CommandReply("!approve {applicant} {number}\n!deny {applicant} {number}", emptyList(), emptyList()),
+        mapOf("applicant" to mention(request.aci), "number" to GatewayText(request.number.toString())))
+      values["decision_commands"] = GatewayText(commands.text, commands.mentions)
+      val reviewers = group(request.source, false).admins.intersect(requireNotNull(room).members) - Recipient.self().requireAci().toString() - request.aci
+      GatewayAudience(reviewers, setOf("screening-review"), reviews = setOf(request.id))
+    } else null
     val reply = template(response, values)
-    return sendOnce(outgoingKey(request, key), request.id, response, Recipient.externalGroupExact(GroupId.parseOrThrow(request.room)), reply, quoteId).first()
+    return sendOnce(outgoingKey(request, key), request.id, response, Recipient.externalGroupExact(GroupId.parseOrThrow(request.room)), reply, quoteId, audience = audience).first()
   }
 
   override fun notify(requests: List<GatewayRequest>, messageId: Long): Long {
@@ -210,13 +225,13 @@ internal class SignalGatewayPlatform(private val context: Context, private val s
     return GatewayText(ping.joinToString(" ") { "\uFFFC" }, ping.mapIndexed { index, aci -> Mention(Recipient.externalPush(ACI.parseOrThrow(aci)).id, index * 2, 1) })
   }
 
-  fun sendOnce(key: String, requestId: Long, kind: String, recipient: Recipient, reply: CommandReply, quoteId: Long? = null, invocation: Long = 0, audience: GatewayAudience? = null, messageToEdit: Long = 0, paginate: Boolean = true): List<Long> {
+  fun sendOnce(key: String, requestId: Long, kind: String, recipient: Recipient, reply: CommandReply, quoteId: Long? = null, invocation: Long = 0, audience: GatewayAudience? = null, messageToEdit: Long = 0, paginate: Boolean = true, sentAt: Long? = null): List<Long> {
     require(!recipient.isBlocked && !recipient.isHidden && !recipient.isSelf)
     if (recipient.isGroup) require(group(recipient.requireGroupId().toString(), false).canPost)
     return (if (paginate) GroupScanCommand.pages(reply) else listOf(reply)).mapIndexed { index, page ->
       val pageKey = "$key:$index"
       val existing = store.outgoing(pageKey)
-      val timestamp = existing?.second ?: GitHubAutoReplyJob.nextSentTimeMillis().also { store.reserveOutgoing(pageKey, requestId, kind, it, invocation) }
+      val timestamp = existing?.second ?: (sentAt?.takeIf { index == 0 } ?: GitHubAutoReplyJob.nextSentTimeMillis()).also { store.reserveOutgoing(pageKey, requestId, kind, it, invocation) }
       val recovered = if (existing?.first != null && existing.first != 0L) SignalDatabase.messages.getMessageRecordOrNull(existing.first) else SignalDatabase.messages.getMessageFor(timestamp, Recipient.self().id)
       if (existing != null && existing.first != 0L && recovered == null) return@mapIndexed existing.first
       if (recovered != null) {

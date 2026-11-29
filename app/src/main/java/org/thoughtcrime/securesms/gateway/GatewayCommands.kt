@@ -34,8 +34,8 @@ internal sealed interface GatewayCommand {
       }
       val toggle = Regex("!gateway (?:(admin|deletemedia|isolateusers|mentionadmins) )?(enable|disable)").matchEntire(body)
       if (toggle != null) return Set(toggle.groupValues[1].ifBlank { "enabled" }, if (toggle.groupValues[2] == "enable") "1" else "0")
-      val argument = requireNotNull(Regex("!gateway (group|spamtext|minresponsechars|reminder|removal) ([\\s\\S]+)").matchEntire(body)) { "Unknown Gateway command." }
-      val field = when (argument.groupValues[1]) { "group" -> "groupid"; "reminder" -> "reminderhours"; "removal" -> "removalhours"; else -> argument.groupValues[1] }
+      val argument = requireNotNull(Regex("!gateway (group|spamtext|minresponsechars|reminder|removal|adminreminder|autodeny) ([\\s\\S]+)").matchEntire(body)) { "Unknown Gateway command." }
+      val field = when (argument.groupValues[1]) { "group" -> "groupid"; "reminder" -> "reminderhours"; "removal" -> "removalhours"; "adminreminder" -> "adminreminderhours"; "autodeny" -> "autodenyhours"; else -> argument.groupValues[1] }
       val value = argument.groupValues[2]
       if (field.endsWith("hours") && value != "default") require(value.toLongOrNull()?.let { it in 1L..87600L } == true) { "Specify positive hours or default." }
       if (field == "minresponsechars" && value != "default") require(value.toIntOrNull()?.let { it in 0..4096 } == true) { "Specify 0 to 4096 characters or default." }

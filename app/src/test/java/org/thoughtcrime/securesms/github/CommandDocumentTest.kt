@@ -13,6 +13,25 @@ import org.junit.Test
 
 class CommandDocumentTest {
   @Test
+  fun `directory detection follows configured aliases categories activity and exact-match precedence`() {
+    val source = xml().replace("<trigger>!groups</trigger>", "<trigger>!groups</trigger><trigger>!group</trigger><trigger>!links</trigger>")
+      .replace("<groups>", "<groups view=\"categories\">")
+    val document = CommandDocument.parse(source)
+    listOf("!groups", "!group", "!links", "!groups 1", "!group 99", "!links -1").forEach {
+      assertTrue(it, document.isGroupDirectoryCommand(it))
+    }
+    listOf("!groups extra", "!groups 1 2", "!groupid", "!other", "!Groups").forEach {
+      assertFalse(it, document.isGroupDirectoryCommand(it))
+    }
+    val inactive = CommandDocument.parse(source.replaceFirst("<command>", "<command><active>0</active>"))
+    assertFalse(inactive.isGroupDirectoryCommand("!group"))
+    assertFalse(inactive.isGroupDirectoryCommand("!groups 1"))
+    val exact = CommandDocument.parse(source.replace("</commands>", "<command><triggers><trigger>!groups 1</trigger></triggers><response><text>Custom</text></response></command></commands>"))
+    assertFalse(exact.isGroupDirectoryCommand("!groups 1"))
+    assertEquals("Custom", exact.render("!groups 1") { CommandLinkState() }!!.text)
+  }
+
+  @Test
   fun `active command replies and omitted active tag stays compatible`() {
     val source = xml()
     val legacyReply = CommandDocument.parse(source).render("!groups") { CommandLinkState() }
