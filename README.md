@@ -83,10 +83,12 @@ include the displayed request number when needed. Admins receive one private rem
 denied after 72 hours. Change these periods with the commands above in the source
 group, or use `default` to inherit the universal settings.
 
-If a previous removal blocks admission, use `!gateway admit <review-id>` in the
-Gateway room, using the ID from the ban notice. This command needs no mention
-and requires administration of both the source group and Gateway room. The
-ACI-Blocklist still applies.
+Gateway automatically adds or invites applicants for screening even if a previous
+removal put them on the room's internal ban list. The native addition clears that
+applicant's room ban. No admission override command is needed. The ACI-Blocklist
+still applies, and joining the source group still requires administrator approval.
+Existing reviews stopped by a room ban resume automatically while their original
+source join request remains pending.
 
 ### Initial setup
 

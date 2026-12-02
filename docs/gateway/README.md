@@ -158,8 +158,11 @@ stage without creating a reply or a successful-screening notification.
 
 Direct addition uses native Group V2 credentials when available and otherwise may
 create an invitation. Screening starts only after full membership is confirmed.
-No automatic unban is performed. Gateway denials/removals do not ban people or add
-them to the ACI-Blocklist. Cleanup removes only bot-created room membership, and
+Native addition automatically clears the applicant's internal room ban, including
+bans left by previous manual removals. No admission override command is needed.
+Existing ban-blocked reviews resume only for the same pending source request;
+current permissions, pause state and the ACI-Blocklist are rechecked.
+Gateway denials/removals do not ban people or add them to the ACI-Blocklist. Cleanup removes only bot-created room membership, and
 only after every active request using it has finished. Preexisting members remain.
 
 In same-group mode, admission consumes the native join request and gives ordinary
@@ -317,7 +320,7 @@ last-seen metadata; it does not guarantee that earlier incoming messages become 
 | `gateway/GatewayEngine.kt` | Intake, batches, decisions, reminders and cleanup |
 | `gateway/SignalGatewayPlatform.kt`, `GatewayRuntime.kt` | Native Signal effects, send receipts and reconciliation |
 | `jobs/Gateway*Job.kt` | Persistent command, workflow and DM scan workers |
-| `groups/GatewayGroupActions.java` | Guarded native actions without bans/unbans |
+| `groups/GatewayGroupActions.java` | Guarded native actions; admission clears internal room bans and removals never ban |
 
 Run the focused Gateway tests alongside the existing Assistant, blocklist,
 Group V2 processor and incoming-message regressions. The tests cover shared and

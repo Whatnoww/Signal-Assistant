@@ -39,6 +39,83 @@ class GatewayEngineTest {
     assertEquals(GatewayPhase.WAITING_FOR_DECISION, store.request(id)!!.phase)
   }
 
+  private fun legacyBannedReview(): Long {
+    platform.groups["room"] = platform.groups.getValue("room").copy(banned = setOf("applicant"))
+    val id = start()
+    store.finish(store.request(id)!!, "gateway_banned; source request unchanged")
+    return id
+  }
+
+  @Test fun `internal room ban does not block automatic screening admission`() {
+    platform.groups["room"] = platform.groups.getValue("room").copy(banned = setOf("applicant", "other"))
+    val id = start()
+    prompted(id)
+    assertFalse(store.request(id)!!.data.has("admissionActor"))
+    assertEquals(listOf(GatewayMutation.ADD), platform.mutations.map { it.second })
+    assertEquals(setOf("other"), platform.groups.getValue("room").banned)
+    assertTrue("applicant" in platform.groups.getValue("source").requests)
+    assertTrue(store.session("room", "applicant").optBoolean("owned"))
+    assertEquals(1, platform.sends.count { it.second == "spam" })
+  }
+
+  @Test fun `ban-blocked reviews resume automatically for their original pending source request`() {
+    val id = legacyBannedReview()
+    val old = store.request(id)!!
+    platform.clock += 100
+    platform.scheduled.clear()
+    engine.intake("source")
+    assertTrue(platform.scheduled.any { it.first == id })
+    prompted(id)
+    store.compactFinished(old)
+    assertEquals(GatewayPhase.WAITING_FOR_RESPONSE, store.request(id)!!.phase)
+    assertTrue(store.request(id)!!.data.getLong("screeningAttempt") > 0)
+    assertFalse(store.request(id)!!.data.has("admissionActor"))
+    assertTrue("applicant" in platform.groups.getValue("source").requests)
+    engine.intake("source")
+    engine.step(id)
+    assertEquals(1, platform.mutations.size)
+  }
+
+  @Test fun `legacy ban recovery does not readmit resolved or changed source requests`() {
+    val id = legacyBannedReview()
+    platform.groups["source"] = platform.groups.getValue("source").copy(requests = mapOf("applicant" to 2L))
+    engine.step(id)
+    assertTrue(store.request(id)?.active != true)
+    assertTrue(platform.mutations.isEmpty())
+    val nextId = legacyBannedReview()
+    platform.groups["source"] = platform.groups.getValue("source").copy(requests = emptyMap())
+    engine.step(nextId)
+    assertTrue(store.request(nextId)?.active != true)
+    assertTrue(platform.mutations.isEmpty())
+  }
+
+  @Test fun `automatic ban recovery still requires room administration and the ACI blocklist check`() {
+    val id = legacyBannedReview()
+    platform.groups["room"] = platform.groups.getValue("room").copy(botAdmin = false)
+    engine.step(id)
+    assertEquals(GatewayPhase.INTAKE, store.request(id)!!.phase)
+    assertTrue(platform.mutations.isEmpty())
+    platform.groups["room"] = platform.groups.getValue("room").copy(botAdmin = true)
+    platform.blocked = setOf("applicant")
+    engine.step(id)
+    assertEquals(listOf(GatewayMutation.DENY), platform.mutations.map { it.second })
+    assertEquals("ACI-Blocklist", store.request(id)!!.data.getString("reason"))
+  }
+
+  @Test fun `banned applicants without credentials wait for invitation acceptance before screening`() {
+    platform.groups["room"] = platform.groups.getValue("room").copy(banned = setOf("applicant"))
+    platform.invitationOnly = true
+    val id = start()
+    engine.step(id)
+    assertEquals(GatewayPhase.WAITING_FOR_MEMBERSHIP, store.request(id)!!.phase)
+    assertTrue("applicant" in platform.groups.getValue("room").invites)
+    assertTrue(platform.groups.getValue("room").banned.isEmpty())
+    assertTrue(platform.sends.isEmpty())
+    platform.groups["room"] = platform.groups.getValue("room").copy(members = setOf("bot", "applicant"), invites = emptySet())
+    prompted(id)
+    assertEquals(1, platform.mutations.size)
+  }
+
   @Test fun `normal admission prompts once and one response reaches review`() {
     val id = start(); prompted(id)
     assertEquals(listOf(GatewayMutation.ADD), platform.mutations.map { it.second })
@@ -49,9 +126,7 @@ class GatewayEngineTest {
   }
 
   @Test fun `explicit admission resumes only a ban-blocked review without approving the source`() {
-    platform.groups["room"] = platform.groups.getValue("room").copy(banned = setOf("applicant"))
-    val id = start()
-    engine.step(id)
+    val id = legacyBannedReview()
     assertEquals(GatewayPhase.FINISHED, store.request(id)!!.phase)
     val old = store.request(id)!!
     platform.clock += 100
@@ -73,9 +148,7 @@ class GatewayEngineTest {
   }
 
   @Test fun `admission override rejects missing room or source admin roles and the ACI blocklist`() {
-    platform.groups["room"] = platform.groups.getValue("room").copy(banned = setOf("applicant"))
-    val id = start()
-    engine.step(id)
+    val id = legacyBannedReview()
     val room = platform.groups.getValue("room")
     val originalSource = platform.groups.getValue("source")
     platform.groups["room"] = room.copy(admins = setOf("bot"))
@@ -91,9 +164,7 @@ class GatewayEngineTest {
   }
 
   @Test fun `admission override rejects a changed generation a different room an unknown ID or a finished non-ban review`() {
-    platform.groups["room"] = platform.groups.getValue("room").copy(banned = setOf("applicant"))
-    val id = start()
-    engine.step(id)
+    val id = legacyBannedReview()
     assertThrows(IllegalArgumentException::class.java) { engine.admit("other-room", id, "admin") }
     assertThrows(IllegalArgumentException::class.java) { engine.admit("room", id + 1, "admin") }
     platform.groups["source"] = platform.groups.getValue("source").copy(requests = mapOf("applicant" to 2L))
@@ -109,9 +180,7 @@ class GatewayEngineTest {
   }
 
   @Test fun `admission override rechecks administrator roles when queued work runs`() {
-    platform.groups["room"] = platform.groups.getValue("room").copy(banned = setOf("applicant"))
-    val id = start()
-    engine.step(id)
+    val id = legacyBannedReview()
     engine.admit("room", id, "admin")
     platform.groups["room"] = platform.groups.getValue("room").copy(admins = setOf("bot"))
     engine.step(id)
@@ -982,7 +1051,7 @@ class GatewayEngineTest {
       val id = if (operation in setOf(GatewayMutation.ADD, GatewayMutation.CLEANUP)) request.room else request.source
       val group = groups.getValue(id)
       groups[id] = when (operation) {
-        GatewayMutation.ADD -> if (invitationOnly) group.copy(invites = group.invites + request.aci) else group.copy(members = group.members + request.aci)
+        GatewayMutation.ADD -> if (invitationOnly) group.copy(invites = group.invites + request.aci, banned = group.banned - request.aci) else group.copy(members = group.members + request.aci, banned = group.banned - request.aci)
         GatewayMutation.APPROVE -> group.copy(members = group.members + request.aci, requests = group.requests - request.aci)
         GatewayMutation.DENY -> group.copy(requests = group.requests - request.aci)
         GatewayMutation.REMOVE, GatewayMutation.CLEANUP -> group.copy(members = group.members - request.aci, invites = group.invites - request.aci)

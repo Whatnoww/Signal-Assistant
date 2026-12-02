@@ -104,7 +104,7 @@ internal class GatewayStore(private val db: SupportSQLiteDatabase) {
   }
 
   /** Reopen only a ban-blocked review; use a fresh outgoing identity and current timers. */
-  fun resumeAdmission(expected: GatewayRequest, source: GatewayGroup, defaults: GatewayDefaults, actor: String, now: Long, commandAt: Long): GatewayRequest = transaction {
+  fun resumeAdmission(expected: GatewayRequest, source: GatewayGroup, defaults: GatewayDefaults, actor: String?, now: Long, commandAt: Long): GatewayRequest = transaction {
     require(!session(expected.room, expected.aci).optBoolean("cleaning")) { "Gateway cleanup is in progress; try again." }
     val active = requests().filter { it.room == expected.room && it.aci == expected.aci && it.active }
     val session = session(expected.room, expected.aci)

@@ -84,8 +84,9 @@ configuration and verification notes are in [README.md](README.md).
   confirmed full membership before sending a screening prompt.
 - Provide a configurable admission/invitation wait timeout in Gateway configuration,
   initially 96 hours, separate from the prompt-response grace periods.
-- Do not automatically unban applicants. Gateway denial/removal does not create
-  a native group ban or append to the global ACI-Blocklist.
+- Automatically clear an applicant's internal Gateway-room ban through guarded
+  native addition for screening. The global ACI-Blocklist still prevents admission.
+  Gateway denial/removal does not create a native group ban or append to that list.
 - Preserve members who were already in Gateway before the workflow. Automatic
   separate-room cleanup removes only membership created by Gateway automation and
   only when no other active request requires that membership.

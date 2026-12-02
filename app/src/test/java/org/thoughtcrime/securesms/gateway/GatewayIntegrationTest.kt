@@ -366,59 +366,45 @@ class GatewayIntegrationTest {
     assertTrue(GatewayAudience.targets(context, metadata, notification.threadRecipient).isEmpty())
   }
 
-  @Test fun `gateway ban displays the override command and mentions only the configured source admins once`() {
+  @Test fun `internal Gateway ban automatically starts screening without a shared human admin`() {
     val sourceAdmin = recipients.createRecipient("Source admin")
-    val absentAdmin = recipients.createRecipient("Source admin outside Gateway")
     val roomAdmin = recipients.createRecipient("Gateway admin")
-    val ordinaryMember = recipients.createRecipient("Ordinary member")
     val applicant = recipients.createRecipient("Applicant")
-    val source = recipients.createGroup(sourceAdmin, absentAdmin, ordinaryMember)
-    val room = recipients.createGroup(sourceAdmin, roomAdmin, ordinaryMember)
-    demote(source, ordinaryMember)
-    demote(room, sourceAdmin)
+    val source = recipients.createGroup(sourceAdmin)
+    val room = recipients.createGroup(roomAdmin)
     configureSource(source)
     xml = xml.replace("__signal_group__v2__!REPLACE_WITH_GATEWAY_ID_HEX", room.groupId.toString())
     val sourceId = source.groupId.toString()
-    update(sourceId, "admin", "1")
     update(sourceId, "enabled", "1")
+    update(sourceId, "admin", "1")
     val aci = Recipient.resolved(applicant).requireAci()
+    val originalSource = SignalDatabase.groups.requireGroup(source.groupId).requireV2GroupProperties().decryptedGroup
+    SignalDatabase.groups.update(source.groupId, originalSource.copy(requestingMembers = listOf(DecryptedRequestingMember(aciBytes = aci.toByteString(), timestamp = 1))), null)
     val originalRoom = SignalDatabase.groups.requireGroup(room.groupId).requireV2GroupProperties().decryptedGroup
     SignalDatabase.groups.update(room.groupId, originalRoom.copy(bannedMembers = listOf(DecryptedBannedMember(serviceIdBytes = aci.toByteString(), timestamp = 1))), null)
     mockkStatic(GatewayGroupActions::class)
-    val engine = GatewayEngine(store, SignalGatewayPlatform(context, store))
-
-    listOf(true, false).forEachIndexed { index, mentionAdmins ->
-      update(sourceId, "mentionadmins", if (mentionAdmins) "1" else "0")
-      val generation = index + 1L
-      val originalSource = SignalDatabase.groups.requireGroup(source.groupId).requireV2GroupProperties().decryptedGroup
-      SignalDatabase.groups.update(source.groupId, originalSource.copy(requestingMembers = listOf(DecryptedRequestingMember(aciBytes = aci.toByteString(), timestamp = generation))), null)
-      val config = GatewayConfiguration.parse(CommandDocument.parse(xml))
-      val request = store.intake(config.groups.getValue(sourceId), aci.toString(), generation, config.defaults, System.currentTimeMillis())
-
-      engine.step(request.id)
-      assertEquals(GatewayPhase.FINISHED, store.request(request.id)!!.phase)
-      engine.step(request.id)
-      engine.step(request.id) // Retrying the outcome must not notify administrators again.
-
-      assertEquals(index + 1, sent.size)
-      val message = sent.last()
-      assertEquals(room.recipientId, message.threadRecipient.id)
-      assertTrue(message.body.contains("Group: Signal Community"))
-      assertTrue(message.body.contains("Gateway screening could not start"))
-      assertTrue(message.body.contains("A previous manual removal may have placed them there"))
-      assertTrue(message.body.contains("!gateway admit ${request.id}"))
-      assertTrue(message.body.contains("join request remains pending until screening and a separate approval"))
-      assertFalse(message.body.contains("gateway banned; source request unchanged"))
-      assertEquals(if (mentionAdmins) setOf(sourceAdmin, applicant) else setOf(applicant), message.mentions.map { it.recipientId }.toSet())
-      message.mentions.forEach { assertEquals("\uFFFC", message.body.substring(it.start, it.start + it.length)) }
-      val currentSource = SignalDatabase.groups.requireGroup(source.groupId).requireV2GroupProperties().decryptedGroup
-      assertEquals(generation, currentSource.requestingMembers.single().timestamp)
-      assertEquals(originalRoom.copy(bannedMembers = listOf(DecryptedBannedMember(serviceIdBytes = aci.toByteString(), timestamp = 1))), SignalDatabase.groups.requireGroup(room.groupId).requireV2GroupProperties().decryptedGroup)
+    every { GatewayGroupActions.apply(any(), room.groupId, any(), "ADD", any()) } answers {
+      arg<Runnable>(4).run()
+      val current = SignalDatabase.groups.requireGroup(room.groupId).requireV2GroupProperties().decryptedGroup
+      val member = current.members.first().copy(aciBytes = aci.toByteString(), role = Member.Role.DEFAULT)
+      SignalDatabase.groups.update(room.groupId, current.copy(members = current.members + member, bannedMembers = emptyList()), null)
+      null
     }
-    verify(exactly = 0) { GatewayGroupActions.apply(any(), any(), any(), any(), any()) }
+    val engine = GatewayEngine(store, SignalGatewayPlatform(context, store))
+    engine.intake(sourceId)
+    val request = store.requests().single()
+    repeat(3) { engine.step(request.id) }
+    assertEquals(GatewayPhase.PROMPTING, store.request(request.id)!!.phase)
+    verify(exactly = 1) { GatewayGroupActions.apply(any(), room.groupId, any(), "ADD", any()) }
+    assertEquals(1, sent.size)
+    assertEquals(room.recipientId, sent.single().threadRecipient.id)
+    assertTrue(sent.single().body.contains(GatewayConfiguration.parse(CommandDocument.parse(xml)).defaults.spamText))
+    assertFalse(sent.single().body.contains("!gateway admit"))
+    assertTrue(SignalDatabase.groups.requireGroup(room.groupId).requireV2GroupProperties().decryptedGroup.bannedMembers.isEmpty())
+    assertEquals(1L, SignalDatabase.groups.requireGroup(source.groupId).requireV2GroupProperties().decryptedGroup.requestingMembers.single().timestamp)
   }
 
-  @Test fun `admission command overrides a room ban and runs screening before separate source approval`() {
+  @Test fun `legacy admission command resumes an old ban-blocked review before separate source approval`() {
     val admin = recipients.createRecipient("Admin")
     val applicant = recipients.createRecipient("Applicant")
     val source = recipients.createGroup(admin)
@@ -436,9 +422,7 @@ class GatewayIntegrationTest {
     val config = GatewayConfiguration.parse(CommandDocument.parse(xml))
     val request = store.intake(config.groups.getValue(sourceId), aci.toString(), 1, config.defaults, System.currentTimeMillis())
     val engine = GatewayEngine(store, SignalGatewayPlatform(context, store))
-    engine.step(request.id)
-    engine.step(request.id)
-    val noticeId = SignalDatabase.messages.getMessageFor(sent.single().sentTimeMillis, Recipient.self().id)!!.id
+    store.finish(request, "gateway_banned; source request unchanged")
 
     mockkStatic(GatewayGroupActions::class)
     every { GatewayGroupActions.apply(any(), any(), any(), any(), any()) } answers {
@@ -477,17 +461,16 @@ class GatewayIntegrationTest {
     engine.step(request.id)
     assertEquals("approved", store.request(request.id)!!.data.getString("reason"))
     assertTrue(sent.last().body.contains("Result: Approved"))
-    assertNotEquals(noticeId, store.request(request.id)!!.data.getLong("auditId"))
+    assertTrue(store.request(request.id)!!.data.getLong("auditId") > 0)
   }
 
-  @Test fun `admission override revalidates room admin source generation and blocklist after conflict retries`() {
+  @Test fun `automatic admission revalidates bot admin source generation and blocklist after conflict retries`() {
     val admin = recipients.createRecipient("Admin")
     val applicant = recipients.createRecipient("Applicant")
     val source = recipients.createGroup(admin)
     val room = recipients.createGroup(admin)
     val row = waitingForResponse(source, room, applicant, System.currentTimeMillis())
-    val actor = Recipient.resolved(admin).requireAci().toString()
-    store.save(row, row.transition(GatewayPhase.ADMITTING) { it.put("admissionActor", actor) })
+    store.save(row, row.transition(GatewayPhase.ADMITTING))
     val request = store.request(row.id)!!
     val aci = Recipient.resolved(applicant).requireAci()
     val originalSource = SignalDatabase.groups.requireGroup(source.groupId).requireV2GroupProperties().decryptedGroup
@@ -506,7 +489,7 @@ class GatewayIntegrationTest {
         guard.run()
         checks++
         when (change) {
-          "role" -> demote(room, admin)
+          "role" -> demote(room, Recipient.self().id)
           "generation" -> SignalDatabase.groups.update(source.groupId, originalSource.copy(requestingMembers = emptyList()), null)
           "blocklist" -> cachedBlocklist = setOf(aci.toString())
         }
@@ -515,7 +498,7 @@ class GatewayIntegrationTest {
         null
       }
       assertThrows(if (change == "role") IllegalArgumentException::class.java else java.io.IOException::class.java) {
-        SignalGatewayPlatform(context, store).mutate(request, GatewayMutation.ADD, actor)
+        SignalGatewayPlatform(context, store).mutate(request, GatewayMutation.ADD)
       }
       assertEquals(1, checks)
       val currentRoom = SignalDatabase.groups.requireGroup(room.groupId).requireV2GroupProperties().decryptedGroup

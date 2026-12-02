@@ -53,7 +53,12 @@ internal class GatewayEngine(private val store: GatewayStore, private val platfo
       if (store.session(source.destination, aci).optBoolean("cleaning")) return@forEach
       // A timestamp-less snapshot cannot prove a new generation after manual finish.
       val previous = store.requests().firstOrNull { it.source == sourceId && it.aci == aci && !it.active }
-      if (previous != null && (generation == 0L || previous.generation == generation)) return@forEach
+      if (previous != null && (generation == 0L || previous.generation == generation)) {
+        if (previous.room == source.destination && previous.data.optString("reason") == "gateway_banned; source request unchanged") {
+          platform.schedule(previous.id, platform.now())
+        }
+        return@forEach
+      }
       val request = store.intakeUnlessCleaning(source, aci, generation, config.defaults, platform.now()) ?: return@forEach
       if (request.phase == GatewayPhase.INTAKE) platform.schedule(request.id, platform.now())
     }
@@ -62,7 +67,8 @@ internal class GatewayEngine(private val store: GatewayStore, private val platfo
   fun step(id: Long) {
     var request = store.request(id) ?: return
     val due = deadlineDue(request, platform.now())
-    val config = platform.configuration(request.phase == GatewayPhase.INTAKE || due) ?: return
+    val resumeBanned = !request.active && request.data.optString("reason") == "gateway_banned; source request unchanged"
+    val config = platform.configuration(request.phase == GatewayPhase.INTAKE || due || resumeBanned) ?: return
     val source = config.groups[request.source] ?: run { store.setPaused(request, true, platform.now()); return }
     val now = platform.now()
     val paused = config.isPaused(source) || source.destination != request.room
@@ -70,10 +76,13 @@ internal class GatewayEngine(private val store: GatewayStore, private val platfo
     request = store.request(id) ?: return
     if (paused) return
     val decision = request.phase in setOf(GatewayPhase.APPROVING, GatewayPhase.DENYING)
-    val refresh = request.phase == GatewayPhase.INTAKE || due
+    val refresh = request.phase == GatewayPhase.INTAKE || due || resumeBanned
     val state = platform.group(request.source, refresh || decision && request.source == request.room)
     val room = if (request.room == request.source) state else platform.group(request.room, refresh || decision)
     if (!state.active || !room.active) return
+    if (resumeBanned && state.requests[request.aci] == request.generation && !store.session(request.room, request.aci).optBoolean("cleaning")) {
+      request = store.resumeAdmission(request, source, config.defaults, null, now, now)
+    }
 
     val session = store.session(request.room, request.aci)
     if (session.optBoolean("present") && request.aci !in room.members && !session.optBoolean("cleaning")) {
@@ -120,11 +129,6 @@ internal class GatewayEngine(private val store: GatewayStore, private val platfo
         val admissionActor = request.data.optString("admissionActor").ifBlank { null }
         if (admissionActor != null && (admissionActor !in state.admins || admissionActor !in room.admins)) {
           platform.send(request, "admission-permission", "permission_error")
-          return
-        }
-        if (request.aci in room.banned && admissionActor == null) {
-          store.finish(request, "gateway_banned; source request unchanged")
-          platform.schedule(id, now)
           return
         }
         if (!room.applicantsCanPost || !room.botAdmin || !room.canPost) return

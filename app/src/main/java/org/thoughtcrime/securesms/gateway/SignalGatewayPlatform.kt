@@ -100,9 +100,9 @@ internal class SignalGatewayPlatform(private val context: Context, private val s
         val overrideActor = latest.data.optString("admissionActor").ifBlank { null }
         if (overrideActor != null) {
           require(actor == overrideActor && actor in target.admins && target.botAdmin) { "The Gateway administrator's role changed." }
-          if (sourceState.requests[request.aci] != request.generation) throw java.io.IOException("The source join request changed; reconcile before retrying.")
         }
-        require(target.canAdd && target.canPost && target.applicantsCanPost && (request.aci !in target.banned || overrideActor != null) && !store.session(request.room, request.aci).optBoolean("cleaning")) { "Gateway admission is unavailable." }
+        if (sourceState.requests[request.aci] != request.generation) throw java.io.IOException("The source join request changed; reconcile before retrying.")
+        require(target.botAdmin && target.canAdd && target.canPost && target.applicantsCanPost && !store.session(request.room, request.aci).optBoolean("cleaning")) { "Gateway admission is unavailable." }
       } else {
         require(target.botAdmin && store.session(request.room, request.aci).optBoolean("owned")) { "Gateway cleanup is unavailable." }
         require(store.requests().none { it.room == request.room && it.aci == request.aci && it.active }) { "Other reviews still need this member." }
@@ -151,8 +151,7 @@ internal class SignalGatewayPlatform(private val context: Context, private val s
     values["source_name"] = GatewayText(sourceName)
     val gatewayBanned = reason == "gateway_banned; source request unchanged"
     val description = when {
-      gatewayBanned -> "Gateway screening could not start because this user is on the Gateway group's banned-members list. A previous manual removal may have placed them there.\n\n" +
-        "An administrator of both the source group and Gateway can add this user and start screening with:\n!gateway admit {review_id}\n\nTheir source-group join request remains pending until screening and a separate approval."
+      gatewayBanned -> "This review was previously stopped by the Gateway room's internal ban list. Matching pending requests now resume screening automatically after permission and ACI-Blocklist checks. No admission override command is needed."
       reason == "spam_test_failed_departure" -> "Denied: spam test failed after leaving Gateway."
       else -> reason.replace('_', ' ')
     }
