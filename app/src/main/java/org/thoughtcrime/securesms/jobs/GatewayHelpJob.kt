@@ -40,20 +40,20 @@ class GatewayHelpJob private constructor(parameters: Parameters, private val req
     val platform = SignalGatewayPlatform(context, store)
     val state = platform.group(recipient.requireGroupId().toString(), false)
     val self = org.thoughtcrime.securesms.recipients.Recipient.self().requireAci().toString()
-    val reviewers = store.requests().filter { it.active && it.room == state.id && config.groups[it.source]?.let { source -> !config.isPaused(source) } == true }
-      .map { it.source }.distinct().flatMap { platform.group(it, false).admins }.toSet()
+    val enabled = GatewayController.adminReferenceScopes(document)
+    val reviewers = if ("review-admin" in enabled) GatewayController.reviewAdmins(config, state) { platform.group(it, false) } else emptySet()
     val viewers = ((state.admins + reviewers).intersect(state.members)).filter { it != self && !AdminCommands.isAuthorized(BuildConfig.ADMIN_ACI, it) }
-      .groupBy { GatewayController.helpScopes(context, recipient, it, config, document, platform) - "public" }
+      .groupBy { GatewayController.groupHelpScopes(it, state, config, enabled, reviewers) }
     viewers.filterKeys { it.isNotEmpty() }.forEach { (scopes, acis) ->
       val reply = GatewayController.concatenate(listOf(ordinary) + (setOf("public") + scopes).mapNotNull(config.help::get))
       platform.sendOnce("help-admin:$requestId:${scopes.sorted().joinToString(",")}", 0, "help", recipient, reply,
-        audience = GatewayAudience(acis.toSet(), scopes, root.dateSent), messageToEdit = rootId, paginate = false)
+        audience = GatewayAudience(acis.toSet(), scopes, root.dateSent), messageToEdit = rootId)
     }
     val owner = state.members.firstOrNull { AdminCommands.isAuthorized(BuildConfig.ADMIN_ACI, it) } ?: return
-    val scopes = config.help.keys - setOf("dm-group-admin", "public")
+    val scopes = enabled + setOf("owner", "owner-group")
     val reply = GatewayController.concatenate(listOf(ordinary) + (setOf("public") + scopes).mapNotNull(config.help::get))
     platform.sendOnce("help-owner:$requestId", 0, "help", recipient, reply,
-      audience = GatewayAudience(setOf(owner), setOf("owner"), root.dateSent), messageToEdit = rootId, paginate = false)
+      audience = GatewayAudience(setOf(owner), setOf("owner"), root.dateSent), messageToEdit = rootId)
   }
   override fun onShouldRetry(e: Exception) = e is RetryLaterException || e is java.io.IOException
   override fun getNextRunAttemptBackoff(pastAttemptCount: Int, exception: Exception) = 5000L

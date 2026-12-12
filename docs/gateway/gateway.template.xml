@@ -33,9 +33,8 @@
       <message id="denial"><text>{applicant}<br/>Group: {source_name}<br/>Result: Denied</text></message>
       <message id="manual_finish"><text>{applicant}<br/>Group: {source_name}<br/>Gateway review finished following a departure from this room. Any remaining source-group action is left to its administrators.</text></message>
       <message id="administrator_notification"><text>{admins}<br/>{applicant} has submitted a qualifying response to the Gateway screening question. Please evaluate the answer before approving.<br/><br/>Requested groups:<br/>{requested_groups}<br/><br/>Known memberships in configured groups:<br/>{known_memberships}<br/><br/>{decision_commands}</text></message>
-      <message id="administrator_reminder"><text>{admins}<br/>{applicant} is still waiting for a decision on joining {source_name}. Please evaluate their screening answer and approve or deny the request within {remaining_hours} hour(s), before the review deadline.<br/><br/>{decision_commands}</text></message>
+      <message id="administrator_reminder"><text>{admins}<br/>{applicant} is still waiting for a decision on joining {source_name}. Please review their answer within {remaining_hours} hour(s).<br/><br/>{decision_commands}</text></message>
       <message id="review_timeout"><text>{applicant}<br/>Group: {source_name}<br/>The administrator review deadline passed without approval.<br/>Result: {confirmed_action}</text></message>
-      <message id="groups_sent_privately"><text>Sent privately</text></message>
       <message id="dm_status"><text>{operation_status}</text></message>
       <message id="groupid"><text>{group_name}<br/><br/>Group ID:<br/>{group_id}</text></message>
       <message id="dm_delivery_failure"><text>The private response could not be sent.</text></message>
@@ -46,20 +45,69 @@
       <message id="scan_no_groups"><text>No locally known groups show you as an administrator.</text></message>
     </responses>
     <help>
-      <section scope="public"><text>Use !groups to browse configured public groups.</text></section>
-      <section scope="group-admin"><text>!groupid — receive this group's ID privately.</text></section>
-      <section scope="group-scan"><text>!scan — check this group's members against the ACI-Blocklist.</text></section>
-      <section scope="source-admin"><text>Gateway source controls (DM):<br/>!gateway<br/>!gateway enable / disable<br/>!gateway group &lt;groupID&gt;<br/>!gateway admin enable / disable<br/>!gateway mentionadmins enable / disable<br/>!gateway spamtext &lt;text&gt;<br/>!gateway minresponsechars &lt;characters|default&gt;<br/>!gateway reminder &lt;hours|default&gt;<br/>!gateway removal &lt;hours|default&gt;<br/>!gateway adminreminder &lt;hours|default&gt;<br/>!gateway autodeny &lt;hours|default&gt;</text></section>
-      <section scope="gateway-admin"><text>Gateway room controls:<br/>!gateway deletemedia enable<br/>!gateway deletemedia disable<br/>!gateway isolateusers enable / disable — delete applicant messages from other non-admin members after delivery; messages may be visible before deletion.<br/>Applicants are added for screening automatically, including after a previous removal from this room. The ACI-Blocklist still applies.</text></section>
-      <section scope="review-admin"><text>For requests to groups you administer, select the applicant with a native Signal mention. You may approve before the applicant answers.</text></section>
-      <section scope="review-approve"><text>!approve @user [number]</text></section>
-      <section scope="review-deny"><text>!deny @user [number]</text></section>
-      <section scope="dm-group-admin"><text>!scan — scan all locally known groups you currently administer. The configured DM cooldown applies.</text></section>
+      <section scope="public">
+        <text>!groups — browse groups. 📩 means the directory was sent by DM.</text>
+      </section>
+      <section scope="group-admin">
+        <text>!groupid — get this group’s ID by DM.</text>
+      </section>
+      <section scope="group-scan">
+        <text>!scan — check members against the ACI-Blocklist.</text>
+      </section>
+      <section scope="source-admin">
+        <text><b>Gateway source controls · in the source group</b><br/></text>
+        <text>!gateway — get status and help by DM.<br/></text>
+        <text>!gateway enable / disable — start or pause screening.<br/></text>
+        <text>!gateway group &lt;groupID&gt; — set the review room.<br/></text>
+        <text>!gateway admin enable / disable — let Assistant act on join requests or leave them to humans.<br/></text>
+        <text>!gateway mode 1 — only source admins can approve or deny (default).<br/></text>
+        <text>!gateway mode 2 — room admins can also approve or deny.<br/></text>
+        <text>!gateway mentionadmins enable / disable — toggle reviewer mentions.<br/></text>
+        <text>!gateway spamtext &lt;text&gt; — set the question.<br/></text>
+        <text>!gateway minresponsechars &lt;0–4096|default&gt; — set minimum answer length.<br/></text>
+        <text>!gateway reminder &lt;hours|default&gt; — remind the applicant.<br/></text>
+        <text>!gateway removal &lt;hours|default&gt; — expire unanswered requests.<br/></text>
+        <text>!gateway adminreminder &lt;hours|default&gt; — remind reviewers.<br/></text>
+        <text>!gateway autodeny &lt;hours|default&gt; — deny after the review deadline.</text>
+      </section>
+      <section scope="gateway-admin">
+        <text><b>Gateway room controls · in the room</b><br/></text>
+        <text>!gateway help — get status and commands by DM.<br/></text>
+        <text>!gateway deletemedia enable / disable — remove applicant media.<br/></text>
+        <text>!gateway isolateusers enable / disable — delete applicant messages for other non-admins after delivery.<br/></text>
+        <text>!gateway admit &lt;review-id&gt; — retry screening from an old ban notice. Requires admin in both groups.</text>
+      </section>
+      <section scope="review-admin">
+        <text><b>Review in the room</b><br/></text>
+        <text>Source admins and mode 2 room admins can decide. Use a Signal mention and add the number for multiple requests.</text>
+      </section>
+      <section scope="review-approve">
+        <text>!approve @user [number] — accept now, even before an answer.</text>
+      </section>
+      <section scope="review-deny">
+        <text>!deny @user [number] — reject without banning.</text>
+      </section>
+      <section scope="dm-group-admin">
+        <text>!scan — check all known groups you administer against the ACI-Blocklist. The DM cooldown applies.</text>
+      </section>
       <section scope="owner">
-        <text>Owner controls (DM or group):<br/>!admin disable all<br/>!admin enable all<br/>!admin disable &lt;trigger&gt;<br/>!admin enable &lt;trigger&gt;<br/>!admin group category create &lt;category&gt;<br/>!admin gateway throttle &lt;groupID&gt; enable<br/>!admin gateway throttle &lt;groupID&gt; disable<br/><br/>The all controls pause/resume Assistant automation; ACI-Blocklist reporting remains available. Trigger controls also affect the command's aliases. Gateway throttle pauses only the specified group's Gateway functionality.</text>
+        <text><b>Owner controls · DM or group</b><br/></text>
+        <text>!admin disable all — pause automation except ACI-Blocklist reporting.<br/></text>
+        <text>!admin enable all — resume automation.<br/></text>
+        <text>!admin disable &lt;trigger&gt; — disable a command and its aliases.<br/></text>
+        <text>!admin enable &lt;trigger&gt; — restore a command and its aliases.<br/></text>
+        <text>!admin group category create &lt;category&gt; — add a category.<br/></text>
+        <text>!admin gateway throttle &lt;groupID&gt; enable — pause Gateway for a group.<br/></text>
+        <text>!admin gateway throttle &lt;groupID&gt; disable — resume Gateway for a group.</text>
       </section>
       <section scope="owner-group">
-        <text>Owner controls for the current group:<br/>!admin group status<br/>!admin group enable autoupdate &lt;description&gt;<br/>!admin group disable autoupdate<br/>!admin group add &lt;category&gt; &lt;name&gt;<br/>!admin group move &lt;category&gt;<br/><br/>Create the category before adding or moving a group. Quote category names containing spaces when adding a group, for example:<br/>!admin group add "Live Music" My group</text>
+        <text><b>Owner controls · in the group</b><br/></text>
+        <text>!admin group status — check directory settings.<br/></text>
+        <text>!admin group enable autoupdate &lt;description&gt; — keep the link current.<br/></text>
+        <text>!admin group disable autoupdate — stop link updates.<br/></text>
+        <text>!admin group add &lt;category&gt; &lt;name&gt; — list this group.<br/></text>
+        <text>!admin group move &lt;category&gt; — change its category.<br/></text>
+        <text>Use an existing category. Quote names with spaces when adding a group, e.g. !admin group add "Live Music" My group.</text>
       </section>
     </help>
     <!-- Destination-room policy belongs to the room. Private rooms are not public membership listings. -->
@@ -96,6 +144,7 @@
           <enabled>0</enabled>
           <groupid>__signal_group__v2__!REPLACE_WITH_GATEWAY_ID_HEX</groupid>
           <admin>0</admin>
+          <mode>1</mode>
           <spamtext>Please tell us briefly why you would like to join this group.</spamtext>
           <deletemedia>0</deletemedia>
           <isolateusers>0</isolateusers>
@@ -118,6 +167,7 @@
           <enabled>0</enabled>
           <groupid>__signal_group__v2__!REPLACE_WITH_GATEWAY_ID_HEX</groupid>
           <admin>0</admin>
+          <mode>1</mode>
           <deletemedia>0</deletemedia>
           <isolateusers>0</isolateusers>
           <mentionadmins>1</mentionadmins>

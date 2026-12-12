@@ -24,9 +24,9 @@ Applicants are identified by ACI. A normal text answer, including a reply quotin
 another message, completes screening only for outstanding questions whose minimum
 answer length it meets. Applicants are asked to wait while administrators evaluate
 their request. The answer is not automatically judged for correctness.
-Relevant source administrators can then approve or deny. They can also decide
-**before the applicant answers**. Passing screening never automatically approves
-a source-group request.
+Source admins can approve or deny a request **before or after the applicant
+answers**. Mode 2 also lets Gateway room admins make either decision for that
+source. Passing screening never automatically approves a source-group request.
 
 Each group chat can receive two public `!groups` / `!group` directory replies
 within a rolling window, shared by all senders in that group. Configure its length
@@ -34,15 +34,15 @@ globally with `<groupreplycooldownminutes>5</groupreplycooldownminutes>` under
 `<commands><gateway><defaults>`. The default is five minutes; `0` disables throttling,
 and positive values accept whole minutes up to 1440. Every group uses this setting
 with its own counter.
-Configured aliases and numbered category requests share that allowance. Further
-requests receive the directory privately and a group reply quoting their command
-saying “Sent privately”.
+Configured aliases and numbered category requests share that allowance. For
+further requests, Assistant queues the directory by DM and reacts with 📩 on
+the original group message. The reaction indicates that Assistant queued the
+DM. It does not confirm delivery to the recipient’s device.
 Private responses do not accept the sender as a contact or enable profile sharing.
 They do not extend the window; public slots reopen as the earlier commands age
 past the configured duration. Link-refresh edits stay in the original reply's chat.
-The allowance survives restarts. Customize the acknowledgement with
-`gateway/responses/message[@id="groups_sent_privately"]` in the XML; its fallback
-is `Sent privately`. Unrelated commands retain their normal delivery behavior.
+The allowance survives restarts. The reaction needs no XML response template.
+Unrelated commands retain their normal delivery behavior.
 
 ### Quick setup for group administrators (non-owners)
 
@@ -70,14 +70,17 @@ if `!gateway` says it is not configured, ask an Assistant owner to register it.
    !gateway enable
    ```
 
-4. **Check the setup.** Send `!gateway` in the source group to receive its status
-   and settings privately.
+4. **Choose who can review requests.** Leave the default mode 1 for source
+   admins only. To let all admins of the linked room approve and deny requests
+   for this source, send `!gateway mode 2` in the source group.
+5. **Check the setup.** Send `!gateway` or `!gateway help` in the source group.
+   Assistant sends the current mode, settings and a short command guide by DM.
 
 Applicants will be added to the Gateway room and asked your question. After
-they submit a qualifying answer, they receive a waiting message. Only the relevant
-source administrators who are members of that room receive the completion notice,
-known memberships and `!approve` / `!deny` commands. These notices remain private
-to those administrators even when `mentionadmins` is disabled. Select the applicant with a native Signal mention and
+they submit a qualifying answer, they receive a waiting message. The reviewers
+in that room receive the completion notice, known memberships and `!approve` /
+`!deny` commands. These notices remain private to those reviewers even when
+`mentionadmins` is disabled. Select the applicant with a native Signal mention and
 include the displayed request number when needed. Admins receive one private reminder
 12 hours after a qualifying answer; without approval, the request is automatically
 denied after 72 hours. Change these periods with the commands above in the source
@@ -130,6 +133,7 @@ For example, a source entry can start with:
     <enabled>0</enabled>
     <groupid>__signal_group__v2__!LOBBY_GROUP_ID_HEX</groupid>
     <admin>0</admin>
+    <mode>1</mode>
     <spamtext>Please tell us briefly why you would like to join this group.</spamtext>
     <deletemedia>0</deletemedia>
     <mentionadmins>1</mentionadmins>
@@ -162,15 +166,16 @@ the template's explicit values are not automatically supplied to existing groups
 | `enabled` | Off (`0`) | Process pending requests for this source. |
 | `groupid` | No implicit destination | Persistent lobby's Group V2 ID. Several sources may share it. |
 | `admin` | Off (`0`) | Allow Gateway to change membership/requests in this source, subject to actual Signal permissions. |
+| `mode` | `1` | Choose which admins may approve or deny requests to this source. Accepts only `1` or `2`. |
 | `spamtext` | Inherit universal question when omitted | Source-specific question. The bot prepends a native applicant mention. |
 | `minresponsechars` | Inherit universal value | Minimum non-whitespace Unicode characters in an answer, 0–4096. Zero disables the length check. |
 | `isolateusers` | Off (`0`) | Room policy: delete active applicants’ messages from other non-admin members after delivery, retaining the author’s, Assistant’s and administrators’ copies. |
 | `deletemedia` | Off (`0`) | Delete active applicants' media in **this group's role as a lobby**. The destination room's value governs a shared lobby. |
-| `mentionadmins` | Off when omitted; source template explicitly sets `1` | Mention this source's administrators in screening notifications and review reminders. |
+| `mentionadmins` | Off when omitted. Source template sets `1`. | Mention eligible reviewers in screening notifications and review reminders. |
 | `throttle` | Off (`0`) | Owner-controlled silent pause of all Gateway functionality for this group. This also pauses sources using a throttled lobby. |
 | `reminderhours` | Inherit universal value | Per-source unanswered-screening reminder period. |
 | `removalhours` | Inherit universal value | Per-source unanswered-screening expiration period. |
-| `adminreminderhours` | Inherit universal value | Reminder to source admins after a qualifying screening answer. |
+| `adminreminderhours` | Inherit universal value | Reminder to reviewers after a qualifying screening answer. |
 | `autodenyhours` | Inherit universal value | Automatic denial deadline after a qualifying screening answer without approval. |
 | `admissionhours` | Inherit universal value | Time allowed for lobby membership/invitation acceptance before screening starts. XML only; no admission-hours command. |
 
@@ -178,7 +183,24 @@ The lobby's own `enabled=0` does not stop other sources using it as their lobby;
 that flag controls requests **to the lobby itself as a source**. Its room media
 policy and owner throttle still apply.
 
-### Admin mode and adminless mode
+### Who can approve or deny
+
+Only a current **source group admin** can change the review mode. Send the
+command in the group the applicant wants to join. Assistant confirms the old
+and new modes privately. Each source chooses independently, even when several
+sources share one room.
+
+| Command in the source group | Who can use `!approve` and `!deny` in the linked room |
+| --- | --- |
+| `!gateway mode 1` (default) | Current source admins in the room. They need no room admin role. |
+| `!gateway mode 2` | Current source admins in the room **and** all current room admins, including those who have no role in the source. |
+
+Both modes require source actions (`admin=1`) and Assistant's actual Signal
+permissions for decisions. Mode 2 grants no source configuration rights.
+If the source and room are the same group, both modes have the same reviewers.
+Assistant rechecks the mode and admin roles before acting on queued decisions.
+
+### Source administrative actions
 
 `admin` is permission granted by configuration. It does **not** promote/demote the
 bot in Signal, and it does not change which humans are group administrators.
@@ -186,7 +208,7 @@ bot in Signal, and it does not change which humans are group administrators.
 | Behavior | `admin=0` — adminless source | `admin=1` — source actions enabled |
 | --- | --- | --- |
 | Add/invite applicant to a separate lobby, ask questions, remind and notify | Supported; bot must still administer the lobby. | Supported. |
-| `!approve` / `!deny` source request | Refused; a human must act in Signal's source-group interface. | Bot acts after current source-admin authorization and permission checks. |
+| `!approve` / `!deny` source request | A human must act in Signal's source-group interface. | Assistant checks the review mode and current admin roles before acting. |
 | ACI-Blocklist match at intake | Record rejection/manual action required; do not admit for normal screening or change the native source request. | Deny the native request and record the outcome when authorized. |
 | Unanswered timeout, administrator review timeout or failed screening after a departure | Finish locally with manual source action required; leave the native request unchanged. | Deny the applicable source request when authorized. |
 | Same-group screening | Unavailable; processing is suspended. | Supported with provisional admission as described below. |
@@ -216,31 +238,32 @@ acknowledgement.
 
 | Source-group command | Effect |
 | --- | --- |
-| `!gateway` | Show source status, destination, administrative-action state and applicable controls/media policy. Also usable by a lobby administrator in the lobby. |
+| `!gateway` / `!gateway help` | Get a private status report and a description of each enabled admin command. In the lobby, room admins also see how many active sources use each mode. |
 | `!gateway enable` / `!gateway disable` | Start or pause screening for this source. Enabling validates current mode and permissions. |
 | `!gateway group <groupID>` | Set the lobby. Resolve active reviews before changing the destination. |
 | `!gateway admin enable` / `!gateway admin disable` | Allow/disallow source membership actions. Disable same-group screening before turning these actions off. |
+| `!gateway mode 1` / `!gateway mode 2` | Restrict decisions to source admins or include Gateway room admins. Only a source admin can set this in the source group. |
 | `!gateway mentionadmins enable` / `!gateway mentionadmins disable` | Enable/disable this source's post-answer administrator mentions. |
 | `!gateway minresponsechars <characters>` / `!gateway minresponsechars default` | Require 0–4096 non-whitespace characters, or inherit the universal default. Short answers repeat the question without extending the deadline. |
 | `!gateway spamtext <text>` | Set this source's question. Multiline text is supported. Remove its XML override to inherit the universal question; there is no spamtext-reset command. |
 | `!gateway reminder <hours>` / `!gateway reminder default` | Set a source reminder override, or remove it to inherit the universal value. |
 | `!gateway removal <hours>` / `!gateway removal default` | Set a source expiration override, or remove it to inherit the universal value. |
-| `!gateway adminreminder <hours>` / `!gateway adminreminder default` | Remind source admins once after a qualifying answer; default 12 hours. |
+| `!gateway adminreminder <hours>` / `!gateway adminreminder default` | Remind eligible reviewers once after a qualifying answer. Defaults to 12 hours. |
 | `!gateway autodeny <hours>` / `!gateway autodeny default` | Deny an unapproved request after a qualifying answer; default 72 hours. Requires source administrative actions and current bot permissions. |
 
 | Lobby command | Who may use it / effect |
 | --- | --- |
 | `!gateway isolateusers enable` / `!gateway isolateusers disable` | Current **lobby** administrators, in the lobby. Applies to active applicants from all sources using that room; preserves room and corresponding source administrators’ copies. |
 | `!gateway deletemedia enable` / `!gateway deletemedia disable` | Current **lobby** administrators, in the lobby. Applies to active applicants from all sources using that room. Source administration alone does not grant this room permission. |
-| `!approve @user` / `!approve @user <number>` | A current administrator of the selected **source**, in its lobby. Requires source `admin=1`; may be used before the applicant answers. |
-| `!deny @user` / `!deny @user <number>` | Same source authorization as approval. Denies only the selected request. |
+| `!approve @user` / `!approve @user <number>` | Approve the selected request, even before an answer. Available to source admins and, in mode 2, room admins. |
+| `!deny @user` / `!deny @user <number>` | Deny the selected request without banning the applicant. The same review mode applies as for approval. |
+| `!gateway admit <review-id>` | Retry screening from an old room-ban notice. Requires admin rights in both groups. Normal screening resumes automatically. |
 
 Select the applicant with a real Signal mention; typing a display name is not
 enough. Omit the number only when that applicant has one unresolved request in
 this lobby. Use the displayed mapping otherwise. Numbers start at 1 separately
 for each applicant/lobby session, stay stable while reviews remain active, and
-reset for the next session. A lobby administrator cannot decide requests for a
-source they do not administer.
+reset for the next session. Assistant checks the mode of the selected source.
 
 | Related command | Availability / effect |
 | --- | --- |
@@ -249,6 +272,8 @@ source they do not administer.
 | `!scan` in DM | Scans locally known groups the caller currently administers, grouped by name. Noncontacts can use it. One shared blocklist refresh covers the invocation; the per-ACI cooldown is reported privately. |
 | `!help`, `!list`, `!command`, `!commands` | Public help first in groups, followed by restricted administrator/owner edits. DM help shows applicable caller controls. |
 
+Group help lists review commands for eligible admins even between requests.
+Long help continues in additional messages with the same restricted audience.
 Group help and scans use native sender keys where eligible, with Signal's normal
 individual-send fallback. Selective delivery does not create a separate private
 conversation. The owner can receive a group help edit only when in that group.
@@ -269,7 +294,7 @@ omitted from an existing `<defaults>` section:
 | `defaults/reminderhours` | `72` | Reminder after a successfully sent question remains unanswered. |
 | `defaults/removalhours` | `96` | Expiration after a successfully sent question remains unanswered. |
 | `defaults/admissionhours` | `96` | Separate admission/invitation wait before the applicant becomes a full lobby member. |
-| `defaults/adminreminderhours` | `12` | One reminder to the relevant source admins after a qualifying answer. |
+| `defaults/adminreminderhours` | `12` | One reminder to eligible reviewers after a qualifying answer. |
 | `defaults/autodenyhours` | `72` | Automatic denial if no administrator approves within this period after the answer. |
 | `defaults/joinpollseconds` | `30` | Background source-state discovery interval between passes; `0` disables this fallback, otherwise use 15–3600 seconds. Native group updates still trigger discovery. |
 | `defaults/groupreplycooldownminutes` | `5` | Global directory-reply window for all groups, with two public replies shared by everyone in each group. Whole minutes from 0 to 1440; `0` disables throttling. |
@@ -290,8 +315,8 @@ their recorded durations after a configuration change. Pauses freeze remaining
 time. A qualifying answer ends the unanswered-screening timer and starts a separate
 administrator review timer when Assistant accepts the answer. Later messages do
 not extend this window. The admin reminder quotes the answer and includes the
-request's decision commands; only that source's current administrators in the
-Gateway room receive it. `mentionadmins` controls mentions, not delivery.
+request's decision commands. Only the current reviewers for that source in
+the room receive it. Turning off `mentionadmins` keeps delivery unchanged.
 
 At the review deadline, Gateway rechecks the native request and current permissions
 before denying it. Same-group screening removes the provisional member. If source
@@ -373,7 +398,9 @@ For detailed list-management behavior, see [the command reference](docs/commands
 
 In a shared lobby, one subsequent qualifying answer satisfies all questions
 already outstanding for that applicant. A later source request issues its own
-question and needs a new answer. Only administrators of sources with
+question and needs a new answer. Assistant sends separate review summaries
+for source-only and delegated requests. A room admin who only reviews mode 2
+requests receives no mode 1 summary. Only reviewers for sources with
 `mentionadmins=1` are pinged, without repeated pings for unchanged requests.
 Known memberships are limited to groups the bot can establish from available
 ACI-matched state; they are not a directory of all the applicant's Signal groups.

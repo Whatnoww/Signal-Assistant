@@ -31,6 +31,7 @@ import org.thoughtcrime.securesms.database.GroupTable
 import org.thoughtcrime.securesms.database.MessageType
 import org.thoughtcrime.securesms.database.RecipientTable.RegisteredState
 import org.thoughtcrime.securesms.database.SignalDatabase
+import org.thoughtcrime.securesms.database.model.MessageId
 import org.thoughtcrime.securesms.dependencies.AppDependencies
 import org.thoughtcrime.securesms.github.AdminCommands
 import org.thoughtcrime.securesms.github.CommandDocument
@@ -607,21 +608,20 @@ class GitHubAutoReplyJobTest {
   }
 
   @Test
-  fun `directory aliases share two public replies then send privately with a quoted acknowledgement`() {
-    directoryCommands()
+  fun `directory aliases share two public replies then send privately and react once to each command`() {
+    val jobs = directoryCommands()
     val sender = recipients.createRecipient("Unknown sender", profileSharing = false)
     val group = recipients.createGroup(sender)
     val requests = listOf("!groups", "!group 1", "!links", "!groups 1").mapIndexed { index, body ->
       insertRequest(sender, group.groupId, body, 1000L + index).also(::runJob)
     }
-    assertEquals(6, sentMessages.size)
-    assertEquals(listOf(group.recipientId, group.recipientId, sender, group.recipientId, sender, group.recipientId), sentMessages.map { it.threadRecipient.id })
-    assertEquals(listOf("Group Chats", "Group Chats", "Group Chats", "Sent privately", "Group Chats", "Sent privately"), sentMessages.map { it.body })
-    listOf(3, 5).forEachIndexed { index, notice ->
-      val request = SignalDatabase.messages.getMessageRecord(requests[index + 2])
-      assertEquals(request.dateSent, sentMessages[notice].outgoingQuote!!.id)
-      assertEquals(sender, sentMessages[notice].outgoingQuote!!.author)
-      assertEquals(request.body, sentMessages[notice].outgoingQuote!!.text)
+    assertEquals(listOf(group.recipientId, group.recipientId, sender, sender), sentMessages.map { it.threadRecipient.id })
+    assertTrue(sentMessages.all { it.body == "Group Chats" && it.outgoingQuote == null })
+    requests.take(2).forEach { assertTrue(SignalDatabase.reactions.getReactions(MessageId(it)).isEmpty()) }
+    requests.drop(2).forEach {
+      val reaction = SignalDatabase.reactions.getReactions(MessageId(it)).single()
+      assertEquals(Recipient.self().id, reaction.author)
+      assertEquals("📩", reaction.emoji)
     }
     val dm = sentMessages[2]
     assertTrue(org.thoughtcrime.securesms.gateway.GatewayRuntime.preservesContact(RuntimeEnvironment.getApplication(), sender.toLong(), dm.sentTimeMillis))
@@ -636,7 +636,8 @@ class GitHubAutoReplyJobTest {
       org.thoughtcrime.securesms.gateway.GatewayRuntime.sent(RuntimeEnvironment.getApplication(), it.threadRecipient.id.toLong(), it.sentTimeMillis, native.id)
     }
     runJob(requests.last())
-    assertEquals(6, sentMessages.size)
+    assertEquals(4, sentMessages.size)
+    assertEquals(2, jobs.filterIsInstance<ReactionSendJob>().size)
     assertFalse(Recipient.resolved(sender).fresh().isProfileSharing)
   }
 
@@ -652,12 +653,8 @@ class GitHubAutoReplyJobTest {
     runJob(insertRequest(bob, first.groupId, "!group 1", 1001))
     val privateRequest = insertRequest(charlie, first.groupId, "!links", 1002)
     runJob(privateRequest)
-    assertEquals(listOf(first.recipientId, first.recipientId, charlie, first.recipientId), sentMessages.map { it.threadRecipient.id })
-    assertEquals(listOf("Group Chats", "Group Chats", "Group Chats", "Sent privately"), sentMessages.map { it.body })
-    val request = SignalDatabase.messages.getMessageRecord(privateRequest)
-    assertEquals(request.dateSent, sentMessages.last().outgoingQuote!!.id)
-    assertEquals(charlie, sentMessages.last().outgoingQuote!!.author)
-    assertEquals(request.body, sentMessages.last().outgoingQuote!!.text)
+    assertEquals(listOf(first.recipientId, first.recipientId, charlie), sentMessages.map { it.threadRecipient.id })
+    assertEquals("📩", SignalDatabase.reactions.getReactions(MessageId(privateRequest)).single().emoji)
     assertTrue(org.thoughtcrime.securesms.gateway.GatewayRuntime.preservesContact(RuntimeEnvironment.getApplication(), charlie.toLong(), sentMessages[2].sentTimeMillis))
     assertFalse(Recipient.resolved(charlie).fresh().isProfileSharing)
     assertFalse(Recipient.resolved(charlie).fresh().isSystemContact)
@@ -682,16 +679,17 @@ class GitHubAutoReplyJobTest {
       listOf(alice, bob).forEach { sender ->
         assertFalse(store.reserveGroupReply(group.groupId.toString(), Recipient.resolved(sender).requireAci().toString(), invocation--, sixMinutesAgo, 600_000L) { ++timestamp }.privately)
       }
-      runJob(insertRequest(charlie, group.groupId, "!groups"))
-      assertEquals(listOf(charlie, group.recipientId), sentMessages.takeLast(2).map { it.threadRecipient.id })
-      assertEquals(listOf("Group Chats", "Sent privately"), sentMessages.takeLast(2).map { it.body })
+      val commandId = insertRequest(charlie, group.groupId, "!groups")
+      runJob(commandId)
+      assertEquals(charlie, sentMessages.last().threadRecipient.id)
+      assertEquals("📩", SignalDatabase.reactions.getReactions(MessageId(commandId)).single().emoji)
     }
-    assertEquals(4, sentMessages.size)
+    assertEquals(2, sentMessages.size)
   }
 
   @Test
   fun `zero global XML directory cooldown keeps all responses public`() {
-    directoryCommands(defaults = "<groupreplycooldownminutes>0</groupreplycooldownminutes>")
+    val jobs = directoryCommands(defaults = "<groupreplycooldownminutes>0</groupreplycooldownminutes>")
     val alice = recipients.createRecipient("Alice", profileSharing = false)
     val bob = recipients.createRecipient("Bob", profileSharing = false)
     val group = recipients.createGroup(alice, bob)
@@ -700,6 +698,7 @@ class GitHubAutoReplyJobTest {
     }
     assertEquals(4, sentMessages.size)
     assertTrue(sentMessages.all { it.threadRecipient.id == group.recipientId && it.body == "Group Chats" })
+    assertTrue(jobs.none { it is ReactionSendJob })
   }
 
   @Test

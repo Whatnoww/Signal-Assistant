@@ -54,6 +54,25 @@ class GatewayConfigurationTest {
     assertEquals(30L, config.defaults.joinPollSeconds)
   }
 
+  @Test fun `review mode defaults to one is source scoped and accepts only one or two`() {
+    val doc = document("<groupid>room</groupid>")
+    GatewayConfiguration.ensureRoom(doc, "room", "Room")
+    assertEquals(GatewayCommand.Status, GatewayCommand.parse("!gateway help", emptyList()))
+    assertEquals(GatewayMode.SOURCE_ADMINS, GatewayConfiguration.parse(doc).groups.getValue("source").mode)
+    for (mode in listOf(GatewayMode.INCLUDE_ROOM_ADMINS, GatewayMode.SOURCE_ADMINS)) {
+      val value = mode.number.toString()
+      assertEquals(GatewayCommand.Set("mode", value), GatewayCommand.parse("!gateway mode $value", emptyList()))
+      GatewayConfiguration.set(doc, "source", "mode", value)
+      val config = GatewayConfiguration.parse(CommandDocument.parse(doc.toXml()))
+      assertEquals(mode, config.groups.getValue("source").mode)
+      assertEquals(GatewayMode.SOURCE_ADMINS, config.groups.getValue("room").mode)
+    }
+    for (invalid in listOf("", "0", "3", "-1", "02", "2.0", "default", "2 extra")) {
+      assertThrows(IllegalArgumentException::class.java) { GatewayCommand.parse("!gateway mode $invalid", emptyList()) }
+      assertThrows(IllegalArgumentException::class.java) { GatewayConfiguration.parse(document("<mode>$invalid</mode>")) }
+    }
+  }
+
   @Test fun `directory cooldown is global validates whole minutes and defaults to five`() {
     assertEquals(5L, GatewayConfiguration.parse(document()).defaults.groupReplyCooldownMinutes)
     assertEquals(5L, GatewayConfiguration.parse(CommandDocument.parse("<commands/>")).defaults.groupReplyCooldownMinutes)

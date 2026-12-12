@@ -22,6 +22,15 @@ internal data class GatewayDefaults(
   val groupReplyCooldownMinutes: Long = 5
 )
 
+internal enum class GatewayMode(val number: Int, val description: String) {
+  SOURCE_ADMINS(1, "Only source admins can approve or deny"),
+  INCLUDE_ROOM_ADMINS(2, "Source and Gateway room admins can approve or deny");
+
+  companion object {
+    fun parse(value: String): GatewayMode = requireNotNull(entries.firstOrNull { it.number.toString() == value }) { "Gateway mode must be 1 or 2." }
+  }
+}
+
 internal data class GatewayGroup(
   val id: String,
   val name: String,
@@ -39,8 +48,18 @@ internal data class GatewayGroup(
   val minResponseChars: Int? = null,
   val isolateUsers: Boolean = false,
   val adminReminderHours: Long? = null,
-  val autoDenyHours: Long? = null
+  val autoDenyHours: Long? = null,
+  val mode: GatewayMode = GatewayMode.SOURCE_ADMINS
 ) {
+  // The source owns this grant. Other sources sharing its room keep their own policies.
+  val allowsRoomDecisions: Boolean get() = admin && mode == GatewayMode.INCLUDE_ROOM_ADMINS && destination != id
+
+  fun canDecide(actor: String, source: GatewayGroupState, room: () -> GatewayGroupState): Boolean =
+    actor in source.admins || allowsRoomDecisions && room().let { it.id == destination && it.active && actor in it.admins }
+
+  fun reviewers(sourceAdmins: Set<String>, room: GatewayGroupState): Set<String> =
+    if (allowsRoomDecisions && room.id == destination) sourceAdmins + room.admins else sourceAdmins
+
   fun minimumResponseChars(defaults: GatewayDefaults) = minResponseChars ?: defaults.minResponseChars
   fun reminderMillis(defaults: GatewayDefaults) = TimeUnit.HOURS.toMillis(reminderHours ?: defaults.reminderHours)
   fun removalMillis(defaults: GatewayDefaults) = TimeUnit.HOURS.toMillis(removalHours ?: defaults.removalHours)
@@ -59,6 +78,11 @@ internal data class GatewayConfiguration(
   val help: Map<String, CommandReply>
 ) {
   fun isPaused(source: GatewayGroup): Boolean = paused || !source.enabled || source.throttle || groups[source.destination]?.throttle == true || source.destination == source.id && !source.admin
+  fun reviewSources(room: String): List<GatewayGroup> = groups.values.filter { it.destination == room && !isPaused(it) }
+
+  fun isRoomOnly(group: GatewayGroup): Boolean = !group.enabled && (group.destination.isBlank() || group.destination == group.id) &&
+    groups.values.any { it.id != group.id && it.destination == group.id }
+
   fun requireWorkflowTemplates() {
     val missing = setOf("spam_reminder", "timeout", "blocklist_rejection", "approval", "denial", "manual_finish", "status", "permission_error", "administrator_notification").minus(messages.keys)
     require(missing.isEmpty()) { "Required Gateway responses are missing from the XML configuration." }
@@ -105,7 +129,8 @@ internal data class GatewayConfiguration(
           block?.value("spamtext")?.also { require(it.isNotBlank()) { "Spam question must not be empty." } },
           block.hours("reminderhours"), block.hours("removalhours"), block.hours("admissionhours"),
           block.characters("minresponsechars"), block.boolean("isolateusers"),
-          block.hours("adminreminderhours"), block.hours("autodenyhours")
+          block.hours("adminreminderhours"), block.hours("autodenyhours"),
+          block?.value("mode")?.let(GatewayMode::parse) ?: GatewayMode.SOURCE_ADMINS
         )
         require((settings.reminderHours ?: times.reminderHours) < (settings.removalHours ?: times.removalHours)) { "Reminder must precede removal for ${settings.name}." }
         require(settings.adminReminderMillis(times) < settings.autoDenyMillis(times)) { "Administrator reminder must precede automatic denial for ${settings.name}." }
@@ -156,7 +181,7 @@ internal data class GatewayConfiguration(
     }
 
     fun set(commands: CommandDocument, id: String, field: String, value: String?) {
-      require(field in setOf("enabled", "groupid", "admin", "deletemedia", "mentionadmins", "throttle", "spamtext", "reminderhours", "removalhours", "admissionhours", "minresponsechars", "isolateusers", "adminreminderhours", "autodenyhours"))
+      require(field in setOf("enabled", "groupid", "admin", "mode", "deletemedia", "mentionadmins", "throttle", "spamtext", "reminderhours", "removalhours", "admissionhours", "minresponsechars", "isolateusers", "adminreminderhours", "autodenyhours"))
       val nodes = commands.document.getElementsByTagName("group")
       val matches = (0 until nodes.length).map { nodes.item(it) as Element }.filter { it.value("groupid") == id }
       require(matches.size == 1) { "Group must have exactly one configuration entry." }

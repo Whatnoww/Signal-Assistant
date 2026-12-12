@@ -61,25 +61,29 @@ internal data class GatewayAudience(val acis: Set<String>, val scopes: Set<Strin
       }
       val state = current(recipient.requireGroupId().toString())
       if (!state.active || !state.canPost) return emptySet()
-      if (audience.scopes.any { it.startsWith("review-") }) {
-        store(context).requests().filter { it.active && it.room == state.id }.map { it.source }.distinct().forEach { current(it) }
-      }
       if (audience.scopes == setOf("screening-review")) {
         if (config.groups[state.id]?.throttle == true) return emptySet()
         val reviews = audience.reviews.mapNotNull { store(context).request(it) }.filter {
           it.room == state.id && it.phase == GatewayPhase.WAITING_FOR_DECISION &&
             config.groups[it.source]?.let { source -> !config.isPaused(source) && source.destination == state.id } == true
         }
-        val admins = reviews.map { it.source }.distinct().flatMap { current(it).admins }.toSet()
+        val sources = reviews.map { config.groups.getValue(it.source) }.distinctBy { it.id }
+        val sourceAdmins = sources.flatMap { current(it.id).admins }.toSet()
+        // A queued summary can outlive a role or mode change. Room-only viewers
+        // must still be eligible for every request named in the original message.
+        val delegated = reviews.isNotEmpty() && reviews.size == audience.reviews.size && sources.all { it.allowsRoomDecisions }
+        val admins = if (delegated) sourceAdmins + state.admins else sourceAdmins
         return (audience.acis.intersect(admins).intersect(state.members) - Recipient.self().requireAci().toString())
           .map { Recipient.externalPush(ACI.parseOrThrow(it)).id }.toSet()
       }
       val document = GitHubAutoReply.configurationDocument(context) ?: return emptySet()
+      val enabled = GatewayController.adminReferenceScopes(document)
+      val reviewers = if (audience.scopes.any { it.startsWith("review-") }) GatewayController.reviewAdmins(config, state, ::current) else emptySet()
       return audience.acis.filter { aci ->
         aci != Recipient.self().requireAci().toString() && aci in state.members && audience.scopes.isNotEmpty() && when {
           audience.scopes == setOf("owner") -> AdminCommands.isAuthorized(BuildConfig.ADMIN_ACI, aci)
           audience.scopes == setOf("scan-admin") -> aci in state.admins
-          else -> GatewayController.helpScopes(context, recipient, aci, config, document, platform).containsAll(audience.scopes)
+          else -> GatewayController.groupHelpScopes(aci, state, config, enabled, reviewers).containsAll(audience.scopes)
         }
       }.map { Recipient.externalPush(ACI.parseOrThrow(it)).id }.toSet()
     }

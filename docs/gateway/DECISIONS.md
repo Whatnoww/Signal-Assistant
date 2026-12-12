@@ -66,11 +66,15 @@ configuration and verification notes are in [README.md](README.md).
 
 ## Screening and membership semantics
 
-- Current source-group administrators can approve active requests before any
+- A source admin chooses `!gateway mode 1` (default) or `!gateway mode 2` in
+  the source group. Mode 1 limits `!approve` and `!deny` to source admins.
+  Mode 2 includes current Gateway room admins for both decisions and grants
+  no source settings access. Check each source independently in shared rooms.
+  Recheck mode and roles before acting and on native conflict retries.
+- Eligible reviewers can approve or deny active requests before any
   screening response, prompt or Gateway admission. Retain all current role,
   permission, configuration, request-generation and blocklist checks. Screening
-  is required for automatic review notification, not for an administrator's
-  explicit approval. Completed/manual-finished reviews remain closed.
+  triggers the automatic review notice. Completed/manual-finished reviews remain closed.
 - Same-group Gateway is accepted as ordinary admission before screening. Accepting
   consumes the native pending request. Signal has no quarantine member role.
 - Require source administrative action enabled and current bot administrator
@@ -156,6 +160,9 @@ configuration and verification notes are in [README.md](README.md).
 - Gateway configuration and group-ID responses use a scoped non-contact DM path
   that preserves contact/profile-sharing state. Do not add/remove system contacts
   or hide recipients as cleanup.
+- The two public directory replies share a rolling window per group. Further
+  requests receive a DM and a 📩 reaction on the command. Aliases and numbered
+  category requests share the same allowance.
 - Do not send a routine in-group acknowledgement. A minimal configurable DM-delivery
   failure notice may be used. Throttled Gateway attempts remain silent.
 - Initial DM scan cooldown is 15 minutes per caller ACI. Initial group scan cooldown

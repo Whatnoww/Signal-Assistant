@@ -253,6 +253,66 @@ class GatewayEngineTest {
     assertEquals(GatewayPhase.WAITING_FOR_RESPONSE, store.request(id)!!.phase)
   }
 
+  @Test fun `only opted in sources let room admins approve and deny`() {
+    platform.addSource(source.copy(id = "second", mode = GatewayMode.INCLUDE_ROOM_ADMINS))
+    platform.addSource(source.copy(id = "third", mode = GatewayMode.INCLUDE_ROOM_ADMINS))
+    platform.groups["room"] = platform.groups.getValue("room").copy(admins = setOf("reviewer", "bot"))
+    val first = start()
+    val second = start("second")
+    val third = start("third")
+    for (approve in listOf(true, false)) {
+      assertThrows(IllegalArgumentException::class.java) { engine.decide("room", "applicant", 1, "reviewer", approve) }
+      assertThrows(IllegalArgumentException::class.java) { engine.decide("room", "applicant", 2, "outsider", approve) }
+    }
+    engine.decide("room", "applicant", 2, "reviewer", true)
+    engine.step(second)
+    assertEquals("approved", store.request(second)!!.data.getString("reason"))
+    engine.decide("room", "applicant", 3, "reviewer", false)
+    engine.step(third)
+    assertEquals("denied", store.request(third)!!.data.getString("reason"))
+    assertEquals(GatewayPhase.INTAKE, store.request(first)!!.phase)
+    engine.decide("room", "applicant", 1, "admin", false)
+    engine.step(first)
+    assertEquals("denied", store.request(first)!!.data.getString("reason"))
+  }
+
+  @Test fun `pending delegated decisions lose authority after mode reset or room demotion`() {
+    val delegated = source.copy(mode = GatewayMode.INCLUDE_ROOM_ADMINS)
+    platform.addSource(delegated)
+    val id = start()
+    prompted(id)
+    answer(id)
+    val room = platform.groups.getValue("room")
+    for (reset in listOf(true, false)) {
+      platform.addSource(delegated)
+      platform.groups["room"] = room.copy(admins = room.admins + "reviewer")
+      engine.decide("room", "applicant", null, "reviewer", approve = reset)
+      if (reset) platform.addSource(source) else platform.groups["room"] = room
+      engine.step(id)
+      assertEquals(GatewayPhase.WAITING_FOR_DECISION, store.request(id)!!.phase)
+      assertFalse(store.request(id)!!.data.has("actor"))
+      assertFalse(platform.mutations.any { it.second == GatewayMutation.APPROVE || it.second == GatewayMutation.DENY })
+    }
+    engine.decide("room", "applicant", null, "admin", false)
+    engine.step(id)
+    assertEquals("denied", store.request(id)!!.data.getString("reason"))
+  }
+
+  @Test fun `room approval still requires source actions and enforces the blocklist`() {
+    val delegated = source.copy(mode = GatewayMode.INCLUDE_ROOM_ADMINS)
+    platform.addSource(delegated.copy(admin = false))
+    platform.groups["room"] = platform.groups.getValue("room").copy(admins = setOf("reviewer", "bot"))
+    val id = start()
+    assertThrows(IllegalArgumentException::class.java) { engine.decide("room", "applicant", null, "reviewer", true) }
+    assertThrows(IllegalArgumentException::class.java) { engine.decide("room", "applicant", null, "reviewer", false) }
+    platform.addSource(delegated)
+    engine.decide("room", "applicant", null, "reviewer", true)
+    platform.blocked = setOf("applicant")
+    engine.step(id)
+    assertEquals(listOf(id to GatewayMutation.DENY), platform.mutations)
+    assertEquals("ACI-Blocklist", store.request(id)!!.data.getString("reason"))
+  }
+
   @Test fun `displayed number resolves its source independently of the database id`() {
     store.intake(source, "someone-else", 1, GatewayDefaults(), platform.clock)
     platform.addSource(source.copy(id = "second"))
@@ -624,6 +684,18 @@ class GatewayEngineTest {
     store.finishDeparture("source", "applicant")
     assertEquals("denied", store.request(id)!!.data.getString("reason"))
     assertFalse("applicant" in platform.groups.getValue("source").members)
+  }
+
+  @Test fun `a revoked same-group denial restores the review without claiming a later departure`() {
+    platform.addSource(source.copy(destination = "source"))
+    val id = start()
+    prompted(id)
+    engine.decide("source", "applicant", null, "admin", false)
+    platform.onMutation = { _, operation -> if (operation == GatewayMutation.REMOVE) throw GatewayRoleChangedException() }
+    engine.step(id)
+    assertEquals(GatewayPhase.WAITING_FOR_RESPONSE, store.request(id)!!.phase)
+    assertFalse(store.session("source", "applicant").has("removingRequest"))
+    assertTrue("applicant" in platform.groups.getValue("source").members)
   }
 
   @Test fun `same-group local confirmation rechecks human authorization after the blocklist check`() {
@@ -1044,7 +1116,10 @@ class GatewayEngineTest {
       val event = "${request.id}:$key"
       return outgoing.getOrPut(event) { sends += request.id to template; this.fields += template to fields; sends.size.toLong() }
     }
-    override fun notify(requests: List<GatewayRequest>, messageId: Long): Long { notifications += requests.map { it.id }; return 999L }
+    override fun notify(requests: List<GatewayRequest>, messageId: Long): Map<Long, Long> {
+      notifications += requests.map { it.id }
+      return requests.associate { it.id to 999L }
+    }
     override fun mutate(request: GatewayRequest, operation: GatewayMutation, actor: String?): GatewayMutationResult {
       onMutation(request, operation)
       mutations += request.id to operation

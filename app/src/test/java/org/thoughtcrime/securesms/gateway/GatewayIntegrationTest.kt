@@ -367,6 +367,67 @@ class GatewayIntegrationTest {
     assertTrue(GatewayAudience.targets(context, metadata, notification.threadRecipient).isEmpty())
   }
 
+  @Test fun `review summaries look up full membership only in publicly listed groups`() {
+    val applicant = recipients.createRecipient("Applicant")
+    val reviewer = recipients.createRecipient("Reviewer")
+    val public = recipients.createGroup(applicant)
+    val silent = recipients.createGroup(applicant)
+    val source = recipients.createGroup(reviewer)
+    val room = recipients.createGroup(reviewer, applicant)
+    configureSource(public)
+    xml = xml.replace("__signal_group__v2__!REPLACE_WITH_SILENT_SOURCE_ID_HEX", silent.groupId.toString())
+    waitingForResponse(source, room, applicant, System.currentTimeMillis() - 20000)
+    observe(incoming(applicant, room.groupId, "I would like to join"))
+    val notice = sent.single { it.body.contains("!approve") }
+    assertTrue(notice.body.contains("• Signal Community"))
+    assertFalse(notice.body.contains("Unlisted source group"))
+    assertFalse(notice.body.contains("• Source"))
+  }
+
+  @Test fun `shared answers keep mode one requests private and recheck room roles for notices and reminders`() {
+    val admin = recipients.createRecipient("Source admin")
+    val reviewer = recipients.createRecipient("Room admin")
+    val applicant = recipients.createRecipient("Applicant")
+    val member = recipients.createRecipient("Member")
+    val first = recipients.createGroup(admin)
+    val second = recipients.createGroup(admin)
+    val room = recipients.createGroup(admin, reviewer, applicant, member)
+    listOf(admin, applicant, member).forEach { demote(room, it) }
+    val now = System.currentTimeMillis()
+    val ordinary = waitingForResponse(first, room, applicant, now - 20000)
+    val delegated = waitingForResponse(second, room, applicant, now - 20000)
+    update(delegated.source, "mode", "2")
+    update(delegated.source, "mentionadmins", "1")
+    val answer = incoming(applicant, room.groupId, "I want to join", now - 1000)
+    observe(answer)
+    fun targets(message: OutgoingMessage): Set<RecipientId> {
+      val native = SignalDatabase.messages.getMessageFor(message.sentTimeMillis, Recipient.self().id)!!
+      return GatewayAudience.targets(context, GatewayAudience.metadata(context, native.id), message.threadRecipient)
+    }
+    val firstNotice = sent.single { it.body.contains("!approve \uFFFC 1") }
+    val secondNotice = sent.single { it.body.contains("!approve \uFFFC 2") }
+    assertNotEquals(store.request(ordinary.id)!!.data.getLong("notificationId"), store.request(delegated.id)!!.data.getLong("notificationId"))
+    assertEquals(setOf(admin), targets(firstNotice))
+    assertFalse(firstNotice.mentions.any { it.recipientId == reviewer })
+    assertEquals(setOf(admin, reviewer), targets(secondNotice))
+    assertTrue(secondNotice.mentions.any { it.recipientId == reviewer })
+    assertFalse(secondNotice.body.contains("Signal Community"))
+    assertFalse(secondNotice.mentions.any { it.recipientId == member })
+    update(delegated.source, "mentionadmins", "0")
+    SignalGatewayPlatform(context, store).send(store.request(delegated.id)!!, "admin-reminder", "administrator_reminder",
+      mapOf("remaining_hours" to "60"), answer)
+    val reminder = sent.last()
+    assertEquals(setOf(admin, reviewer), targets(reminder))
+    assertFalse(reminder.mentions.any { it.recipientId == reviewer })
+    update(delegated.source, "mode", "1")
+    assertEquals(setOf(admin), targets(secondNotice))
+    assertEquals(setOf(admin), targets(reminder))
+    update(delegated.source, "mode", "2")
+    demote(room, reviewer)
+    assertEquals(setOf(admin), targets(secondNotice))
+    assertEquals(setOf(admin), targets(reminder))
+  }
+
   @Test fun `internal Gateway ban automatically starts screening without a shared human admin`() {
     val sourceAdmin = recipients.createRecipient("Source admin")
     val roomAdmin = recipients.createRecipient("Gateway admin")
@@ -624,6 +685,71 @@ class GatewayIntegrationTest {
     assertTrue(sent.isEmpty())
   }
 
+  @Test fun `only the source admin can change its mode and the room shows the linked mode`() {
+    val admin = recipients.createRecipient("Source admin")
+    val reviewer = recipients.createRecipient("Room admin")
+    val source = recipients.createGroup(admin, reviewer)
+    val room = recipients.createGroup(reviewer)
+    demote(source, reviewer)
+    xml = xml.replace("__signal_group__v2__!REPLACE_WITH_GATEWAY_ID_HEX", room.groupId.toString())
+    configureSource(source)
+    val id = source.groupId.toString()
+    update(id, "admin", "1")
+    update(id, "enabled", "1")
+    acceptConfigurationWrites()
+    val original = xml
+    GatewayController.handle(context, incoming(reviewer, source.groupId, "!gateway mode 2"))
+    assertTrue(sent.isEmpty())
+    GatewayController.handle(context, incoming(reviewer, room.groupId, "!gateway mode 2", 101))
+    assertEquals(original, xml)
+    assertEquals(reviewer, sent.single().threadRecipient.id)
+    assertTrue(sent.single().body.contains("in the source group"))
+    GatewayController.handle(context, incoming(admin, source.groupId, "!gateway mode 2", 102))
+    assertEquals(admin, sent.last().threadRecipient.id)
+    assertTrue(sent.last().body.contains("1 (Only source admins can approve or deny) → 2"))
+    val config = GatewayConfiguration.parse(CommandDocument.parse(xml))
+    assertEquals(GatewayMode.INCLUDE_ROOM_ADMINS, config.groups.getValue(id).mode)
+    assertEquals(GatewayMode.SOURCE_ADMINS, config.groups.getValue(room.groupId.toString()).mode)
+    GatewayController.handle(context, incoming(reviewer, room.groupId, "!gateway", 103))
+    assertTrue(sent.last().body.contains("Mode 2 (1 linked source)"))
+    GatewayController.handle(context, incoming(admin, source.groupId, "!gateway mode 1", 104))
+    assertEquals(GatewayMode.SOURCE_ADMINS, GatewayConfiguration.parse(CommandDocument.parse(xml)).groups.getValue(id).mode)
+  }
+
+  @Test fun `both room decisions are rechecked under the native group lock and released on revocation`() {
+    val reviewer = recipients.createRecipient("Reviewer")
+    val applicant = recipients.createRecipient("Applicant")
+    val source = recipients.createGroup()
+    val room = recipients.createGroup(reviewer, applicant)
+    demote(room, applicant)
+    val request = waitingForResponse(source, room, applicant, System.currentTimeMillis() - 20000)
+    update(request.source, "mode", "2")
+    val native = SignalDatabase.groups.requireGroup(source.groupId).requireV2GroupProperties().decryptedGroup
+    val pending = DecryptedRequestingMember(aciBytes = Recipient.resolved(applicant).requireAci().toByteString(), timestamp = 1)
+    SignalDatabase.groups.update(source.groupId, native.copy(requestingMembers = listOf(pending)), null)
+    mockkStatic(GatewayGroupActions::class)
+    var checks = 0
+    every { GatewayGroupActions.apply(any(), source.groupId, any(), any(), any()) } answers {
+      val guard = arg<Runnable>(4)
+      guard.run()
+      checks++
+      if (arg<String>(3) == "DENY") update(request.source, "mode", "1") else demote(room, reviewer)
+      guard.run()
+      checks++
+      null
+    }
+    listOf("!deny", "!approve").forEachIndexed { index, command ->
+      update(request.source, "mode", "2")
+      GatewayController.handle(context, incoming(reviewer, room.groupId, "$command \uFFFC 1", 100L + index, mentions = listOf(Mention(applicant, command.length + 1, 1))))
+      assertEquals(if (index == 0) GatewayPhase.DENYING else GatewayPhase.APPROVING, store.request(request.id)!!.phase)
+      GatewayEngine(store, SignalGatewayPlatform(context, store)).step(request.id)
+      assertEquals(index + 1, checks)
+      assertEquals(GatewayPhase.WAITING_FOR_RESPONSE, store.request(request.id)!!.phase)
+      assertFalse(store.request(request.id)!!.data.has("actor"))
+      assertTrue(sent.last().body.contains("permission"))
+    }
+  }
+
   @Test fun `queued numbered command cannot target a later applicant session with the same number`() {
     val admin = recipients.createRecipient("Source admin")
     val applicant = recipients.createRecipient("Applicant")
@@ -838,7 +964,7 @@ class GatewayIntegrationTest {
     verify(exactly = 1) { GroupManager.forceSanityUpdateFromServer(any(), room.masterKey, any()) }
     verify(exactly = 0) { GitHubAutoReply.configurationSnapshot(any(), true) }
     verify(exactly = 0) { GroupTable.getBlocklist(any()) }
-    assertTrue(jobs.isEmpty())
+    assertTrue("Unexpected jobs during polling: ${jobs.map { it.factoryKey }}", jobs.isEmpty())
     assertNotEquals(GatewayWorkJob(1).parameters.queue, job.parameters.queue)
   }
 
@@ -1033,6 +1159,66 @@ class GatewayIntegrationTest {
     assertNotSame(cached, GatewayRuntime.configuration(context))
   }
 
+  @Test fun `gateway help privately lists described commands across contexts and respects disabled families`() {
+    val admin = recipients.createRecipient("Admin")
+    val source = recipients.createGroup(admin)
+    configureSource(source)
+    GatewayController.handle(context, incoming(admin, source.groupId, "!gateway help"))
+    assertTrue(sent.all { it.threadRecipient.id == admin })
+    val reference = sent.joinToString("\n") { it.body }
+    assertTrue(reference.contains("Mode 1"))
+    listOf("!groupid", "!scan", "!approve @user", "!deny @user", "!gateway —", "!gateway help", "!gateway enable", "!gateway group",
+      "!gateway admin ", "!gateway mode 1", "!gateway mode 2", "!gateway spamtext", "!gateway mentionadmins", "!gateway minresponsechars",
+      "!gateway reminder", "!gateway removal", "!gateway adminreminder", "!gateway autodeny", "!gateway deletemedia",
+      "!gateway isolateusers", "!gateway admit").forEach { command ->
+      assertTrue("Missing description of $command", reference.lines().any { command in it && " — " in it })
+    }
+    assertFalse(reference.contains("!admin"))
+    val document = CommandDocument.parse(xml)
+    document.setCommandsActive("!deny", false)
+    document.setCommandsActive("!scan", false)
+    xml = document.toXml()
+    sent.clear()
+    GatewayController.handle(context, incoming(admin, source.groupId, "!gateway", 101))
+    assertTrue(sent.any { it.body.contains("!approve") })
+    assertFalse(sent.any { it.body.contains("!deny") || it.body.contains("!scan") })
+  }
+
+  @Test fun `review help works without pending requests and grants room admins both commands in mode two`() {
+    val admin = recipients.createRecipient("Source admin")
+    val reviewer = recipients.createRecipient("Room admin")
+    val member = recipients.createRecipient("Member")
+    val source = recipients.createGroup(admin)
+    val room = recipients.createGroup(reviewer, admin, member)
+    demote(room, admin)
+    demote(room, member)
+    xml = xml.replace("__signal_group__v2__!REPLACE_WITH_GATEWAY_ID_HEX", room.groupId.toString())
+    configureSource(source)
+    val id = source.groupId.toString()
+    update(id, "admin", "1")
+    update(id, "enabled", "1")
+    fun targets(edit: OutgoingMessage): Set<RecipientId> {
+      val native = SignalDatabase.messages.getMessageFor(edit.sentTimeMillis, Recipient.self().id)!!
+      return GatewayAudience.targets(context, GatewayAudience.metadata(context, native.id), edit.threadRecipient)
+    }
+    GatewayController.handle(context, incoming(member, room.groupId, "!help"))
+    runHelpEdits()
+    assertFalse(sent.first().body.contains("!approve"))
+    assertEquals(setOf(admin), targets(sent.single { it.body.contains("!deny") && it.body.contains("!approve") }))
+    assertFalse(sent.single { it.body.contains("!gateway deletemedia") }.body.contains("!approve"))
+    update(id, "mode", "2")
+    sent.clear()
+    GatewayController.handle(context, incoming(member, room.groupId, "!commands", 101))
+    runHelpEdits()
+    val edit = sent.single { it.body.contains("!gateway deletemedia") }
+    assertTrue(edit.body.contains("!approve"))
+    assertTrue(edit.body.contains("!deny"))
+    assertFalse(edit.body.contains("!gateway mode"))
+    assertEquals(setOf(reviewer), targets(edit))
+    update(id, "mode", "1")
+    assertTrue(targets(edit).isEmpty())
+  }
+
   @Test fun `help is public first and its admin edit has a durable recipient cap and public edit target`() {
     val admin = recipients.createRecipient("Admin")
     val member = recipients.createRecipient("Member")
@@ -1090,20 +1276,30 @@ class GatewayIntegrationTest {
       GatewayController.handle(context, incoming(member, group.groupId, "!help"))
       val public = sent.single()
       runHelpEdits()
-      assertEquals(3, sent.size)
+      assertTrue(sent.size > 3)
       val adminMessage = SignalDatabase.messages.getMessageFor(sent[1].sentTimeMillis, Recipient.self().id)!!
       val ownerMessage = SignalDatabase.messages.getMessageFor(sent[2].sentTimeMillis, Recipient.self().id)!!
       val metadata = GatewayAudience.metadata(context, ownerMessage.id)
-      assertEquals(setOf(owner), GatewayAudience.targets(context, metadata, Recipient.resolved(group.recipientId)))
+      val ownerHelp = sent.drop(2).joinToString("\n") { page ->
+        val native = SignalDatabase.messages.getMessageFor(page.sentTimeMillis, Recipient.self().id)!!
+        val cap = GatewayAudience.metadata(context, native.id)
+        assertEquals(setOf(owner), GatewayAudience.targets(context, cap, Recipient.resolved(group.recipientId)))
+        if (native.id != ownerMessage.id) {
+          assertEquals(0L, page.messageToEdit)
+          assertEquals(0L, GatewayAudience.editTarget(cap, 0))
+        }
+        assertTrue(page.attachments.isEmpty())
+        page.body
+      }
       listOf(
         "!admin disable all", "!admin enable all", "!admin disable <trigger>", "!admin enable <trigger>",
         "!admin group category create <category>", "!admin gateway throttle <groupID> enable", "!admin gateway throttle <groupID> disable",
         "!admin group status", "!admin group enable autoupdate <description>", "!admin group disable autoupdate",
         "!admin group add <category> <name>", "!admin group move <category>"
-      ).forEach { command -> assertTrue("Owner group help is missing $command", sent[2].body.contains(command)) }
+      ).forEach { command -> assertTrue("Owner group help is missing $command", ownerHelp.contains(command)) }
       assertFalse(sent[0].body.contains("!admin"))
       assertFalse(sent[1].body.contains("!admin"))
-      assertTrue(sent[2].body.contains("!admin group add \"Live Music\" My group"))
+      assertTrue(ownerHelp.contains("!admin group add \"Live Music\" My group"))
       // Native outbox reconstruction links to the preceding local revision. The
       // restricted wire edit deliberately targets the public timestamp instead.
       assertEquals(adminMessage.id, SignalDatabase.messages.getOutgoingMessage(ownerMessage.id).messageToEdit)

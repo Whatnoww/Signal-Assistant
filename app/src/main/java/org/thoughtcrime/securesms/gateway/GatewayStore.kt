@@ -33,7 +33,7 @@ internal data class GatewayRequest(
     copy(phase = phase, data = JSONObject(data.toString()).also(edit))
 }
 
-internal data class GroupReplyDelivery(val privately: Boolean, val responseAt: Long, val noticeAt: Long)
+internal data class GroupReplyDelivery(val privately: Boolean, val responseAt: Long)
 
 /** Own physical database and migrations; never joins or changes Signal's database schema. */
 internal class GatewayDatabase(application: Application) : SQLiteOpenHelper(
@@ -228,21 +228,22 @@ internal class GatewayStore(private val db: SupportSQLiteDatabase) {
   /** Two public directory invocations shared by all senders in a room within the global rolling window. */
   fun reserveGroupReply(room: String, aci: String, invocation: Long, now: Long, cooldownMillis: Long, nextTimestamp: () -> Long): GroupReplyDelivery = transaction {
     clearExpired(now)
-    val existing = db.query("SELECT room,aci,private_reply,response_at,notice_at FROM group_reply WHERE invocation=?", arrayOf(invocation)).use {
+    val existing = db.query("SELECT room,aci,private_reply,response_at FROM group_reply WHERE invocation=?", arrayOf(invocation)).use {
       if (it.moveToFirst()) {
         require(it.getString(0) == room && it.getString(1) == aci) { "Group command identity changed." }
-        GroupReplyDelivery(it.getInt(2) != 0, it.getLong(3), it.getLong(4))
+        GroupReplyDelivery(it.getInt(2) != 0, it.getLong(3))
       } else null
     }
     existing ?: run {
       val privately = cooldownMillis > 0 && db.query("SELECT COUNT(*) FROM group_reply WHERE room=? AND private_reply=0 AND created_at>?", arrayOf(room, now - cooldownMillis)).use {
         it.moveToFirst(); it.getInt(0) >= 2
       }
-      val delivery = GroupReplyDelivery(privately, nextTimestamp(), nextTimestamp())
+      val delivery = GroupReplyDelivery(privately, nextTimestamp())
       db.insert("group_reply", 0, ContentValues().apply {
         put("invocation", invocation); put("room", room); put("aci", aci); put("created_at", now)
         put("private_reply", if (delivery.privately) 1 else 0)
-        put("response_at", delivery.responseAt); put("notice_at", delivery.noticeAt)
+        put("response_at", delivery.responseAt)
+        put("notice_at", 0L) // Required by schema v3. A reaction needs no outgoing message timestamp.
       })
       delivery
     }

@@ -3,13 +3,13 @@ package org.thoughtcrime.securesms.gateway
 
 import android.app.Application
 import android.content.Context
-import org.signal.core.models.ServiceId.ACI
 import org.thoughtcrime.securesms.BuildConfig
 import org.thoughtcrime.securesms.database.SignalDatabase
 import org.thoughtcrime.securesms.database.model.GroupRecord
 import org.thoughtcrime.securesms.database.model.Mention
 import org.thoughtcrime.securesms.dependencies.AppDependencies
 import org.thoughtcrime.securesms.github.AdminCommands
+import org.thoughtcrime.securesms.github.CommandLinkState
 import org.thoughtcrime.securesms.github.CommandReply
 import org.thoughtcrime.securesms.github.CommandDocument
 import org.thoughtcrime.securesms.github.GitHubAutoReply
@@ -41,7 +41,7 @@ internal object GatewayController {
     val store = GatewayDatabase.get(context.applicationContext as Application)
     val platform = SignalGatewayPlatform(context, store)
     val document = GitHubAutoReply.configurationDocument(context) ?: return true
-    fun available(trigger: String) = document.render(trigger) { org.thoughtcrime.securesms.github.CommandLinkState() } != null
+    fun available(trigger: String) = document.render(trigger) { CommandLinkState() } != null
     val family = when {
       body.startsWith("!gateway") -> "!gateway"
       body.startsWith("!approve") -> "!approve"
@@ -51,8 +51,7 @@ internal object GatewayController {
     }
     if (family != null && !available(family)) return true
     if (body == "!scan") {
-      val document = GitHubAutoReply.configurationDocument(context) ?: return true
-      if (document.render("!scan") { org.thoughtcrime.securesms.github.CommandLinkState() } == null) return true
+      if (!available("!scan")) return true
       val duration = TimeUnit.MINUTES.toMillis(if (recipient.isGroup) config.defaults.groupScanMinutes else config.defaults.dmScanMinutes)
       if (recipient.isGroup && GroupScanCommand.authorizedGroup(recipient, sender) == null) return true
       val remaining = store.reserveCooldown("scan:$aci:${if (recipient.isGroup) recipient.id else "dm"}", messageId, platform.now(), duration)
@@ -71,7 +70,7 @@ internal object GatewayController {
       return true
     }
     if (body in helpAliases) {
-      val ordinary = document.render(body) { org.thoughtcrime.securesms.github.CommandLinkState() } ?: return true
+      val ordinary = document.render(body) { CommandLinkState() } ?: return true
       if (recipient.isGroup) {
         val state = platform.group(recipient.requireGroupId().toString(), false)
         if (!state.active || !state.canPost) return true
@@ -80,7 +79,9 @@ internal object GatewayController {
         AppDependencies.jobManager.add(org.thoughtcrime.securesms.jobs.GatewayHelpJob(messageId, root))
         return true
       }
-      val scopes = helpScopes(context, recipient, aci, config, document, platform)
+      val scopes = linkedSetOf("public")
+      if (AdminCommands.isAuthorized(BuildConfig.ADMIN_ACI, aci)) scopes += "owner"
+      if (available("!scan") && knownAdminGroups(sender).isNotEmpty()) scopes += "dm-group-admin"
       val combined = concatenate(listOf(ordinary) + scopes.mapNotNull(config.help::get))
       if (combined.text.isNotBlank()) platform.sendOnce("help:$messageId", 0, "help", recipient, combined)
       return true
@@ -145,16 +146,9 @@ internal object GatewayController {
           platform.sendOnce("group-id:$messageId", 0, "groupid", sender, platform.template("groupid", mapOf("group_name" to GatewayText(name), "group_id" to GatewayText(groupId))))
         }
         GatewayCommand.Status -> {
-          val policy = config.groups[groupId]
-          val isRoom = config.groups.values.any { it.destination == groupId }
-          val room = config.groups[if (isRoom) groupId else policy?.destination]
-          val status = policy?.let { "${it.name}${if (!it.publiclyListed) " [silent]" else ""}: Gateway ${if (it.enabled) "enabled" else "disabled"}; destination ${it.destination}; administrative actions ${if (it.admin) "enabled" else "disabled"}." }
-            ?: "This group is not configured. Add a group entry to the XML; use <silent>1</silent> to keep it out of public listings."
-          val media = room?.let { "Media deletion in ${it.name}: ${if (it.deleteMedia) "enabled" else "disabled"}; applicant message isolation: ${if (it.isolateUsers) "enabled" else "disabled"}." }.orEmpty()
-          val minimum = policy?.let { "Minimum screening response: ${it.minimumResponseChars(config.defaults)} non-whitespace characters." }.orEmpty()
-          val reviewTimers = policy?.let { "After screening: remind administrators after ${it.adminReminderHours ?: config.defaults.adminReminderHours} hours; automatically deny after ${it.autoDenyHours ?: config.defaults.autoDenyHours} hours (source administrative actions required)." }.orEmpty()
-          val controls = listOfNotNull(config.help["source-admin"].takeIf { policy != null }, config.help["gateway-admin"].takeIf { isRoom })
-          val details = concatenate(listOf(platform.template("gateway_status", mapOf("gateway_status" to GatewayText(listOf(status, media, minimum, reviewTimers).filter { it.isNotEmpty() }.joinToString("\n"))))) + controls)
+          val status = gatewayStatus(config, groupId)
+          val controls = adminReferenceScopes(document).mapNotNull(config.help::get)
+          val details = concatenate(listOf(platform.template("gateway_status", mapOf("gateway_status" to GatewayText(status)))) + controls)
           platform.sendOnce("command:$messageId", 0, "gateway_status", sender, details)
         }
         is GatewayCommand.Set -> {
@@ -168,6 +162,9 @@ internal object GatewayController {
             val policy = GatewayConfiguration.parse(document).groups[groupId] ?: error("Group is not configured.")
             if (latest.paused || policy.throttle) throw GatewayPausedException()
             require(aci in platform.group(groupId, true).admins) { "Your administrator role changed." }
+            if (command.field == "mode") {
+              require(!latest.isRoomOnly(policy)) { "Run !gateway mode 1 or !gateway mode 2 in the source group you administer. Each source sets its own mode." }
+            }
             if (command.field == "groupid") {
               val destination = requireNotNull(command.value)
               require(GroupId.parse(destination).isV2) { "Use the group ID returned by !groupid in the Gateway group." }
@@ -205,42 +202,79 @@ internal object GatewayController {
     return true
   }
 
+  private fun gatewayStatus(config: GatewayConfiguration, groupId: String): String {
+    val policy = config.groups[groupId]
+    val isRoom = config.groups.values.any { it.destination == groupId }
+    val room = config.groups[if (isRoom) groupId else policy?.destination]
+    return buildList {
+      if (policy == null && !isRoom) add("This group is not configured. Add a group entry to the XML. Use <silent>1</silent> to keep it out of public listings.")
+      if (policy != null && !config.isRoomOnly(policy)) {
+        add("${policy.name}${if (!policy.publiclyListed) " [silent]" else ""} · Gateway ${if (policy.enabled) "enabled" else "disabled"}")
+        add("Destination: ${policy.destination.ifBlank { "not configured" }}")
+        add("Source actions: ${if (policy.admin) "enabled" else "disabled"}. Mode ${policy.mode.number} · ${policy.mode.description}.")
+        add("Minimum answer: ${policy.minimumResponseChars(config.defaults)} non-whitespace characters.")
+        add("After screening: remind after ${policy.adminReminderHours ?: config.defaults.adminReminderHours} hours, auto-deny after ${policy.autoDenyHours ?: config.defaults.autoDenyHours} hours (requires source actions).")
+      }
+      if (isRoom) {
+        val sources = config.reviewSources(groupId).filter { it.id != groupId }
+        sources.filter { it.admin }.groupBy { it.mode }.forEach { (mode, linked) ->
+          add("Mode ${mode.number} (${linked.size} linked ${if (linked.size == 1) "source" else "sources"}) · ${mode.description}.")
+        }
+        val manual = sources.count { !it.admin }
+        if (manual > 0) add("Linked sources requiring manual decisions in Signal: $manual.")
+      }
+      if (room != null) add("Media deletion in ${room.name}: ${if (room.deleteMedia) "enabled" else "disabled"}. Applicant isolation: ${if (room.isolateUsers) "enabled" else "disabled"}.")
+    }.joinToString("\n")
+  }
+
   private fun dm(platform: SignalGatewayPlatform, sender: Recipient, id: Long, template: String, text: String) {
     val values = listOf("gateway_status", "operation_status", "safe_reason").associateWith { GatewayText(text) }
     platform.sendOnce("command:$id", 0, template, sender, platform.template(template, values))
   }
 
-  internal fun helpScopes(context: Context, recipient: Recipient, aci: String, config: GatewayConfiguration, document: CommandDocument, platform: SignalGatewayPlatform): Set<String> {
-    fun available(trigger: String) = document.render(trigger) { org.thoughtcrime.securesms.github.CommandLinkState() } != null
-    val scopes = linkedSetOf("public")
-    if (AdminCommands.isAuthorized(BuildConfig.ADMIN_ACI, aci)) scopes += "owner"
-    if (recipient.isGroup) {
-      val id = recipient.requireGroupId().toString()
-      val state = platform.group(id, false)
-      if (!state.active || !state.canPost) return emptySet()
-      if ("owner" in scopes) scopes += "owner-group"
-      if (aci in state.admins) {
-        if (available("!groupid")) scopes += "group-admin"
-        if (available("!scan")) scopes += "group-scan"
-        if (available("!gateway") && config.groups[id]?.throttle != true) {
-          if (config.groups[id] != null) scopes += "source-admin"
-          if (config.groups.values.any { it.destination == id }) scopes += "gateway-admin"
-        }
+  /** The private reference explains where each command runs, even before the first review. */
+  internal fun adminReferenceScopes(document: CommandDocument): Set<String> {
+    fun available(trigger: String) = document.render(trigger) { CommandLinkState() } != null
+    return buildSet {
+      if (available("!groupid")) add("group-admin")
+      if (available("!scan")) add("group-scan")
+      if (available("!gateway")) addAll(listOf("source-admin", "gateway-admin"))
+      val approve = available("!approve")
+      val deny = available("!deny")
+      if (approve || deny) add("review-admin")
+      if (approve) add("review-approve")
+      if (deny) add("review-deny")
+    }
+  }
+
+  /** Resolve each linked source once for all viewers, even in a quiet room. */
+  internal fun reviewAdmins(config: GatewayConfiguration, room: GatewayGroupState, group: (String) -> GatewayGroupState): Set<String> =
+    config.reviewSources(room.id).filter { it.admin }.flatMap { source ->
+      val state = if (source.id == room.id) room else group(source.id)
+      source.reviewers(state.admins, room)
+    }.toSet()
+
+  internal fun groupHelpScopes(aci: String, state: GatewayGroupState, config: GatewayConfiguration, enabled: Set<String>, reviewers: Set<String>): Set<String> {
+    if (!state.active || !state.canPost) return emptySet()
+    val scopes = linkedSetOf<String>()
+    if (aci in state.admins) {
+      scopes += "group-admin"
+      scopes += "group-scan"
+      val policy = config.groups[state.id]
+      if (policy?.throttle != true) {
+        if (policy != null && !config.isRoomOnly(policy)) scopes += "source-admin"
+        if (config.groups.values.any { it.destination == state.id }) scopes += "gateway-admin"
       }
-      val store = GatewayDatabase.get(context.applicationContext as android.app.Application)
-      if (store.requests().any { it.room == id && it.active && config.groups[it.source]?.let { source -> !config.isPaused(source) } == true && aci in platform.group(it.source, false).admins }) {
-        scopes += "review-admin"
-        if (available("!approve")) scopes += "review-approve"
-        if (available("!deny")) scopes += "review-deny"
-      }
-    } else if (available("!scan") && knownAdminGroups(Recipient.externalPush(org.signal.core.models.ServiceId.ACI.parseOrThrow(aci))).isNotEmpty()) scopes += "dm-group-admin"
-    return scopes
+    }
+    if (aci in reviewers) scopes += listOf("review-admin", "review-approve", "review-deny")
+    return scopes.intersect(enabled)
   }
 
   private fun configurationChange(before: GatewayGroup, after: GatewayGroup, field: String): String {
     fun value(group: GatewayGroup): String = when (field) {
       "enabled" -> if (group.enabled) "enabled" else "disabled"
       "admin" -> if (group.admin) "enabled" else "disabled"
+      "mode" -> "${group.mode.number} (${group.mode.description})"
       "deletemedia" -> if (group.deleteMedia) "enabled" else "disabled"
       "isolateusers" -> if (group.isolateUsers) "enabled" else "disabled"
       "minresponsechars" -> group.minResponseChars?.let { "$it non-whitespace characters" } ?: "universal default"
@@ -256,6 +290,7 @@ internal object GatewayController {
     val label = when (field) {
       "enabled" -> "Gateway processing"
       "admin" -> "Source administrative actions"
+      "mode" -> "Gateway review mode"
       "deletemedia" -> "Media deletion"
       "isolateusers" -> "Applicant message isolation (deletion after delivery)"
       "minresponsechars" -> "Minimum screening response"

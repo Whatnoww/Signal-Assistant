@@ -4,9 +4,9 @@ Gateway reviews native Group V2 join requests in a persistent room. Identity is
 always the applicant ACI. Each source request has a durable generation and stable
 number; one applicant can have several requests in the same room. One new plain
 text answer satisfies the prompts already issued for that batch whose minimum
-response length it meets. A later prompt requires another answer. Applicants get a
-waiting message; only current source administrators present in the room receive
-the detailed completion notice, irrespective of whether admin mentions are on.
+response length it meets. A later prompt requires another answer. Applicants get
+a waiting message. Current reviewers in the room receive the detailed completion
+notice even when admin mentions are off.
 
 ## Configuration
 
@@ -15,6 +15,31 @@ It is an example, not a replacement for the existing command catalogue. Replace
 its group-ID/link placeholders and keep a single canonical configuration entry
 per group ID. Add the nested `<gateway>` block below the existing source fields.
 The template starts each source disabled and administrative source actions off.
+
+### Review modes
+
+A current source admin sets the mode **in the source group**. The setting lives
+in that source’s `<gateway><mode>` field. Only `1` and `2` are valid. Each source
+controls its own requests even when several sources share one Gateway room.
+
+| Source command | Who may use `!approve` and `!deny` in the room |
+| --- | --- |
+| `!gateway mode 1` | Only admins of the selected source. This is the default when `mode` is absent. |
+| `!gateway mode 2` | Admins of the selected source and all current admins of its Gateway room. |
+
+Both modes require `admin=1` and current bot permissions to change source
+membership. Room admins gain no source configuration rights in mode 2. Source
+admins can decide in the room without being room admins. If one answer covers
+requests with different permissions, Assistant sends separate review summaries
+so room-only reviewers receive details only for sources that opted in.
+Notifications and reminders recheck recipient eligibility before sending.
+
+Use a native Signal mention in `!approve @user [number]` or
+`!deny @user [number]`. Include the displayed number if the applicant has
+multiple open requests in this room. Either decision can precede an answer.
+Switching back to mode 1 withdraws room-only access even for queued decisions.
+
+### Group visibility and settings
 
 For a source that should not be published, put `<silent>1</silent>` beside its
 normal group fields, outside `<gateway>`. It can live in the normal `!groups`
@@ -58,7 +83,7 @@ hours from 1 to 87600. Omitting overrides inherits the defaults.
 
 Once Assistant accepts a qualifying answer, a durable `reviewAt` clock starts.
 One `administrator_reminder` quotes that answer, includes native decision commands,
-and is sent only to that source's current admins in the room. `mentionadmins`
+and goes only to that source's current reviewers in the room. `mentionadmins`
 controls mentions independently of delivery. Subsequent applicant messages do
 not reset the timer. At the automatic-denial deadline, Gateway atomically claims
 a denial only if the request is still awaiting a decision, then revalidates the
@@ -74,13 +99,24 @@ reviews without a stored review clock receive a full window on first recovery,
 so upgrading cannot immediately deny an old backlog. The new messages have
 fallback text for older XML; update scoped source help to display the commands.
 
+### Admin help
+
+Send `!gateway` or `!gateway help` as a group admin to receive status and a
+private command guide. The guide describes the source settings, room controls,
+review commands, group ID lookup and scan. The source status shows its mode.
+Room status summarizes linked sources by mode. The `!gateway` trigger covers
+both commands. Copy the updated `<help>` sections from the template to an
+existing deployment to include the descriptions.
+
 The exact command-family triggers `!gateway`, `!groupid`, `!approve`, `!deny` and
 `!scan` remain XML enable/disable switches. Arguments are handled separately;
 unrelated command matching stays exact. Keep public help wording public: replace
 old static privileged-command listings with the scoped XML help sections.
 Approval and denial help are separate so disabling one family hides that command.
-Group help first posts the public response, then sends edits only to the viewers
-authorized for each set of additional commands. The owner receives a final edit
+Group `!help` first posts the public response, then sends edits only to the viewers
+authorized for each set of additional commands. Eligible admins see review
+commands even with no pending requests. Additional pages keep the same restricted
+audience and leave the first edit intact. The owner receives a final edit
 when present in the group. Different administrator roles can require separate
 recipient batches. Every restricted edit targets the original public timestamp,
 so a viewer need not have received another role's intermediate edit. DM help keeps
@@ -106,6 +142,8 @@ appear in scoped help and the private `!gateway` status reply before source
 processing is enabled. Status also shows the effective room media policy.
 Source administrators must use those commands in the destination room and hold
 its current administrator role; source administration alone is insufficient.
+
+### Request discovery
 
 Native group-state updates still trigger intake immediately after commit. As a
 fallback for quiet groups, one persistent background job refreshes enabled source
@@ -147,10 +185,9 @@ than falling back to a previously cached `admin=1` policy. Removing an active
 source's configuration or changing its destination directly in XML pauses its
 existing reviews; configuration commands reject destination changes while active.
 
-An administrator of the applicable source group can approve an active request at
-any stage, including before Gateway admission, before the question is sent, or
-before the applicant replies. Screening controls the automatic review
-notification, not the administrator's ability to decide. Every approval still
+An eligible reviewer can approve or deny an active request at any stage,
+including before Gateway admission, before the question is sent, or before the
+applicant replies. A qualifying answer triggers the automatic review notice. Every approval still
 requires current human and bot permissions, source `admin=1`, current request
 state and the ACI-Blocklist check. A blocklist match causes denial instead of
 approval. If human authorization disappears, restore the previous screening
@@ -241,7 +278,8 @@ is parsed once per published XML revision. Native group conversion is reused onl
 within a worker and only while the entire local group snapshot is unchanged.
 Membership mutations and elapsed screening deadlines still revalidate current
 state online; permission/conflict guards and approval blocklist checks remain in
-place. The configured 30-second discovery fallback remains unchanged. Request-ID
+place. The poller releases each group's cached decrypted data and membership
+sets before refreshing the next group. Request-ID
 lookups query a single row rather than loading all active tracking.
 
 The separate SQLCipher file is `signal-assistant-gateway.db`, schema version 3.
@@ -252,6 +290,9 @@ reply allowance shared by all senders. Set its rolling window globally with
 when omitted, whole minutes from 1 to 1440, or `0` to disable throttling. There are
 no per-group overrides; each group has its own two-reply counter. Changes apply
 to new invocations against the retained history; retries keep their original route.
+Once the public allowance runs out, Assistant queues the directory by DM and
+reacts with 📩 on the original command. A retry preserves an existing reaction.
+The old group acknowledgement template is unused. Link refreshes edit the DM.
 Routing metadata expires after one day; no message bodies are stored there.
 Upgrades preserve existing reviews and audiences.
 There are no Gateway tables or migrations in Signal's primary database. Tracking

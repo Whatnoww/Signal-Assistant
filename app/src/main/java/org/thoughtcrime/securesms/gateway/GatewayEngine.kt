@@ -19,6 +19,7 @@ internal data class GatewayGroupState(
 )
 
 internal enum class GatewayMutation { ADD, APPROVE, DENY, REMOVE, CLEANUP }
+internal class GatewayRoleChangedException : IllegalArgumentException("The administrator's role changed.")
 internal data class GatewayMutationResult(val added: Boolean = false, val member: Boolean = false)
 internal data class GatewaySendState(val sentAt: Long? = null, val failed: Boolean = false, val responseAfter: Long? = sentAt)
 
@@ -30,7 +31,8 @@ internal interface GatewayPlatform {
   fun mutate(request: GatewayRequest, operation: GatewayMutation, actor: String? = null): GatewayMutationResult
   fun send(request: GatewayRequest, key: String, template: String, fields: Map<String, String> = emptyMap(), quoteId: Long? = null): Long
   fun sendState(messageId: Long): GatewaySendState
-  fun notify(requests: List<GatewayRequest>, messageId: Long): Long
+  /** Maps each notified review to its audience's outgoing message. */
+  fun notify(requests: List<GatewayRequest>, messageId: Long): Map<Long, Long>
   fun schedule(id: Long, at: Long)
   fun now(): Long
   fun cleaned(room: String) {}
@@ -313,8 +315,11 @@ internal class GatewayEngine(private val store: GatewayStore, private val platfo
 
   private fun notifyReviews(requests: List<GatewayRequest>, messageId: Long) {
     requests.forEach { platform.send(it, "waiting-for-review", "waiting_for_review") }
-    val notification = platform.notify(requests, messageId)
-    requests.forEach { request -> store.save(request, request.transition { it.put("notified", true).put("notificationId", notification) }) }
+    val notifications = platform.notify(requests, messageId)
+    requests.forEach { request ->
+      val notification = notifications[request.id] ?: return@forEach
+      store.save(request, request.transition { it.put("notified", true).put("notificationId", notification) })
+    }
   }
 
   companion object {
@@ -360,7 +365,10 @@ internal class GatewayEngine(private val store: GatewayStore, private val platfo
     val config = platform.configuration(true) ?: error("Configuration is not available.")
     val source = config.groups[request.source] ?: error("Source configuration is not available.")
     if (config.isPaused(source) || source.destination != request.room) throw GatewayPausedException()
-    require(actor in platform.group(request.source, true).admins) { "You are not an administrator of ${source.name}." }
+    require(source.canDecide(actor, platform.group(request.source, true)) { platform.group(room, true) }) {
+      if (source.allowsRoomDecisions) "Only source or Gateway room administrators can decide this request."
+      else "You are not an administrator of ${source.name}."
+    }
     require(source.admin) { "Source administrative actions are disabled; manual action is required." }
     if (request.phase in setOf(GatewayPhase.APPROVING, GatewayPhase.DENYING)) {
       require((request.phase == GatewayPhase.APPROVING) == approve) { "A different decision is already in progress." }
@@ -380,7 +388,7 @@ internal class GatewayEngine(private val store: GatewayStore, private val platfo
     val source = config.groups[request.source] ?: return
     if (config.isPaused(source) || source.destination != request.room) return
     val state = platform.group(request.source, true)
-    if (actor != null && actor !in state.admins) {
+    if (actor != null && !source.canDecide(actor, state) { platform.group(request.room, true) }) {
       releaseDecision(request)
       platform.send(request, "permission-${request.version}", "permission_error")
       return
@@ -403,7 +411,26 @@ internal class GatewayEngine(private val store: GatewayStore, private val platfo
       val claimed = store.request(request.id) ?: return
       if (!allow && provisional) store.saveSession(request.room, request.aci, store.session(request.room, request.aci)
         .put("removingRequest", request.id).put("removingOutcome", finalOutcome))
-      if (!(allow && provisional)) platform.mutate(claimed, if (allow) GatewayMutation.APPROVE else if (provisional) GatewayMutation.REMOVE else GatewayMutation.DENY, actor)
+      if (!(allow && provisional)) {
+        val operation = if (allow) GatewayMutation.APPROVE else if (provisional) GatewayMutation.REMOVE else GatewayMutation.DENY
+        try {
+          platform.mutate(claimed, operation, actor)
+        } catch (_: GatewayRoleChangedException) {
+          if (operation == GatewayMutation.REMOVE) {
+            // The guard stopped the removal. A later departure must not be
+            // attributed to this cancelled decision.
+            val session = store.session(request.room, request.aci)
+            if (session.optLong("removingRequest") == request.id) {
+              session.remove("removingRequest")
+              session.remove("removingOutcome")
+              store.saveSession(request.room, request.aci, session)
+            }
+          }
+          releaseDecision(claimed)
+          platform.send(claimed, "permission-${claimed.version}", "permission_error")
+          return
+        }
+      }
       val latestState = platform.group(request.source, true)
       if (allow && request.aci !in latestState.members) return
       if (!allow && (request.aci in latestState.requests || (provisional && request.aci in latestState.members))) return

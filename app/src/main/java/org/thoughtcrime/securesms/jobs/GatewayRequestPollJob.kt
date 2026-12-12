@@ -37,7 +37,6 @@ class GatewayRequestPollJob private constructor(parameters: Parameters) : Job(pa
       if (!enabled(config)) return Result.success()
       interval = TimeUnit.SECONDS.toMillis(config.defaults.joinPollSeconds)
       val store = GatewayDatabase.get(context.applicationContext as Application)
-      val platform = SignalGatewayPlatform(context, store)
       val sources = config.groups.values.filter { !config.isPaused(it) }.map { it.id }.toSet()
       val bot = Recipient.self()
       val administered = SignalDatabase.groups.getGroups().use { reader ->
@@ -53,6 +52,9 @@ class GatewayRequestPollJob private constructor(parameters: Parameters) : Job(pa
         val source = latest.groups[id]
         if (source?.throttle == true || source != null && latest.groups[source.destination]?.throttle == true) continue
         try {
+          // Each platform caches decrypted groups and member sets. Release the previous
+          // group's snapshots before Signal reconstructs the next server update.
+          val platform = SignalGatewayPlatform(context, store)
           if (!platform.group(id, false).active) continue
           val state = platform.group(id, true)
           if (!state.active) continue

@@ -71,7 +71,8 @@ internal class SignalGatewayPlatform(private val context: Context, private val s
     if (config.isPaused(source) || source.destination != request.room) throw GatewayPausedException()
     group(request.source, true)
     val targetId = if (operation in setOf(GatewayMutation.ADD, GatewayMutation.CLEANUP)) request.room else request.source
-    if (targetId != request.source) group(targetId, true)
+    val checkRoomRole = actor != null && source.allowsRoomDecisions && operation in setOf(GatewayMutation.APPROVE, GatewayMutation.DENY)
+    if (targetId != request.source || checkRoomRole) group(request.room, true)
     val applicant = Recipient.externalPush(ACI.parseOrThrow(request.aci))
     val result = GatewayGroupActions.apply(context, GroupId.parseOrThrow(targetId).requireV2(), applicant, operation.name) {
       // Runs under the native group lock and again after each conflict rebase.
@@ -94,7 +95,11 @@ internal class SignalGatewayPlatform(private val context: Context, private val s
       val sourceState = group(request.source, false)
       val target = group(targetId, false)
       require(target.active) { "Signal Assistant is no longer a group member." }
-      if (actor != null) require(actor in sourceState.admins) { "The administrator's role changed." }
+      if (actor != null) {
+        val decision = checkRoomRole && latest.phase in setOf(GatewayPhase.APPROVING, GatewayPhase.DENYING)
+        val authorized = if (decision) policy.canDecide(actor, sourceState) { group(request.room, false) } else actor in sourceState.admins
+        if (!authorized) throw GatewayRoleChangedException()
+      }
       if (operation in setOf(GatewayMutation.APPROVE, GatewayMutation.DENY, GatewayMutation.REMOVE)) {
         require(policy.admin && target.botAdmin) { "Source administrative permission is unavailable." }
       } else if (operation == GatewayMutation.ADD) {
@@ -124,8 +129,7 @@ internal class SignalGatewayPlatform(private val context: Context, private val s
       "spam" -> "{applicant}: {spamtext}"
       "waiting_for_review" -> "{applicant}: thank you for answering the question for {source_name}. Please wait while the group administrators evaluate your request."
       "response_too_short" -> "{applicant}: please answer the spam question for {source_name} using at least {min_response_chars} non-whitespace characters. A yes or no answer is not enough.\n\n{spamtext}"
-      "administrator_reminder" -> "{admins}\n{applicant} is still waiting for a decision on joining {source_name}. Please evaluate their screening answer and approve or deny the request within {remaining_hours} hour(s), before the review deadline.\n\n{decision_commands}"
-      "groups_sent_privately" -> "Sent privately"
+      "administrator_reminder" -> "{admins}\n{applicant} is still waiting for a decision on joining {source_name}. Please review their answer within {remaining_hours} hour(s).\n\n{decision_commands}"
       "review_timeout" -> "{applicant}\nGroup: {source_name}\nThe administrator review deadline passed without approval.\nResult: {confirmed_action}"
       else -> null
     }
@@ -178,50 +182,67 @@ internal class SignalGatewayPlatform(private val context: Context, private val s
     values["safe_reason"] = status
     values["source_requests_status"] = GatewayText("Source requests are reconciled separately.")
     val audience = if (adminReminder) {
-      val commands = gatewayReply(CommandReply("!approve {applicant} {number}\n!deny {applicant} {number}", emptyList(), emptyList()),
-        mapOf("applicant" to mention(request.aci), "number" to GatewayText(request.number.toString())))
+      val source = config.groups.getValue(request.source)
+      val commands = decisionCommands(request, source, includeName = false)
       values["decision_commands"] = GatewayText(commands.text, commands.mentions)
-      val reviewers = group(request.source, false).admins.intersect(requireNotNull(room).members) - Recipient.self().requireAci().toString() - request.aci
+      val reviewers = source.reviewers(group(request.source, false).admins, requireNotNull(room))
+        .intersect(room.members) - Recipient.self().requireAci().toString() - request.aci
       GatewayAudience(reviewers, setOf("screening-review"), reviews = setOf(request.id))
     } else null
     val reply = template(response, values)
     return sendOnce(outgoingKey(request, key), request.id, response, Recipient.externalGroupExact(GroupId.parseOrThrow(request.room)), reply, quoteId, audience = audience).first()
   }
 
-  override fun notify(requests: List<GatewayRequest>, messageId: Long): Long {
+  private fun decisionCommands(request: GatewayRequest, source: GatewayGroup, includeName: Boolean): CommandReply {
+    val heading = if (includeName) "{name}\n" else ""
+    return gatewayReply(CommandReply("${heading}!approve {applicant} {number}\n!deny {applicant} {number}", emptyList(), emptyList()),
+      mapOf("name" to GatewayText(source.name), "applicant" to mention(request.aci), "number" to GatewayText(request.number.toString())))
+  }
+
+  override fun notify(requests: List<GatewayRequest>, messageId: Long): Map<Long, Long> {
     val first = requests.first()
     val config = configuration(false) ?: error("Configuration is unavailable.")
     val room = group(first.room, false)
     require(room.canPost)
-    val all = store.requests().filter { it.room == first.room && it.aci == first.aci && it.phase == GatewayPhase.WAITING_FOR_DECISION && config.groups[it.source]?.let { source -> !config.isPaused(source) } == true }
-    val adminsText = administratorMentions(requests, config, room)
+    val sources = config.reviewSources(first.room).associateBy { it.id }
+    val all = store.requests().filter { it.room == first.room && it.aci == first.aci && it.phase == GatewayPhase.WAITING_FOR_DECISION && it.source in sources }
+    // The full-member index avoids retaining every directory group's decrypted
+    // snapshot just to check the applicant's membership.
+    val applicant = Recipient.externalPush(ACI.parseOrThrow(first.aci)).id
     val known = config.groups.values.filter { it.publiclyListed }.filter { policy ->
-      runCatching { first.aci in group(policy.id, false).members }.getOrDefault(false)
+      val id = runCatching { GroupId.parse(policy.id).v2OrNull() }.getOrNull() ?: return@filter false
+      SignalDatabase.groups.isCurrentMember(id, applicant)
     }.joinToString("\n") { "• ${it.name}" }
-    val commands = GatewayController.concatenate(all.filter { it.phase == GatewayPhase.WAITING_FOR_DECISION && config.groups[it.source]?.let { source -> !config.isPaused(source) } == true }.map {
-      gatewayReply(CommandReply("{name}\n!approve {applicant} {number}\n!deny {applicant} {number}", emptyList(), emptyList()), mapOf(
-        "name" to GatewayText(config.groups[it.source]?.name.orEmpty()), "applicant" to mention(it.aci), "number" to GatewayText(it.number.toString())
+    // Keep the existing shared source-admin summary. A delegated summary must
+    // never contain a source that did not opt into room decisions.
+    val notifications = mutableMapOf<Long, Long>()
+    for ((delegated, reviews) in all.groupBy { sources.getValue(it.source).allowsRoomDecisions }) {
+      val ids = reviews.map { it.id }.toSet()
+      val newlyAnswered = requests.filter { it.id in ids }
+      if (newlyAnswered.isEmpty()) continue
+      val commands = GatewayController.concatenate(reviews.map { decisionCommands(it, sources.getValue(it.source), includeName = true) })
+      val reply = template("administrator_notification", mapOf(
+        "applicant" to mention(first.aci), "admins" to administratorMentions(newlyAnswered, config, room),
+        "requested_groups" to GatewayText(reviews.joinToString("\n") { "${it.number} → ${sources.getValue(it.source).name}" }),
+        "known_memberships" to GatewayText(known.ifBlank { "No memberships in the configured group set are known." }),
+        "decision_commands" to GatewayText(commands.text, commands.mentions)
       ))
-    })
-    val reply = template("administrator_notification", mapOf(
-      "applicant" to mention(first.aci), "admins" to adminsText,
-      "requested_groups" to GatewayText(all.joinToString("\n") { "${it.number} → ${config.groups[it.source]?.name ?: it.source}" }),
-      "known_memberships" to GatewayText(known.ifBlank { "No memberships in the configured group set are known." }),
-      "decision_commands" to GatewayText(commands.text, commands.mentions)
-    ))
-    val reviewers = all.filter { it.phase == GatewayPhase.WAITING_FOR_DECISION }
-    val admins = reviewers.map { it.source }.distinct().flatMap { group(it, false).admins }.toSet()
-      .intersect(room.members) - Recipient.self().requireAci().toString() - first.aci
-    return sendOnce("review-batch:${first.room}:${first.aci}:$messageId", first.id, "administrator_notification",
-      Recipient.externalGroupExact(GroupId.parseOrThrow(first.room)), reply, messageId,
-      audience = GatewayAudience(admins, setOf("screening-review"), reviews = reviewers.map { it.id }.toSet())).first()
+      val admins = reviews.flatMap { sources.getValue(it.source).reviewers(group(it.source, false).admins, room) }.toSet()
+        .intersect(room.members) - Recipient.self().requireAci().toString() - first.aci
+      val key = "review-batch:${first.room}:${first.aci}:$messageId" + if (delegated) ":delegated" else ""
+      val notification = sendOnce(key, newlyAnswered.first().id, "administrator_notification",
+        Recipient.externalGroupExact(GroupId.parseOrThrow(first.room)), reply, messageId,
+        audience = GatewayAudience(admins, setOf("screening-review"), reviews = ids)).first()
+      newlyAnswered.forEach { notifications[it.id] = notification }
+    }
+    return notifications
   }
 
   private fun administratorMentions(requests: List<GatewayRequest>, config: GatewayConfiguration, room: GatewayGroupState): GatewayText {
     val ping = requests.flatMap { request ->
       val source = config.groups[request.source]
-      if (source?.mentionAdmins == true && !config.isPaused(source)) group(request.source, false).admins else emptySet()
-    }.toSet().intersect(room.members) - Recipient.self().requireAci().toString()
+      if (source?.mentionAdmins == true && !config.isPaused(source)) source.reviewers(group(request.source, false).admins, room) else emptySet()
+    }.toSet().intersect(room.members) - Recipient.self().requireAci().toString() - requests.first().aci
     return GatewayText(ping.joinToString(" ") { "\uFFFC" }, ping.mapIndexed { index, aci -> Mention(Recipient.externalPush(ACI.parseOrThrow(aci)).id, index * 2, 1) })
   }
 
@@ -244,7 +265,11 @@ internal class SignalGatewayPlatform(private val context: Context, private val s
         QuoteModel(it.dateSent, it.fromRecipient.id, it.body, QuoteMissingState.None, null, SignalDatabase.mentions.getMentionsForMessage(it.id), QuoteModel.Type.NORMAL, null)
       } else null
       val threadId = SignalDatabase.threads.getOrCreateThreadIdFor(recipient)
-      requireNotNull(GitHubAutoReplyJob.sendReply(context, page, recipient, threadId, timestamp = timestamp, quote = quote, audience = audience, messageToEdit = messageToEdit))
+      // Only the first page edits the public help message. Continuations must
+      // retain the same restricted recipients without replacing that edit.
+      val continuation = index > 0 && messageToEdit != 0L
+      requireNotNull(GitHubAutoReplyJob.sendReply(context, page, recipient, threadId, timestamp = timestamp, quote = quote,
+        audience = if (continuation) audience?.copy(rootTimestamp = 0) else audience, messageToEdit = if (continuation) 0 else messageToEdit))
       val inserted = requireNotNull(SignalDatabase.messages.getMessageFor(timestamp, Recipient.self().id))
       store.outgoingInserted(pageKey, inserted.id)
       inserted.id

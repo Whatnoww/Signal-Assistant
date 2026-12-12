@@ -17,7 +17,11 @@ internal sealed interface GatewayCommand {
     fun parse(body: String, mentions: List<Mention>): GatewayCommand {
       require(body.length <= 4096 && body == body.trim() && body.none { it.isISOControl() && it != '\n' }) { "Invalid Gateway command." }
       if (body == "!groupid") return GroupId
-      if (body == "!gateway") return Status
+      if (body == "!gateway" || body == "!gateway help") return Status
+      if (body.startsWith("!gateway mode ")) {
+        val mode = GatewayMode.parse(body.removePrefix("!gateway mode "))
+        return Set("mode", mode.number.toString())
+      }
       val owner = Regex("!admin gateway throttle (\\S+) (enable|disable)").matchEntire(body)
       if (owner != null) return Throttle(owner.groupValues[1], owner.groupValues[2] == "enable")
       if (body.startsWith("!approve ") || body.startsWith("!deny ")) {

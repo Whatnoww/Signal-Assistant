@@ -9,6 +9,7 @@ import android.app.Application
 import android.content.Context
 import org.signal.core.util.logging.Log
 import org.thoughtcrime.securesms.database.SignalDatabase
+import org.thoughtcrime.securesms.database.model.MessageId
 import org.thoughtcrime.securesms.database.model.addStyle
 import org.thoughtcrime.securesms.database.model.databaseprotos.BodyRangeList
 import org.thoughtcrime.securesms.dependencies.AppDependencies
@@ -124,11 +125,17 @@ class GitHubAutoReplyJob private constructor(parameters: Parameters, private val
     // noncontacts. Stable timestamps keep retries on the same destination and message.
     val replyId = platform.sendOnce("groups:$requestId:response", 0, "groups", target, reply,
       invocation = requestId, paginate = false, sentAt = delivery.responseAt).single()
-    if (delivery.privately) {
-      platform.sendOnce("groups:$requestId:notice", 0, "groups-notice", group, platform.template("groups_sent_privately"),
-        quoteId = requestId, invocation = requestId, paginate = false, sentAt = delivery.noticeAt)
-    }
     if (refresh) AppDependencies.jobManager.add(GitHubAutoReplyRefreshJob(requestId, replyId, reply.contentHash(), privateReply = delivery.privately))
+    if (delivery.privately) {
+      val original = SignalDatabase.messages.getMessageRecordOrNull(requestId) ?: return
+      val dm = SignalDatabase.messages.getMessageRecordOrNull(replyId) ?: return
+      if (original.isRemoteDelete || dm.isFailed || dm.isRemoteDelete || platform.configuration(false)?.paused != false) return
+      val messageId = MessageId(requestId)
+      // Replaying the invocation must not queue a second reaction or overwrite a manual one.
+      if (SignalDatabase.reactions.getReactions(messageId).none { it.author == Recipient.self().id }) {
+        MessageSender.sendNewReaction(context, messageId, "📩")
+      }
+    }
   }
 
   override fun onShouldRetry(e: Exception): Boolean = false
