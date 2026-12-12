@@ -3,7 +3,7 @@
   <!-- Removed by excludeNonTranslatables <string name="terms_and_privacy_policy_url" translatable="false">https://signal.org/legal</string> -->
   <!-- Removed by excludeNonTranslatables <string name="AccountLockedScreen__learn_more_url" translatable="false">https://support.signal.org/hc/articles/360007059792</string> -->
 
-    <string name="RegistrationActivity_take_privacy_with_you_be_yourself_in_every_message">Lleva la privacidad contigo.\nSé tú en cada mensaje.</string>
+    <string name="RegistrationActivity_take_privacy_with_you_be_yourself_in_every_message">Lleva tu privacidad contigo.\nSé tú en cada mensaje.</string>
     <!-- Non-English translations should use "Signal is a nonprofit" instead, dropping the 501c3 reference. -->
     <string name="RegistrationActivity_terms_and_privacy">Signal es una organización sin ánimo de lucro\nTérminos y Política de privacidad</string>
     <string name="RegistrationActivity_continue">Continuar</string>
@@ -108,7 +108,7 @@
     <!-- Toast shown when the user enters an incorrect verification code -->
     <string name="VerificationCodeScreen__incorrect_code">Clave incorrecta</string>
     <!-- Snackbar shown when there is a network error -->
-    <string name="VerificationCodeScreen__network_error">No se ha podido conectar con el servicio. Comprueba la conexión de red e inténtalo de nuevo.</string>
+    <string name="VerificationCodeScreen__network_error">No se ha podido establecer la conexión. Comprueba tu red e inténtalo de nuevo.</string>
     <!-- Snackbar shown when rate limited. Placeholder is the retry duration -->
     <string name="VerificationCodeScreen__too_many_attempts_try_again_in_s">Demasiados intentos. Vuelve a intentarlo en %1$s.</string>
     <!-- Snackbar shown when rate limited without a specific retry duration -->
@@ -556,7 +556,7 @@
     <string name="DeviceTransferSetup__turn_on_wifi">Activar Wi-Fi</string>
     <string name="DeviceTransferSetup__wifi_direct_unavailable">¡Vaya! Parece que tu dispositivo no es compatible con Wi-Fi Direct.</string>
     <string name="DeviceTransferSetup__restore_a_backup">Restaurar copia de seguridad</string>
-    <string name="DeviceTransferSetup__unexpected_error_connecting">No se ha podido conectar con tu dispositivo anterior.</string>
+    <string name="DeviceTransferSetup__unexpected_error_connecting">No se ha podido establecer la conexión con tu dispositivo anterior.</string>
     <string name="DeviceTransferSetup__retry">Reintentar</string>
     <string name="DeviceTransferSetup__unable_to_discover_old_device">No se puede encontrar tu dispositivo anterior</string>
     <string name="DeviceTransferSetup__troubleshooting_tips">• Asegúrate de haber concedido los permisos de ubicación.\n• Comprueba que el Wi-Fi está activado y que no hay grupos de Wi-Fi Direct guardados.\n• Desactiva y vuelve a activar la conexión Wi-Fi en ambos dispositivos.\n• Asegúrate de que ambos dispositivos estén en modo de transferencia.</string>
@@ -605,7 +605,7 @@
     <!-- Selling point of the purchase option: a username is used to reach the user. -->
     <string name="SignalLoginPaymentScreen__username_for_messaging_and_calls">Usa un alias para mensajes y llamadas</string>
     <!-- Selling point of the purchase option: the purchase supports Signal. -->
-    <string name="SignalLoginPaymentScreen__signal_is_a_non_profit">Signal es una entidad sin ánimo de lucro: tu compra apoya nuestra misión</string>
+    <string name="SignalLoginPaymentScreen__signal_is_a_non_profit">Signal es una entidad sin ánimo de lucro: con tu compra apoyas nuestra misión</string>
     <!-- Title of the option for users who already bought a Signal Login. -->
     <string name="SignalLoginPaymentScreen__i_have_a_signal_login">Tengo un Signal Login</string>
     <!-- Subtitle of the existing-login option. -->
@@ -673,7 +673,7 @@
     <!-- Action button that stores the Signal Login in the device password manager. -->
     <string name="SignalLoginInfoScreen__save_to_password_manager">Guardar en gestor de contraseñas</string>
     <!-- Toast shown when the user taps the disabled save to password manager button and the device has no password manager. -->
-    <string name="SignalLoginInfoScreen__no_password_manager_available">No tienes un gestor de contraseñas configurado.</string>
+    <string name="SignalLoginInfoScreen__no_password_manager_available">No tienes configurado un gestor de contraseñas.</string>
     <!-- Body of the dialog asking the user to confirm saving their Signal Login credentials to the device password manager. -->
     <string name="SignalLoginInfoScreen__only_store_your_credentials">Guarda tus credenciales solo en un gestor de contraseñas que consideres seguro. Signal no puede recomendarte cuál elegir.</string>
     <!-- Action button for users who would rather write the Signal Login down themselves. -->

@@ -361,7 +361,7 @@
     <!-- Title of the toggle row in chat settings that controls whether stickers and GIFs play automatically -->
     <string name="ChatsSettingsFragment__autoplay_stickers_and_gifs">Аўтаматычнае прайграванне стыкераў і GIF-файлаў</string>
     <!-- Description beneath the autoplay stickers and GIFs toggle row in chat settings -->
-    <string name="ChatsSettingsFragment__when_turned_on_stickers_and_gifs_will_play_automatically">Калі стыкеры і GIF-файлы ўключаны, яны будуць прайгравацца аўтаматычна</string>
+    <string name="ChatsSettingsFragment__when_turned_on_stickers_and_gifs_will_play_automatically">Калі функцыя ўключана, стыкеры і GIF-файлы будуць прайгравацца аўтаматычна</string>
     <!-- Biometrics prompt title shown before allowing the user to export chat history -->
     <string name="ChatsSettingsFragment__unlock_to_export_chat_history">Разблакіруйце, каб экспартаваць гісторыю чата</string>
     <string name="preferences__display_contact_photos_from_your_address_book_if_available">Браць фота кантактаў з вашай адраснай кнігі, калі яны даступныя</string>
@@ -496,7 +496,7 @@
     <string name="arrays__images">Выявы</string>
     <string name="arrays__audio">Аўдыё</string>
     <string name="arrays__video">Відэа</string>
-    <string name="arrays__documents">Дакументы</string>
+    <string name="arrays__files">Файлы</string>
     <string name="preferences__data_and_storage">Даныя і сховішча</string>
     <string name="preferences_chats__when_using_mobile_data">Праз мабільную сетку</string>
     <string name="preferences_chats__when_using_wifi">Праз Wi-Fi</string>
@@ -517,6 +517,10 @@
     <!-- Category title for the quality of the media to be sent -->
     <string name="DataAndStorageSettingsFragment__sent_media_quality">Якасць адпраўленага медыяфайла</string>
     <string name="DataAndStorageSettingsFragment__sending_high_quality_media_will_use_more_data">Для адпраўкі медыяфайла высокай якасці спатрэбіцца больш трафіка.</string>
+    <!-- Title of a toggle to autodownload large files -->
+    <string name="DataAndStorageSettingsFragment__autodownload_large_files_title">Auto-download large files</string>
+    <!-- Body of a toggle to autodownload large files. Placeholder is the file size like "200 MB" -->
+    <string name="DataAndStorageSettingsFragment__autodownload_large_files_body">Allow auto-downloads for files over %1$s</string>
     <!-- Disclaimer shown under the media auto-download settings. Placeholder is a formatted size like "100 KB". -->
     <string name="DataAndStorageSettingsFragment__voice_messages_and_stickers_under_size_are_always_auto_downloaded">Галасавыя паведамленні і стыкеры (да %1$s) заўсёды cпампоўваюцца аўтаматычна.</string>
     <string name="DataAndStorageSettingsFragment__calls">Званкі</string>
@@ -709,17 +713,33 @@
 
     <!-- HiddenContactsScreen -->
     <!-- Title of the screen listing the contacts the user has hidden -->
-    <string name="HiddenContactsScreen__hidden_contacts">Схаваныя кантакты</string>
+    <string name="HiddenContactsScreen__hidden">Схаваныя</string>
     <!-- Explanation at the top of the hidden contacts screen -->
-    <string name="HiddenContactsScreen__hidden_contacts_description">Схаваныя кантакты не бачныя падчас пошуку. Вы атрымаеце запыт на перапіску, калі яны дашлюць вам паведамленне. Націсніце на кантакт, каб паказаць яго.</string>
-    <!-- Shown on the hidden contacts screen when the user hasn\'t hidden anyone -->
-    <string name="HiddenContactsScreen__no_hidden_contacts">Няма схаваных кантактаў</string>
+    <string name="HiddenContactsScreen__hidden_contacts_wont_show_up">Схаваныя кантакты не будуць бачнымі ў вашым спісе кантактаў або падчас пошуку. Вы атрымаеце запыт на перапіску ад схаваных кантактаў, калі яны дашлюць вам паведамленне.</string>
+    <!-- Row at the top of the hidden contacts list that lets the user pick another contact to hide -->
+    <string name="HiddenContactsScreen__add_a_contact">Дадаць кантакт</string>
+    <!-- Shown in the middle of the hidden contacts screen when the user hasn\'t hidden anyone -->
+    <string name="HiddenContactsScreen__no_hidden_contacts_title">Няма схаваных кантактаў</string>
+    <!-- Title of the screen where the user picks a contact to hide -->
+    <string name="HiddenContactsScreen__select_contact">Выбраць кантакт</string>
+    <!-- Hint in the search field above the list of contacts the user can pick to hide -->
+    <string name="HiddenContactsScreen__search">Пошук</string>
+    <!-- Dialog title asking whether to hide a contact. Placeholder is the contact\'s name. -->
+    <string name="HiddenContactsScreen__hide_s">Схаваць %1$s?</string>
+    <!-- Dialog body explaining what hiding a contact does -->
+    <string name="HiddenContactsScreen__hide_body">Гэтая асоба не з\'явіцца ў вашым спісе кантактаў і падчас пошуку. Калі яна дашле вам паведамленне ў будучыні, вы атрымаеце запыт на перапіску. Вы можаце кіраваць людзьмі, якіх схавалі, у наладах.</string>
+    <!-- Dialog button that hides a contact -->
+    <string name="HiddenContactsScreen__hide">Схаваць</string>
+    <!-- Snackbar shown after hiding a contact. Placeholder is the contact\'s name. -->
+    <string name="HiddenContactsScreen__s_has_been_hidden">%1$s быў(-ла) схаваны(-а)</string>
     <!-- Dialog title asking whether to unhide a contact. Placeholder is the contact\'s name. -->
     <string name="HiddenContactsScreen__unhide_s">Паказаць %1$s?</string>
     <!-- Dialog body explaining what unhiding a contact does -->
-    <string name="HiddenContactsScreen__unhide_body">Гэтая асоба з\'явіцца пры паўторным пошуку і зможа ўбачыць ваш профіль.</string>
+    <string name="HiddenContactsScreen__this_person_will_appear">Гэтая асоба з\'явіцца ў вашым спісе кантактаў і падчас пошуку.</string>
     <!-- Dialog button that unhides a contact -->
     <string name="HiddenContactsScreen__unhide">Паказаць</string>
+    <!-- Snackbar shown after unhiding a contact. Placeholder is the contact\'s name. -->
+    <string name="HiddenContactsScreen__s_has_been_unhidden">%1$s быў(-ла) паказаны(-а)</string>
 
     <!-- AppSettingsScreen -->
     <!-- String alerting user that backup storage limit has been reached -->

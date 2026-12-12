@@ -493,7 +493,7 @@
     <string name="arrays__images">ပုံများ</string>
     <string name="arrays__audio">အသံ</string>
     <string name="arrays__video">ဗီဒီယို</string>
-    <string name="arrays__documents">စာရွက်စာတမ်းများ</string>
+    <string name="arrays__files">ဖိုင်များ</string>
     <string name="preferences__data_and_storage">ဒေတာ နှင့် သိမ်းဆည်းမှု</string>
     <string name="preferences_chats__when_using_mobile_data">မိုဘိုင်းအင်တာနက်ကို အသုံးပြုသည့်အခါ</string>
     <string name="preferences_chats__when_using_wifi">ဝိုင်ဖိုင်ကို အသုံးပြုသည့်အခါ</string>
@@ -514,6 +514,10 @@
     <!-- Category title for the quality of the media to be sent -->
     <string name="DataAndStorageSettingsFragment__sent_media_quality">မီဒီယာ အရည်အသွေး ပို့ပြီး</string>
     <string name="DataAndStorageSettingsFragment__sending_high_quality_media_will_use_more_data">အရည်အသွေးမြင့်သည့် မီဒီယာဖိုင်ကို ပို့လျှင် ဒေတာ ပိုသုံးပါလိမ့်မည်။</string>
+    <!-- Title of a toggle to autodownload large files -->
+    <string name="DataAndStorageSettingsFragment__autodownload_large_files_title">Auto-download large files</string>
+    <!-- Body of a toggle to autodownload large files. Placeholder is the file size like "200 MB" -->
+    <string name="DataAndStorageSettingsFragment__autodownload_large_files_body">Allow auto-downloads for files over %1$s</string>
     <!-- Disclaimer shown under the media auto-download settings. Placeholder is a formatted size like "100 KB". -->
     <string name="DataAndStorageSettingsFragment__voice_messages_and_stickers_under_size_are_always_auto_downloaded">အသံမက်ဆေ့(ချ်)နှင့် စတစ်ကာများ (%1$s အောက်) ကို အမြဲတမ်း အလိုအလျောက် ဒေါင်းလုဒ်လုပ်ပါသည်။</string>
     <string name="DataAndStorageSettingsFragment__calls">ဖုန်းခေါ်ဆိုမှုများ</string>
@@ -700,17 +704,33 @@
 
     <!-- HiddenContactsScreen -->
     <!-- Title of the screen listing the contacts the user has hidden -->
-    <string name="HiddenContactsScreen__hidden_contacts">ဝှက်ထားသော အဆက်အသွယ်များ</string>
+    <string name="HiddenContactsScreen__hidden">ဝှက်ထားသူ</string>
     <!-- Explanation at the top of the hidden contacts screen -->
-    <string name="HiddenContactsScreen__hidden_contacts_description">ဝှက်ထားသော အဆက်အသွယ်များသည် ရှာဖွေသည့်အခါ ပေါ်လာမည်မဟုတ်ပါ။ ၎င်းတို့က သင့်ထံ မက်ဆေ့ချ် ပို့လာပါက မက်ဆေ့ချ် တောင်းခံချက်တစ်ခု ရရှိပါမည်။ ၎င်းတို့ကို ပြန်ဖော်ရန် အဆက်အသွယ်တစ်ခုကို နှိပ်ပါ။</string>
-    <!-- Shown on the hidden contacts screen when the user hasn\'t hidden anyone -->
-    <string name="HiddenContactsScreen__no_hidden_contacts">ဝှက်ထားသော အဆက်အသွယ် မရှိပါ</string>
+    <string name="HiddenContactsScreen__hidden_contacts_wont_show_up">ဝှက်ထားသော အဆက်အသွယ်များသည် သင့်အဆက်အသွယ်စာရင်းနှင့် ရှာဖွေမှုတွင် ပေါ်လာမည် မဟုတ်ပါ။ ဝှက်ထားသော အဆက်အသွယ်များက သင့်ထံ မက်ဆေ့ချ်ပို့ပါက မက်ဆေ့ချ်ပို့ရန် တောင်းဆိုချက်ကို သင် လက်ခံရရှိလိမ့်မည်။</string>
+    <!-- Row at the top of the hidden contacts list that lets the user pick another contact to hide -->
+    <string name="HiddenContactsScreen__add_a_contact">အဆက်အသွယ်တစ်ခု ထည့်ရန်</string>
+    <!-- Shown in the middle of the hidden contacts screen when the user hasn\'t hidden anyone -->
+    <string name="HiddenContactsScreen__no_hidden_contacts_title">ဝှက်ထားသော အဆက်အသွယ် မရှိပါ</string>
+    <!-- Title of the screen where the user picks a contact to hide -->
+    <string name="HiddenContactsScreen__select_contact">အဆက်အသွယ်ကို ရွေးချယ်ရန်</string>
+    <!-- Hint in the search field above the list of contacts the user can pick to hide -->
+    <string name="HiddenContactsScreen__search">ရှာရန်</string>
+    <!-- Dialog title asking whether to hide a contact. Placeholder is the contact\'s name. -->
+    <string name="HiddenContactsScreen__hide_s">%1$s ကို ဝှက်မလား။</string>
+    <!-- Dialog body explaining what hiding a contact does -->
+    <string name="HiddenContactsScreen__hide_body">ဤသူသည် သင့်အဆက်အသွယ်စာရင်းနှင့် ရှာဖွေမှုတွင် ပေါ်လာမည် မဟုတ်ပါ။ အနာဂတ်တွင် ၎င်းတို့က သင့်ထံ စာပို့ပါက မက်ဆေ့ချ်တောင်းဆိုမှုတစ်ခုကို သင် ရရှိလိမ့်မည်။ ဆက်တင်တွင် သင် ဝှက်ထားသောသူများကို စီမံခန့်ခွဲနိုင်ပါသည်။</string>
+    <!-- Dialog button that hides a contact -->
+    <string name="HiddenContactsScreen__hide">ဝှက်ရန်</string>
+    <!-- Snackbar shown after hiding a contact. Placeholder is the contact\'s name. -->
+    <string name="HiddenContactsScreen__s_has_been_hidden">%1$s ကို ဝှက်လိုက်ပါပြီ</string>
     <!-- Dialog title asking whether to unhide a contact. Placeholder is the contact\'s name. -->
     <string name="HiddenContactsScreen__unhide_s">%1$s ကို ပြန်ဖော်မလား။</string>
     <!-- Dialog body explaining what unhiding a contact does -->
-    <string name="HiddenContactsScreen__unhide_body">ဤသူကို ပြန်လည်ရှာဖွေသည့်အခါ ပေါ်လာမည်ဖြစ်ပြီး သင့်ပရိုဖိုင်ကိုလည်း ကြည့်ရှုနိုင်မည် ဖြစ်သည်။</string>
+    <string name="HiddenContactsScreen__this_person_will_appear">ဤသူသည် သင့်အဆက်အသွယ်စာရင်းနှင့် ရှာဖွေမှုတွင် ပေါ်လာလိမ့်မည်။</string>
     <!-- Dialog button that unhides a contact -->
     <string name="HiddenContactsScreen__unhide">ပြန်ဖော်ရန်</string>
+    <!-- Snackbar shown after unhiding a contact. Placeholder is the contact\'s name. -->
+    <string name="HiddenContactsScreen__s_has_been_unhidden">%1$s ကို ဝှက်ထားရာမှ ပြန်ဖော်လိုက်ပါပြီ</string>
 
     <!-- AppSettingsScreen -->
     <!-- String alerting user that backup storage limit has been reached -->

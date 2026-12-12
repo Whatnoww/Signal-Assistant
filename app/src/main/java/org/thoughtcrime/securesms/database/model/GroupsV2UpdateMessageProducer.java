@@ -84,6 +84,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.stream.Collectors;
 
@@ -93,11 +94,13 @@ final class GroupsV2UpdateMessageProducer {
 
   @NonNull private final  Context               context;
   @NonNull private final  ServiceIds            selfIds;
+  @NonNull private final  BooleanSupplier       selfIsAdmin;
   @Nullable private final Consumer<RecipientId> recipientClickHandler;
 
-  GroupsV2UpdateMessageProducer(@NonNull Context context, @NonNull ServiceIds selfIds, @Nullable Consumer<RecipientId> recipientClickHandler) {
+  GroupsV2UpdateMessageProducer(@NonNull Context context, @NonNull ServiceIds selfIds, @NonNull BooleanSupplier selfIsAdmin, @Nullable Consumer<RecipientId> recipientClickHandler) {
     this.context               = context;
     this.selfIds               = selfIds;
+    this.selfIsAdmin           = selfIsAdmin;
     this.recipientClickHandler = recipientClickHandler;
   }
 
@@ -243,9 +246,11 @@ final class GroupsV2UpdateMessageProducer {
       updates.add(updateDescription(context.getString(R.string.MessageRecord_the_group_was_terminated), Glyph.GROUP_X));
     } else {
       if (selfIds.matches(update.updaterAci)) {
-        updates.add(updateDescription(context.getString(R.string.MessageRecord_you_terminated_the_group), Glyph.GROUP_X));
+        int stringRes = update.deleteData ? R.string.MessageRecord_you_terminated_the_group_and_deleted_messages : R.string.MessageRecord_you_terminated_the_group;
+        updates.add(updateDescription(context.getString(stringRes), Glyph.GROUP_X));
       } else {
-        updates.add(updateDescription(R.string.MessageRecord_s_terminated_the_group, update.updaterAci, Glyph.GROUP_X));
+        int stringRes = update.deleteData ? R.string.MessageRecord_s_terminated_the_group_and_deleted_messages : R.string.MessageRecord_s_terminated_the_group;
+        updates.add(updateDescription(stringRes, update.updaterAci, Glyph.GROUP_X));
       }
     }
   }
@@ -700,16 +705,19 @@ final class GroupsV2UpdateMessageProducer {
         if (removedMemberIsYou) {
           updates.add(updateDescription(context.getString(R.string.MessageRecord_you_left_the_group), Glyph.LEAVE));
         } else {
-          updates.add(updateDescription(R.string.MessageRecord_you_removed_s, update.removedAci, Glyph.PERSON_MINUS));
+          int stringRes = update.deleteData ? R.string.MessageRecord_you_removed_s_and_deleted_their_messages : R.string.MessageRecord_you_removed_s;
+          updates.add(updateDescription(stringRes, update.removedAci, Glyph.PERSON_MINUS));
         }
       } else {
         if (removedMemberIsYou) {
-          updates.add(updateDescription(R.string.MessageRecord_s_removed_you_from_the_group, update.removerAci, Glyph.PERSON_MINUS));
+          int stringRes = update.deleteData ? R.string.MessageRecord_s_removed_you_and_deleted_your_messages : R.string.MessageRecord_s_removed_you_from_the_group;
+          updates.add(updateDescription(stringRes, update.removerAci, Glyph.PERSON_MINUS));
         } else {
           if (update.removerAci.equals(update.removedAci)) {
             updates.add(updateDescription(R.string.MessageRecord_s_left_the_group, update.removedAci, Glyph.LEAVE));
           } else {
-            updates.add(updateDescription(R.string.MessageRecord_s_removed_s, update.removerAci, update.removedAci, Glyph.PERSON_MINUS));
+            int stringRes = update.deleteData && selfIsAdmin.getAsBoolean() ? R.string.MessageRecord_s_removed_s_and_deleted_their_messages : R.string.MessageRecord_s_removed_s;
+            updates.add(updateDescription(stringRes, update.removerAci, update.removedAci, Glyph.PERSON_MINUS));
           }
         }
       }
@@ -869,16 +877,19 @@ final class GroupsV2UpdateMessageProducer {
         if (removedMemberIsYou) {
           updates.add(updateDescription(context.getString(R.string.MessageRecord_you_left_the_group), Glyph.LEAVE));
         } else {
-          updates.add(updateDescription(R.string.MessageRecord_you_removed_s, member, Glyph.PERSON_MINUS));
+          int stringRes = change.deleteMembersDeleteData.contains(member) ? R.string.MessageRecord_you_removed_s_and_deleted_their_messages : R.string.MessageRecord_you_removed_s;
+          updates.add(updateDescription(stringRes, member, Glyph.PERSON_MINUS));
         }
       } else {
         if (removedMemberIsYou) {
-          updates.add(updateDescription(R.string.MessageRecord_s_removed_you_from_the_group, change.editorServiceIdBytes, Glyph.PERSON_MINUS));
+          int stringRes = change.deleteMembersDeleteData.contains(member) ? R.string.MessageRecord_s_removed_you_and_deleted_your_messages : R.string.MessageRecord_s_removed_you_from_the_group;
+          updates.add(updateDescription(stringRes, change.editorServiceIdBytes, Glyph.PERSON_MINUS));
         } else {
           if (member.equals(change.editorServiceIdBytes)) {
             updates.add(updateDescription(R.string.MessageRecord_s_left_the_group, member, Glyph.LEAVE));
           } else {
-            updates.add(updateDescription(R.string.MessageRecord_s_removed_s, change.editorServiceIdBytes, member, Glyph.PERSON_MINUS));
+            int stringRes = change.deleteMembersDeleteData.contains(member) && selfIsAdmin.getAsBoolean() ? R.string.MessageRecord_s_removed_s_and_deleted_their_messages : R.string.MessageRecord_s_removed_s;
+            updates.add(updateDescription(stringRes, change.editorServiceIdBytes, member, Glyph.PERSON_MINUS));
           }
         }
       }

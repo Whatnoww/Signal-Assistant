@@ -9,7 +9,6 @@ import android.app.Application
 import assertk.assertThat
 import assertk.assertions.containsExactly
 import assertk.assertions.hasSize
-import assertk.assertions.isEmpty
 import assertk.assertions.isEqualTo
 import assertk.assertions.isNotNull
 import assertk.assertions.isNull
@@ -98,13 +97,14 @@ class MediaTableTest_linkPreviewMedia {
   }
 
   @Test
-  fun `given a link preview with a thumbnail, when I get gallery media, then the thumbnail is excluded`() {
+  fun `link preview thumbnails are selectable as individual gallery attachments`() {
     val threadId = fixtures.createThread()
     val messageId = fixtures.insertMessage(threadId, linkPreviews = LINK_PREVIEWS)
-    fixtures.insertAttachment(messageId, contentType = "image/jpeg")
+    val thumbnail = fixtures.insertAttachment(messageId, contentType = "image/jpeg")
 
-    assertThat(SignalDatabase.media.getGalleryMediaForThread(threadId, Sorting.Newest).readIds()).isEmpty()
-    assertThat(SignalDatabase.media.getViewableGalleryMediaForThread(threadId, Sorting.Newest)).isEmpty()
+    assertThat(SignalDatabase.media.getGalleryMediaForThread(threadId, Sorting.Newest).readIds()).containsExactly(thumbnail)
+    assertThat(SignalDatabase.media.getViewableGalleryMediaForThread(threadId, Sorting.Newest).map { it.attachment!!.attachmentId.id }).containsExactly(thumbnail)
+    assertThat(SignalDatabase.media.getViewableGalleryMediaForAttachment(threadId, thumbnail)?.attachment?.attachmentId?.id).isEqualTo(thumbnail)
   }
 
   @Test

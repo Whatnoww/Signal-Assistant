@@ -14,6 +14,8 @@ import org.signal.network.api.CertificateApi
 import org.signal.network.api.KeysApiV2
 import org.signal.network.api.LinkDeviceApi
 import org.signal.network.api.PaymentsApi
+import org.signal.network.api.ProfileApi
+import org.signal.network.api.ProfileApiV2
 import org.signal.network.api.ProvisioningApi
 import org.signal.network.api.RateLimitChallengeApi
 import org.signal.network.api.RemoteConfigApi
@@ -22,6 +24,7 @@ import org.signal.network.api.UsernameApi
 import org.signal.network.service.ArchiveService
 import org.signal.network.service.CdnService
 import org.signal.network.service.MessageService
+import org.signal.network.service.ProfileServiceV2
 import org.signal.network.service.StorageServiceService
 import org.signal.network.service.TwoFactorMethodService
 import org.signal.network.service.UsernameService
@@ -30,7 +33,6 @@ import org.thoughtcrime.securesms.dependencies.KeyTransparencyApi
 import org.whispersystems.signalservice.api.account.AccountApi
 import org.whispersystems.signalservice.api.keys.KeysApi
 import org.whispersystems.signalservice.api.message.MessageApi
-import org.whispersystems.signalservice.api.profiles.ProfileApi
 import org.whispersystems.signalservice.api.services.DonationsService
 import org.whispersystems.signalservice.api.services.ProfileService
 import org.whispersystems.signalservice.api.storage.StorageServiceApi
@@ -122,6 +124,12 @@ open class SignalNetwork {
 
   open val usernameService: UsernameService
     get() = AppDependencies.usernameService
+
+  open val profileApiV2: ProfileApiV2
+    get() = AppDependencies.profileApiV2
+
+  open val profileServiceV2: ProfileServiceV2
+    get() = AppDependencies.profileServiceV2
 
   open val twoFactorMethodService: TwoFactorMethodService
     get() = AppDependencies.twoFactorMethodService
@@ -273,6 +281,16 @@ open class SignalNetwork {
     @get:JvmName("usernameService")
     val usernameService: UsernameService
       get() = instance.usernameService
+
+    @JvmStatic
+    @get:JvmName("profileApiV2")
+    val profileApiV2: ProfileApiV2
+      get() = instance.profileApiV2
+
+    @JvmStatic
+    @get:JvmName("profileServiceV2")
+    val profileServiceV2: ProfileServiceV2
+      get() = instance.profileServiceV2
 
     @JvmStatic
     @get:JvmName("twoFactorMethodService")

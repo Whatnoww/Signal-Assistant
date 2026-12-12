@@ -493,7 +493,7 @@
     <string name="arrays__images">圖片</string>
     <string name="arrays__audio">聲音</string>
     <string name="arrays__video">影片</string>
-    <string name="arrays__documents">文件</string>
+    <string name="arrays__files">檔案</string>
     <string name="preferences__data_and_storage">數據同儲存空間</string>
     <string name="preferences_chats__when_using_mobile_data">用流動數據嘅時候</string>
     <string name="preferences_chats__when_using_wifi">用 Wi-Fi 嘅時候</string>
@@ -514,6 +514,10 @@
     <!-- Category title for the quality of the media to be sent -->
     <string name="DataAndStorageSettingsFragment__sent_media_quality">發送多媒體檔案嘅畫質</string>
     <string name="DataAndStorageSettingsFragment__sending_high_quality_media_will_use_more_data">發送高畫質嘅多媒體檔案會用多啲數據。</string>
+    <!-- Title of a toggle to autodownload large files -->
+    <string name="DataAndStorageSettingsFragment__autodownload_large_files_title">Auto-download large files</string>
+    <!-- Body of a toggle to autodownload large files. Placeholder is the file size like "200 MB" -->
+    <string name="DataAndStorageSettingsFragment__autodownload_large_files_body">Allow auto-downloads for files over %1$s</string>
     <!-- Disclaimer shown under the media auto-download settings. Placeholder is a formatted size like "100 KB". -->
     <string name="DataAndStorageSettingsFragment__voice_messages_and_stickers_under_size_are_always_auto_downloaded">語音訊息同貼圖（細過 %1$s 嘅話）每次都會自動下載。</string>
     <string name="DataAndStorageSettingsFragment__calls">通話</string>
@@ -700,17 +704,33 @@
 
     <!-- HiddenContactsScreen -->
     <!-- Title of the screen listing the contacts the user has hidden -->
-    <string name="HiddenContactsScreen__hidden_contacts">隱藏嘅聯絡人</string>
+    <string name="HiddenContactsScreen__hidden">隱藏咗</string>
     <!-- Explanation at the top of the hidden contacts screen -->
-    <string name="HiddenContactsScreen__hidden_contacts_description">喺搜尋聯絡人嗰陣，隱藏嘅聯絡人唔會出現㗎喇。如果對方向你傳送訊息，你將會收到訊息請求。㩒一下聯絡人嚟取消隱藏。</string>
-    <!-- Shown on the hidden contacts screen when the user hasn\'t hidden anyone -->
-    <string name="HiddenContactsScreen__no_hidden_contacts">冇隱藏嘅聯絡人</string>
+    <string name="HiddenContactsScreen__hidden_contacts_wont_show_up">隱藏嘅聯絡人唔會喺你嘅聯絡人清單或者搜尋入面出現。如果隱藏嘅聯絡人向你傳送訊息，你將會收到對方的訊息請求。</string>
+    <!-- Row at the top of the hidden contacts list that lets the user pick another contact to hide -->
+    <string name="HiddenContactsScreen__add_a_contact">加聯絡人</string>
+    <!-- Shown in the middle of the hidden contacts screen when the user hasn\'t hidden anyone -->
+    <string name="HiddenContactsScreen__no_hidden_contacts_title">冇隱藏嘅聯絡人</string>
+    <!-- Title of the screen where the user picks a contact to hide -->
+    <string name="HiddenContactsScreen__select_contact">揀選聯絡人</string>
+    <!-- Hint in the search field above the list of contacts the user can pick to hide -->
+    <string name="HiddenContactsScreen__search">搜尋</string>
+    <!-- Dialog title asking whether to hide a contact. Placeholder is the contact\'s name. -->
+    <string name="HiddenContactsScreen__hide_s">係咪隱藏 %1$s？</string>
+    <!-- Dialog body explaining what hiding a contact does -->
+    <string name="HiddenContactsScreen__hide_body">呢個人唔會喺你嘅聯絡人清單同搜尋入面出現。如果佢哋第日傳送訊息俾你，你會收到訊息請求。你可以喺設定入面管理隱藏咗嘅人。</string>
+    <!-- Dialog button that hides a contact -->
+    <string name="HiddenContactsScreen__hide">隱藏</string>
+    <!-- Snackbar shown after hiding a contact. Placeholder is the contact\'s name. -->
+    <string name="HiddenContactsScreen__s_has_been_hidden">已經隱藏 %1$s</string>
     <!-- Dialog title asking whether to unhide a contact. Placeholder is the contact\'s name. -->
     <string name="HiddenContactsScreen__unhide_s">係咪取消隱藏%1$s？</string>
     <!-- Dialog body explaining what unhiding a contact does -->
-    <string name="HiddenContactsScreen__unhide_body">呢個人會喺你再搜尋嗰陣出現，同埋佢可以睇到你嘅個人檔案。</string>
+    <string name="HiddenContactsScreen__this_person_will_appear">呢個人唔會喺你嘅聯絡人清單同搜尋入面出現。</string>
     <!-- Dialog button that unhides a contact -->
     <string name="HiddenContactsScreen__unhide">取消隱藏</string>
+    <!-- Snackbar shown after unhiding a contact. Placeholder is the contact\'s name. -->
+    <string name="HiddenContactsScreen__s_has_been_unhidden">已經取消隱藏 %1$s</string>
 
     <!-- AppSettingsScreen -->
     <!-- String alerting user that backup storage limit has been reached -->

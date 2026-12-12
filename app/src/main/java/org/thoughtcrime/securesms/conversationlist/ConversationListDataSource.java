@@ -25,6 +25,7 @@ import org.thoughtcrime.securesms.database.model.ThreadWithRecipient;
 import org.thoughtcrime.securesms.database.model.UpdateDescription;
 import org.thoughtcrime.securesms.dependencies.AppDependencies;
 import org.thoughtcrime.securesms.recipients.Recipient;
+import org.thoughtcrime.securesms.recipients.RecipientGroupExtensions;
 import org.thoughtcrime.securesms.recipients.RecipientIds;
 import org.thoughtcrime.securesms.util.SignalTrace;
 
@@ -36,7 +37,7 @@ import java.util.List;
 import java.util.Set;
 import java.util.stream.Collectors;
 
-abstract class ConversationListDataSource implements PagedDataSource<Long, Conversation> {
+public abstract class ConversationListDataSource implements PagedDataSource<Long, Conversation> {
 
   private static final String TAG = Log.tag(ConversationListDataSource.class);
 
@@ -59,8 +60,10 @@ abstract class ConversationListDataSource implements PagedDataSource<Long, Conve
 
   @Override
   public int size() {
+    SignalTrace.beginSection("ConversationListDataSource#size");
     long startTime = System.currentTimeMillis();
     int  count     = getTotalCount();
+    SignalTrace.endSection();
 
     if (conversationFilter != ConversationFilter.OFF) {
       count += 1;
@@ -90,10 +93,11 @@ abstract class ConversationListDataSource implements PagedDataSource<Long, Conve
           needsResolve.add(record.getRecipient().getId());
         } else if (MessageTypes.isGroupUpdate(record.getType())) {
           UpdateDescription description;
+          boolean           selfIsAdmin = RecipientGroupExtensions.isSelfGroupAdmin(record.getRecipient());
           if (record.getMessageExtras() != null) {
-            description = MessageRecord.getGv2ChangeDescription(AppDependencies.getApplication(), record.getMessageExtras(), null);
+            description = MessageRecord.getGv2ChangeDescription(AppDependencies.getApplication(), record.getMessageExtras(), () -> selfIsAdmin, null);
           } else {
-            description = MessageRecord.getGv2ChangeDescription(AppDependencies.getApplication(), record.getBody(), null);
+            description = MessageRecord.getGv2ChangeDescription(AppDependencies.getApplication(), record.getBody(), () -> selfIsAdmin, null);
           }
           needsResolve.addAll(description.getMentioned().stream().map(RecipientIds::from).collect(Collectors.toList()));
         }

@@ -459,7 +459,7 @@
     <!-- Dialog message shown when a language pack can\'t be downloaded because the user turned off the Google Play services app in system settings. "Google Play" is a product name; do not translate it. -->
     <string name="preferences_language_change_download_failed_play_services_disabled_message">I pacchetti della lingua vengono scaricati tramite Google Play Services, che però risulta disattivato su questo dispositivo. Attivalo nelle Impostazioni per scaricare questa lingua.</string>
     <!-- Positive button label on the language pack download failure dialog when the Google Play Store or Google Play services app is turned off. Opens that app\'s page in system settings, where it can be turned on. -->
-    <string name="preferences_language_unavailable_open_settings">Apri impostazioni</string>
+    <string name="preferences_language_unavailable_open_settings">Apri le Impostazioni</string>
     <!-- Positive button label on the language pack download failure dialog. Starts the download again. -->
     <string name="preferences_language_change_download_retry">Riprova</string>
     <!-- Positive button label on the language pack download failure dialog when Google Play cannot download the pack. Opens signal.org/android/apk in a browser. -->
@@ -494,7 +494,7 @@
     <string name="arrays__images">Immagini</string>
     <string name="arrays__audio">Audio</string>
     <string name="arrays__video">Video</string>
-    <string name="arrays__documents">Documenti</string>
+    <string name="arrays__files">File</string>
     <string name="preferences__data_and_storage">Dati e archiviazione</string>
     <string name="preferences_chats__when_using_mobile_data">Via rete cellulare</string>
     <string name="preferences_chats__when_using_wifi">Via Wi-Fi</string>
@@ -515,6 +515,10 @@
     <!-- Category title for the quality of the media to be sent -->
     <string name="DataAndStorageSettingsFragment__sent_media_quality">Qualità media inviati</string>
     <string name="DataAndStorageSettingsFragment__sending_high_quality_media_will_use_more_data">L\'invio di media in alta qualità comporterà l\'utilizzo di più dati.</string>
+    <!-- Title of a toggle to autodownload large files -->
+    <string name="DataAndStorageSettingsFragment__autodownload_large_files_title">Auto-download large files</string>
+    <!-- Body of a toggle to autodownload large files. Placeholder is the file size like "200 MB" -->
+    <string name="DataAndStorageSettingsFragment__autodownload_large_files_body">Allow auto-downloads for files over %1$s</string>
     <!-- Disclaimer shown under the media auto-download settings. Placeholder is a formatted size like "100 KB". -->
     <string name="DataAndStorageSettingsFragment__voice_messages_and_stickers_under_size_are_always_auto_downloaded">I messaggi vocali e gli sticker (sotto i %1$s) vengono sempre scaricati automaticamente.</string>
     <string name="DataAndStorageSettingsFragment__calls">Chiamate</string>
@@ -703,17 +707,33 @@
 
     <!-- HiddenContactsScreen -->
     <!-- Title of the screen listing the contacts the user has hidden -->
-    <string name="HiddenContactsScreen__hidden_contacts">Contatti nascosti</string>
+    <string name="HiddenContactsScreen__hidden">Nascosti</string>
     <!-- Explanation at the top of the hidden contacts screen -->
-    <string name="HiddenContactsScreen__hidden_contacts_description">I contatti nascosti non compariranno quando fai delle ricerche. Se ti scrivono, riceverai una richiesta di messaggio. Tocca su un contatto per renderlo visibile nuovamente.</string>
-    <!-- Shown on the hidden contacts screen when the user hasn\'t hidden anyone -->
-    <string name="HiddenContactsScreen__no_hidden_contacts">Nessun contatto nascosto</string>
+    <string name="HiddenContactsScreen__hidden_contacts_wont_show_up">I contatti nascosti non verranno mostrati nel tuo elenco contatti o nelle tue ricerche. Se ti scrivono, riceverai comunque una richiesta di messaggio.</string>
+    <!-- Row at the top of the hidden contacts list that lets the user pick another contact to hide -->
+    <string name="HiddenContactsScreen__add_a_contact">Aggiungi contatto</string>
+    <!-- Shown in the middle of the hidden contacts screen when the user hasn\'t hidden anyone -->
+    <string name="HiddenContactsScreen__no_hidden_contacts_title">Nessun contatto nascosto</string>
+    <!-- Title of the screen where the user picks a contact to hide -->
+    <string name="HiddenContactsScreen__select_contact">Scegli contatto</string>
+    <!-- Hint in the search field above the list of contacts the user can pick to hide -->
+    <string name="HiddenContactsScreen__search">Cerca</string>
+    <!-- Dialog title asking whether to hide a contact. Placeholder is the contact\'s name. -->
+    <string name="HiddenContactsScreen__hide_s">Nascondere %1$s?</string>
+    <!-- Dialog body explaining what hiding a contact does -->
+    <string name="HiddenContactsScreen__hide_body">Questa persona non comparirà più nell\'elenco dei tuoi contatti e nelle tue ricerche. Se ti scriverà in futuro, riceverai una richiesta di messaggio. Puoi gestire le persone che hai nascosto nelle Impostazioni.</string>
+    <!-- Dialog button that hides a contact -->
+    <string name="HiddenContactsScreen__hide">Nascondi</string>
+    <!-- Snackbar shown after hiding a contact. Placeholder is the contact\'s name. -->
+    <string name="HiddenContactsScreen__s_has_been_hidden">Hai nascosto %1$s</string>
     <!-- Dialog title asking whether to unhide a contact. Placeholder is the contact\'s name. -->
     <string name="HiddenContactsScreen__unhide_s">Rendere visibile %1$s?</string>
     <!-- Dialog body explaining what unhiding a contact does -->
-    <string name="HiddenContactsScreen__unhide_body">Questa persona comparirà di nuovo nelle tue ricerche e potrà vedere il tuo profilo.</string>
+    <string name="HiddenContactsScreen__this_person_will_appear">Questa persona comparirà nell\'elenco dei tuoi contatti e nelle tue ricerche.</string>
     <!-- Dialog button that unhides a contact -->
     <string name="HiddenContactsScreen__unhide">Rendi visibile</string>
+    <!-- Snackbar shown after unhiding a contact. Placeholder is the contact\'s name. -->
+    <string name="HiddenContactsScreen__s_has_been_unhidden">Hai reso visibile %1$s</string>
 
     <!-- AppSettingsScreen -->
     <!-- String alerting user that backup storage limit has been reached -->

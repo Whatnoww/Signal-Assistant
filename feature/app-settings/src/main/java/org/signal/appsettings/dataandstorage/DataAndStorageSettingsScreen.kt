@@ -36,6 +36,7 @@ object DataAndStorageSettingsTestTags {
   const val SCROLLER = "scroller"
   const val ROW_MANAGE_STORAGE = "row-manage-storage"
   const val ROW_AUTO_DOWNLOAD_PREFIX = "row-auto-download-"
+  const val ROW_AUTO_DOWNLOAD_LARGE_FILES = "row-auto-download-large-files"
   const val ROW_SENT_MEDIA_QUALITY = "row-sent-media-quality"
   const val ROW_CALL_DATA_MODE = "row-call-data-mode"
   const val ROW_STAY_CONNECTED = "row-stay-connected"
@@ -94,6 +95,19 @@ fun DataAndStorageSettingsScreen(
             network = network,
             selection = state.autoDownloadFor(network),
             onEvent = onEvent
+          )
+        }
+      }
+
+      if (state.showAutoDownloadLargeFiles) {
+        item {
+          Rows.ToggleRow(
+            checked = state.autoDownloadLargeFiles,
+            text = stringResource(R.string.DataAndStorageSettingsFragment__autodownload_large_files_title),
+            label = stringResource(R.string.DataAndStorageSettingsFragment__autodownload_large_files_body, state.autoDownloadLargeFilesBytes.bytes.toUnitString(unitSystem = ByteSize.UnitSystem.IEC)),
+            onCheckChanged = { onEvent(DataAndStorageSettingsEvent.AutoDownloadLargeFilesToggled(it)) },
+            enabled = state.canToggleAutoDownloadLargeFiles,
+            modifier = Modifier.testTag(DataAndStorageSettingsTestTags.ROW_AUTO_DOWNLOAD_LARGE_FILES)
           )
         }
       }
@@ -256,7 +270,7 @@ private val AutoDownloadMediaType.labelRes: Int
     AutoDownloadMediaType.IMAGES -> R.string.arrays__images
     AutoDownloadMediaType.AUDIO -> R.string.arrays__audio
     AutoDownloadMediaType.VIDEO -> R.string.arrays__video
-    AutoDownloadMediaType.DOCUMENTS -> R.string.arrays__documents
+    AutoDownloadMediaType.DOCUMENTS -> R.string.arrays__files
   }
 
 private val SentMediaQuality.labelRes: Int

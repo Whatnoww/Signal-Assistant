@@ -46,6 +46,7 @@ import org.signal.libsignal.zkgroup.ServerSecretParams
 import org.signal.libsignal.zkgroup.VerificationFailedException
 import org.signal.libsignal.zkgroup.backups.BackupAuthCredentialRequestContext
 import org.signal.libsignal.zkgroup.backups.BackupAuthCredentialResponse
+import org.signal.libsignal.zkgroup.backups.BackupCredentialType
 import org.signal.libsignal.zkgroup.receipts.ClientZkReceiptOperations
 import org.signal.libsignal.zkgroup.receipts.ReceiptCredential
 import org.signal.libsignal.zkgroup.receipts.ReceiptCredentialPresentation
@@ -481,6 +482,7 @@ class DemoNetworkController(
     val network = Network(Network.Environment.STAGING, USER_AGENT, emptyMap(), Network.BuildVariant.PRODUCTION)
     val credentialsProvider = StaticCredentialsProvider(aci, pni, e164, deviceId, password)
     val healthMonitor = object : HealthMonitor {
+      override fun onKeepAliveResponse(sentTimestamp: Long, isIdentifiedWebSocket: Boolean) {}
       override fun onMessageError(status: Int, isIdentifiedWebSocket: Boolean) {}
       override fun onReceivedAlerts(alerts: Array<out String>, isIdentifiedWebSocket: Boolean) {}
       override fun onServerTimestamp(serverTimestamp: Long, isIdentifiedWebSocket: Boolean) {}
@@ -695,6 +697,7 @@ class DemoNetworkController(
       val network = Network(Network.Environment.STAGING, "Signal-Android-Registration-Sample", emptyMap(), Network.BuildVariant.PRODUCTION)
       val credentialsProvider = StaticCredentialsProvider(aci, pni, e164, currentDeviceId(), password)
       val healthMonitor = object : HealthMonitor {
+        override fun onKeepAliveResponse(sentTimestamp: Long, isIdentifiedWebSocket: Boolean) {}
         override fun onMessageError(status: Int, isIdentifiedWebSocket: Boolean) {}
         override fun onReceivedAlerts(alerts: Array<out String>, isIdentifiedWebSocket: Boolean) {}
         override fun onServerTimestamp(serverTimestamp: Long, isIdentifiedWebSocket: Boolean) {}
@@ -1151,6 +1154,7 @@ class DemoNetworkController(
     val network = Network(Network.Environment.STAGING, "Signal-Android-Registration-Sample", emptyMap(), Network.BuildVariant.PRODUCTION)
     val credentialsProvider = StaticCredentialsProvider(aci, pni, e164, currentDeviceId(), password)
     val healthMonitor = object : HealthMonitor {
+      override fun onKeepAliveResponse(sentTimestamp: Long, isIdentifiedWebSocket: Boolean) {}
       override fun onMessageError(status: Int, isIdentifiedWebSocket: Boolean) {}
       override fun onReceivedAlerts(alerts: Array<out String>, isIdentifiedWebSocket: Boolean) {}
       override fun onServerTimestamp(serverTimestamp: Long, isIdentifiedWebSocket: Boolean) {}
@@ -1262,7 +1266,9 @@ class DemoNetworkController(
         attachmentBackfill = true,
         spqr = true,
         usernameChangeSyncMessage = true,
-        optionalPhoneNumber = false
+        optionalPhoneNumber = false,
+        replyPrivately = true,
+        adminRemoveAndDelete = true
       ),
       pniRegistrationId = RegistrationPreferences.pniRegistrationId,
       recoveryPassword = recoveryPassword
@@ -1417,6 +1423,7 @@ class DemoNetworkController(
     val backupAuthCredential = backupRequestContext.receiveResponse(
       backupAuthCredentialResponse,
       Instant.ofEpochSecond(credential.redemptionTime),
+      BackupCredentialType.MESSAGES,
       backupServerPublicParams
     )
 
@@ -1592,7 +1599,9 @@ class DemoNetworkController(
       attachmentBackfill,
       spqr,
       usernameChangeSyncMessage,
-      optionalPhoneNumber
+      optionalPhoneNumber,
+      replyPrivately,
+      adminRemoveAndDelete
     )
   }
 

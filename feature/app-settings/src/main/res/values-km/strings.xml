@@ -493,7 +493,7 @@
     <string name="arrays__images">រូបភាព</string>
     <string name="arrays__audio">សំឡេង</string>
     <string name="arrays__video">វីដេអូ</string>
-    <string name="arrays__documents">ឯកសារ</string>
+    <string name="arrays__files">ឯកសារ</string>
     <string name="preferences__data_and_storage">ទិន្នន័យ និងទំហំផ្ទុក</string>
     <string name="preferences_chats__when_using_mobile_data">នៅពេលប្រើប្រាស់ទិន្នន័យចល័ត</string>
     <string name="preferences_chats__when_using_wifi">នៅពេលប្រើប្រាស់ Wi-Fi</string>
@@ -514,6 +514,10 @@
     <!-- Category title for the quality of the media to be sent -->
     <string name="DataAndStorageSettingsFragment__sent_media_quality">មេឌៀគុណភាពល្អត្រូវបានផ្ញើចេញ</string>
     <string name="DataAndStorageSettingsFragment__sending_high_quality_media_will_use_more_data">ការផ្ញើឯកសារមេឌៀដែលមានគុណភាពខ្ពស់នឹងប្រើទិន្នន័យអុីនធឺណិតកាន់តែច្រើន។</string>
+    <!-- Title of a toggle to autodownload large files -->
+    <string name="DataAndStorageSettingsFragment__autodownload_large_files_title">Auto-download large files</string>
+    <!-- Body of a toggle to autodownload large files. Placeholder is the file size like "200 MB" -->
+    <string name="DataAndStorageSettingsFragment__autodownload_large_files_body">Allow auto-downloads for files over %1$s</string>
     <!-- Disclaimer shown under the media auto-download settings. Placeholder is a formatted size like "100 KB". -->
     <string name="DataAndStorageSettingsFragment__voice_messages_and_stickers_under_size_are_always_auto_downloaded">សារជាសំឡេង និងស្ទីកគ័រ (ក្រោម %1$s) តែងតែត្រូវបានទាញយកដោយស្វ័យប្រវត្តិ។</string>
     <string name="DataAndStorageSettingsFragment__calls">ការហៅ</string>
@@ -700,17 +704,33 @@
 
     <!-- HiddenContactsScreen -->
     <!-- Title of the screen listing the contacts the user has hidden -->
-    <string name="HiddenContactsScreen__hidden_contacts">ទំនាក់ទំនងដែលត្រូវបានលាក់</string>
+    <string name="HiddenContactsScreen__hidden">បានលាក់</string>
     <!-- Explanation at the top of the hidden contacts screen -->
-    <string name="HiddenContactsScreen__hidden_contacts_description">ទំនាក់ទំនងដែលត្រូវបានលាក់ មិនបង្ហាញឱ្យឃើញទេនៅពេលស្វែងរក។ អ្នកនឹងទទួលបានសំណើសារមួយប្រសិនបើគេផ្ញើសារមកអ្នក។ ចុចលើទំនាក់ទំនងដើម្បីឈប់លាក់វិញ។</string>
-    <!-- Shown on the hidden contacts screen when the user hasn\'t hidden anyone -->
-    <string name="HiddenContactsScreen__no_hidden_contacts">គ្មានទំនាក់ទំនងដែលត្រូវបានលាក់ទេ</string>
+    <string name="HiddenContactsScreen__hidden_contacts_wont_show_up">ទំនាក់ទំនងដែលត្រូវបានលាក់នឹងមិនបង្ហាញនៅក្នុងបញ្ជីទំនាក់ទំនង ឬការស្វែងរករបស់អ្នកឡើយ។ អ្នកនឹងទទួលបានសំណើសារពីទំនាក់ទំនងដែលបានលាក់ ប្រសិនបើពួកគេផ្ញើសារមកអ្នក។</string>
+    <!-- Row at the top of the hidden contacts list that lets the user pick another contact to hide -->
+    <string name="HiddenContactsScreen__add_a_contact">បញ្ចូលទំនាក់ទំនង</string>
+    <!-- Shown in the middle of the hidden contacts screen when the user hasn\'t hidden anyone -->
+    <string name="HiddenContactsScreen__no_hidden_contacts_title">គ្មានទំនាក់ទំនងដែលត្រូវបានលាក់ទេ</string>
+    <!-- Title of the screen where the user picks a contact to hide -->
+    <string name="HiddenContactsScreen__select_contact">ជ្រើសរើសទំនាក់ទំនង</string>
+    <!-- Hint in the search field above the list of contacts the user can pick to hide -->
+    <string name="HiddenContactsScreen__search">ស្វែងរក</string>
+    <!-- Dialog title asking whether to hide a contact. Placeholder is the contact\'s name. -->
+    <string name="HiddenContactsScreen__hide_s">លាក់ %1$s?</string>
+    <!-- Dialog body explaining what hiding a contact does -->
+    <string name="HiddenContactsScreen__hide_body">ម្នាក់នេះនឹងមិនបង្ហាញនៅក្នុងបញ្ជីទំនាក់ទំនង និងការស្វែងរករបស់អ្នកឡើយ។ ប្រសិនបើគាត់ផ្ញើសារមកអ្នកនៅថ្ងៃក្រោយ អ្នកនឹងទទួលបានសំណើសារ។ អ្នកអាចគ្រប់គ្រងមនុស្សដែលអ្នកបានលាក់ តាមរយៈការកំណត់បាន។</string>
+    <!-- Dialog button that hides a contact -->
+    <string name="HiddenContactsScreen__hide">លាក់</string>
+    <!-- Snackbar shown after hiding a contact. Placeholder is the contact\'s name. -->
+    <string name="HiddenContactsScreen__s_has_been_hidden">%1$s ត្រូវបានលាក់</string>
     <!-- Dialog title asking whether to unhide a contact. Placeholder is the contact\'s name. -->
     <string name="HiddenContactsScreen__unhide_s">ឈប់លាក់ %1$s?</string>
     <!-- Dialog body explaining what unhiding a contact does -->
-    <string name="HiddenContactsScreen__unhide_body">បុគ្គលនេះនឹងបង្ហាញខ្លួននៅពេលស្វែងរកម្តងទៀត ហើយនឹងអាចមើលឃើញប្រូហ្វាល់របស់អ្នក។</string>
+    <string name="HiddenContactsScreen__this_person_will_appear">ម្នាក់នេះនឹងបង្ហាញនៅក្នុងបញ្ជីទំនាក់ទំនង និងការស្វែងរករបស់អ្នក។</string>
     <!-- Dialog button that unhides a contact -->
     <string name="HiddenContactsScreen__unhide">ឈប់លាក់</string>
+    <!-- Snackbar shown after unhiding a contact. Placeholder is the contact\'s name. -->
+    <string name="HiddenContactsScreen__s_has_been_unhidden">%1$s ត្រូវបានឈប់លាក់វិញ</string>
 
     <!-- AppSettingsScreen -->
     <!-- String alerting user that backup storage limit has been reached -->

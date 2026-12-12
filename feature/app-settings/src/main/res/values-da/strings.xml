@@ -494,7 +494,7 @@
     <string name="arrays__images">Billeder</string>
     <string name="arrays__audio">Lyd</string>
     <string name="arrays__video">Video</string>
-    <string name="arrays__documents">Dokumenter</string>
+    <string name="arrays__files">Filer</string>
     <string name="preferences__data_and_storage">Data og lager</string>
     <string name="preferences_chats__when_using_mobile_data">Ved anvendelse af mobildata</string>
     <string name="preferences_chats__when_using_wifi">Ved brug af WiFi</string>
@@ -515,6 +515,10 @@
     <!-- Category title for the quality of the media to be sent -->
     <string name="DataAndStorageSettingsFragment__sent_media_quality">Kvalitet af sendte mediefiler</string>
     <string name="DataAndStorageSettingsFragment__sending_high_quality_media_will_use_more_data">Afsendelse af mediefiler i høj kvalitet bruger mere data.</string>
+    <!-- Title of a toggle to autodownload large files -->
+    <string name="DataAndStorageSettingsFragment__autodownload_large_files_title">Auto-download large files</string>
+    <!-- Body of a toggle to autodownload large files. Placeholder is the file size like "200 MB" -->
+    <string name="DataAndStorageSettingsFragment__autodownload_large_files_body">Allow auto-downloads for files over %1$s</string>
     <!-- Disclaimer shown under the media auto-download settings. Placeholder is a formatted size like "100 KB". -->
     <string name="DataAndStorageSettingsFragment__voice_messages_and_stickers_under_size_are_always_auto_downloaded">Stemmebeskeder og klistermærker (under %1$s) downloades altid automatisk.</string>
     <string name="DataAndStorageSettingsFragment__calls">Opkald</string>
@@ -703,17 +707,33 @@
 
     <!-- HiddenContactsScreen -->
     <!-- Title of the screen listing the contacts the user has hidden -->
-    <string name="HiddenContactsScreen__hidden_contacts">Skjulte kontakter</string>
+    <string name="HiddenContactsScreen__hidden">Skjulte</string>
     <!-- Explanation at the top of the hidden contacts screen -->
-    <string name="HiddenContactsScreen__hidden_contacts_description">Skjulte kontakter vises ikke i søgeresultaterne. Du modtager en beskedanmodning, hvis vedkommende skriver til dig. Tryk på en kontakt for at gøre vedkommende synlig igen.</string>
-    <!-- Shown on the hidden contacts screen when the user hasn\'t hidden anyone -->
-    <string name="HiddenContactsScreen__no_hidden_contacts">Ingen skjulte kontakter</string>
+    <string name="HiddenContactsScreen__hidden_contacts_wont_show_up">Skjulte kontakter vises ikke i dine kontakter og søgeresultater. Beskeder fra skjulte kontakter modtages som beskedanmodninger.</string>
+    <!-- Row at the top of the hidden contacts list that lets the user pick another contact to hide -->
+    <string name="HiddenContactsScreen__add_a_contact">Tilføj en kontakt</string>
+    <!-- Shown in the middle of the hidden contacts screen when the user hasn\'t hidden anyone -->
+    <string name="HiddenContactsScreen__no_hidden_contacts_title">Ingen skjulte kontakter</string>
+    <!-- Title of the screen where the user picks a contact to hide -->
+    <string name="HiddenContactsScreen__select_contact">Vælg kontakt</string>
+    <!-- Hint in the search field above the list of contacts the user can pick to hide -->
+    <string name="HiddenContactsScreen__search">Søg</string>
+    <!-- Dialog title asking whether to hide a contact. Placeholder is the contact\'s name. -->
+    <string name="HiddenContactsScreen__hide_s">Vil du skjule %1$s?</string>
+    <!-- Dialog body explaining what hiding a contact does -->
+    <string name="HiddenContactsScreen__hide_body">Personen vises ikke i dine kontakter eller søgeresultater. Hvis personen skriver til dig i fremtiden, modtager du en beskedanmodning. Du kan administrere skjulte personer under Indstillinger.</string>
+    <!-- Dialog button that hides a contact -->
+    <string name="HiddenContactsScreen__hide">Skjul</string>
+    <!-- Snackbar shown after hiding a contact. Placeholder is the contact\'s name. -->
+    <string name="HiddenContactsScreen__s_has_been_hidden">%1$s er blevet skjult</string>
     <!-- Dialog title asking whether to unhide a contact. Placeholder is the contact\'s name. -->
     <string name="HiddenContactsScreen__unhide_s">Vis %1$s igen?</string>
     <!-- Dialog body explaining what unhiding a contact does -->
-    <string name="HiddenContactsScreen__unhide_body">Personen vises igen i søgeresultaterne og kan se din profil.</string>
+    <string name="HiddenContactsScreen__this_person_will_appear">Personen vises i dine kontakter og søgeresultater.</string>
     <!-- Dialog button that unhides a contact -->
     <string name="HiddenContactsScreen__unhide">Vis</string>
+    <!-- Snackbar shown after unhiding a contact. Placeholder is the contact\'s name. -->
+    <string name="HiddenContactsScreen__s_has_been_unhidden">%1$s er ikke længere skjult</string>
 
     <!-- AppSettingsScreen -->
     <!-- String alerting user that backup storage limit has been reached -->

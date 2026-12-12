@@ -166,6 +166,7 @@ object RecipientTableCursorUtil {
       badges = parseBadgeList(cursor.requireBlob(RecipientTable.BADGES)),
       needsPniSignature = cursor.requireBoolean(RecipientTable.NEEDS_PNI_SIGNATURE),
       hiddenState = Recipient.HiddenState.deserialize(cursor.requireInt(RecipientTable.HIDDEN)),
+      hiddenAt = cursor.requireLong(RecipientTable.HIDDEN_AT),
       callLinkRoomId = cursor.requireString(RecipientTable.CALL_LINK_ROOM_ID)?.let { CallLinkRoomId.DatabaseSerializer.deserialize(it) },
       phoneNumberSharing = cursor.requireInt(RecipientTable.PHONE_NUMBER_SHARING).let { RecipientTable.PhoneNumberSharingState.fromId(it) },
       nickname = ProfileName.fromParts(cursor.requireString(RecipientTable.NICKNAME_GIVEN_NAME), cursor.requireString(RecipientTable.NICKNAME_FAMILY_NAME)),
@@ -180,7 +181,9 @@ object RecipientTableCursorUtil {
     return RecipientRecord.Capabilities(
       rawBits = capabilities,
       usernameSyncMessages = Recipient.Capability.deserialize(Bitmask.read(capabilities, RecipientTable.Capabilities.USERNAME_SYNC_MESSAGES, RecipientTable.Capabilities.BIT_LENGTH).toInt()),
-      optionalPhoneNumber = Recipient.Capability.deserialize(Bitmask.read(capabilities, RecipientTable.Capabilities.OPTIONAL_PHONE_NUMBER, RecipientTable.Capabilities.BIT_LENGTH).toInt())
+      optionalPhoneNumber = Recipient.Capability.deserialize(Bitmask.read(capabilities, RecipientTable.Capabilities.OPTIONAL_PHONE_NUMBER, RecipientTable.Capabilities.BIT_LENGTH).toInt()),
+      replyPrivately = Recipient.Capability.deserialize(Bitmask.read(capabilities, RecipientTable.Capabilities.REPLY_PRIVATELY, RecipientTable.Capabilities.BIT_LENGTH).toInt()),
+      adminRemoveAndDelete = Recipient.Capability.deserialize(Bitmask.read(capabilities, RecipientTable.Capabilities.ADMIN_REMOVE_AND_DELETE, RecipientTable.Capabilities.BIT_LENGTH).toInt())
     )
   }
 

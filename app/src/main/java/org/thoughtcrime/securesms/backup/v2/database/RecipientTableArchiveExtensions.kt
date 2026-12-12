@@ -22,6 +22,7 @@ import org.thoughtcrime.securesms.database.IdentityTable
 import org.thoughtcrime.securesms.database.RecipientTable
 import org.thoughtcrime.securesms.database.model.databaseprotos.RecipientExtras
 import org.thoughtcrime.securesms.keyvalue.SignalStore
+import org.thoughtcrime.securesms.profiles.ProfileAvatarUrl
 import org.thoughtcrime.securesms.profiles.ProfileName
 
 /**
@@ -40,6 +41,7 @@ fun RecipientTable.getContactsForBackup(selfId: Long): ContactArchiveExporter {
       "${RecipientTable.TABLE_NAME}.${RecipientTable.BLOCKED}",
       "${RecipientTable.TABLE_NAME}.${RecipientTable.BLOCKED_AT}",
       "${RecipientTable.TABLE_NAME}.${RecipientTable.HIDDEN}",
+      "${RecipientTable.TABLE_NAME}.${RecipientTable.HIDDEN_AT}",
       "${RecipientTable.TABLE_NAME}.${RecipientTable.REGISTERED}",
       "${RecipientTable.TABLE_NAME}.${RecipientTable.UNREGISTERED_TIMESTAMP}",
       "${RecipientTable.TABLE_NAME}.${RecipientTable.PROFILE_KEY}",
@@ -129,7 +131,7 @@ fun RecipientTable.restoreSelfFromBackup(accountData: AccountData, selfId: Recip
     put(RecipientTable.PROFILE_GIVEN_NAME, accountData.givenName.nullIfBlank())
     put(RecipientTable.PROFILE_FAMILY_NAME, accountData.familyName.nullIfBlank())
     put(RecipientTable.PROFILE_JOINED_NAME, ProfileName.fromParts(accountData.givenName, accountData.familyName).toString().nullIfBlank())
-    put(RecipientTable.PROFILE_AVATAR, accountData.avatarUrlPath.nullIfBlank())
+    put(RecipientTable.PROFILE_AVATAR, ProfileAvatarUrl.resolve(accountData.avatarUrl, accountData.avatarUrlPath).nullIfBlank())
     put(RecipientTable.REGISTERED, RecipientTable.RegisteredState.REGISTERED.id)
     put(RecipientTable.PROFILE_SHARING, true)
     put(RecipientTable.UNREGISTERED_TIMESTAMP, 0)

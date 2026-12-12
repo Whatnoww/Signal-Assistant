@@ -81,6 +81,7 @@ data class RecipientRecord(
   @get:JvmName("needsPniSignature")
   val needsPniSignature: Boolean,
   val hiddenState: Recipient.HiddenState,
+  val hiddenAt: Long,
   val callLinkRoomId: CallLinkRoomId?,
   val phoneNumberSharing: PhoneNumberSharingState,
   val nickname: ProfileName,
@@ -126,14 +127,18 @@ data class RecipientRecord(
   data class Capabilities(
     val rawBits: Long,
     val usernameSyncMessages: Recipient.Capability,
-    val optionalPhoneNumber: Recipient.Capability
+    val optionalPhoneNumber: Recipient.Capability,
+    val replyPrivately: Recipient.Capability,
+    val adminRemoveAndDelete: Recipient.Capability
   ) {
     companion object {
       @JvmField
       val UNKNOWN = Capabilities(
         rawBits = 0,
         usernameSyncMessages = Recipient.Capability.UNKNOWN,
-        optionalPhoneNumber = Recipient.Capability.UNKNOWN
+        optionalPhoneNumber = Recipient.Capability.UNKNOWN,
+        replyPrivately = Recipient.Capability.UNKNOWN,
+        adminRemoveAndDelete = Recipient.Capability.UNKNOWN
       )
     }
   }

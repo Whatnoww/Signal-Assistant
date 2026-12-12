@@ -494,7 +494,7 @@
     <string name="arrays__images">Εικόνες</string>
     <string name="arrays__audio">Ήχοι</string>
     <string name="arrays__video">Βίντεο</string>
-    <string name="arrays__documents">Αρχεία</string>
+    <string name="arrays__files">Αρχεία</string>
     <string name="preferences__data_and_storage">Δεδομένα και αποθηκευτικός χώρος</string>
     <string name="preferences_chats__when_using_mobile_data">Όταν χρησιμοποιούνται δεδομένα</string>
     <string name="preferences_chats__when_using_wifi">Όταν χρησιμοποιείται WiFi</string>
@@ -515,6 +515,10 @@
     <!-- Category title for the quality of the media to be sent -->
     <string name="DataAndStorageSettingsFragment__sent_media_quality">Ποιότητα απεσταλμένων πολυμέσων</string>
     <string name="DataAndStorageSettingsFragment__sending_high_quality_media_will_use_more_data">Η αποστολή πολυμέσων υψηλής ποιότητας θα καταναλώνει περισσότερα δεδομένα.</string>
+    <!-- Title of a toggle to autodownload large files -->
+    <string name="DataAndStorageSettingsFragment__autodownload_large_files_title">Auto-download large files</string>
+    <!-- Body of a toggle to autodownload large files. Placeholder is the file size like "200 MB" -->
+    <string name="DataAndStorageSettingsFragment__autodownload_large_files_body">Allow auto-downloads for files over %1$s</string>
     <!-- Disclaimer shown under the media auto-download settings. Placeholder is a formatted size like "100 KB". -->
     <string name="DataAndStorageSettingsFragment__voice_messages_and_stickers_under_size_are_always_auto_downloaded">Τα ηχητικά μηνύματα και τα αυτοκόλλητα (κάτω από %1$s) λαμβάνονται πάντα αυτόματα.</string>
     <string name="DataAndStorageSettingsFragment__calls">Κλήσεις</string>
@@ -703,17 +707,33 @@
 
     <!-- HiddenContactsScreen -->
     <!-- Title of the screen listing the contacts the user has hidden -->
-    <string name="HiddenContactsScreen__hidden_contacts">Κρυμμένες επαφές</string>
+    <string name="HiddenContactsScreen__hidden">Κρυμμένες</string>
     <!-- Explanation at the top of the hidden contacts screen -->
-    <string name="HiddenContactsScreen__hidden_contacts_description">Οι κρυμμένες επαφές δεν εμφανίζονται όσο ψάχνεις. Θα λάβεις ένα αίτημα μηνύματος εάν σου στείλουν μήνυμα. Πάτα σε μια επαφή για κατάργηση απόκρυψης.</string>
-    <!-- Shown on the hidden contacts screen when the user hasn\'t hidden anyone -->
-    <string name="HiddenContactsScreen__no_hidden_contacts">Δεν υπάρχουν κρυμμένες επαφές</string>
+    <string name="HiddenContactsScreen__hidden_contacts_wont_show_up">Οι κρυμμένες επαφές δεν θα εμφανίζονται στη λίστα επαφών και στην αναζήτηση. Θα λάβεις ένα αίτημα μηνύματος από τις κρυμμένες επαφές εάν σου στείλουν μήνυμα.</string>
+    <!-- Row at the top of the hidden contacts list that lets the user pick another contact to hide -->
+    <string name="HiddenContactsScreen__add_a_contact">Προσθήκη επαφής</string>
+    <!-- Shown in the middle of the hidden contacts screen when the user hasn\'t hidden anyone -->
+    <string name="HiddenContactsScreen__no_hidden_contacts_title">Δεν υπάρχουν κρυμμένες επαφές</string>
+    <!-- Title of the screen where the user picks a contact to hide -->
+    <string name="HiddenContactsScreen__select_contact">Επιλογή επαφής</string>
+    <!-- Hint in the search field above the list of contacts the user can pick to hide -->
+    <string name="HiddenContactsScreen__search">Αναζήτηση</string>
+    <!-- Dialog title asking whether to hide a contact. Placeholder is the contact\'s name. -->
+    <string name="HiddenContactsScreen__hide_s">Απόκρυψη %1$s;</string>
+    <!-- Dialog body explaining what hiding a contact does -->
+    <string name="HiddenContactsScreen__hide_body">Αυτό το άτομο δεν θα εμφανίζεται στη λίστα επαφών και στην αναζήτηση. Εάν σου στείλει μήνυμα στο μέλλον, θα λάβεις αίτημα μηνύματος. Μπορείς να διαχειριστείς στις ρυθμίσεις τα άτομα που έχεις αποκρύψει.</string>
+    <!-- Dialog button that hides a contact -->
+    <string name="HiddenContactsScreen__hide">Απόκρυψη</string>
+    <!-- Snackbar shown after hiding a contact. Placeholder is the contact\'s name. -->
+    <string name="HiddenContactsScreen__s_has_been_hidden">Έγινε απόκρυψη του χρήστη %1$s</string>
     <!-- Dialog title asking whether to unhide a contact. Placeholder is the contact\'s name. -->
     <string name="HiddenContactsScreen__unhide_s">Κατάργηση απόκρυψης %1$s;</string>
     <!-- Dialog body explaining what unhiding a contact does -->
-    <string name="HiddenContactsScreen__unhide_body">Αυτό το άτομο θα εμφανίζεται ξανά στα αποτελέσματα αναζήτησης και θα μπορεί να δει το προφίλ σου.</string>
+    <string name="HiddenContactsScreen__this_person_will_appear">Αυτό το άτομο θα εμφανίζεται στη λίστα επαφών και στην αναζήτηση.</string>
     <!-- Dialog button that unhides a contact -->
     <string name="HiddenContactsScreen__unhide">Κατάργηση απόκρυψης</string>
+    <!-- Snackbar shown after unhiding a contact. Placeholder is the contact\'s name. -->
+    <string name="HiddenContactsScreen__s_has_been_unhidden">Έγινε κατάργηση απόκρυψης του χρήστη %1$s</string>
 
     <!-- AppSettingsScreen -->
     <!-- String alerting user that backup storage limit has been reached -->

@@ -143,6 +143,7 @@ import org.signal.core.util.ByteLimitInputFilter
 import org.signal.core.util.Debouncer
 import org.signal.core.util.DrawableUtil
 import org.signal.core.util.PendingIntentFlags
+import org.signal.core.util.PlayStoreUtil
 import org.signal.core.util.Result
 import org.signal.core.util.ThreadUtil
 import org.signal.core.util.atMidnight
@@ -394,7 +395,6 @@ import org.thoughtcrime.securesms.util.MessageConstraintsUtil
 import org.thoughtcrime.securesms.util.MessageConstraintsUtil.getEditMessageThresholdHours
 import org.thoughtcrime.securesms.util.MessageConstraintsUtil.isValidEditMessageSend
 import org.thoughtcrime.securesms.util.MessageUtil
-import org.thoughtcrime.securesms.util.PlayStoreUtil
 import org.thoughtcrime.securesms.util.Projection
 import org.thoughtcrime.securesms.util.SignalLocalMetrics
 import org.thoughtcrime.securesms.util.UriUtil
@@ -1391,6 +1391,11 @@ class ConversationFragment :
   }
 
   override fun jumpToMessage(messageRecord: MessageRecord) {
+    if (messageRecord.threadId != viewModel.threadId) {
+      openMessageInItsChat(messageRecord)
+      return
+    }
+
     viewModel
       .moveToMessage(messageRecord)
       .subscribeBy {
@@ -2022,16 +2027,28 @@ class ConversationFragment :
   }
 
   private fun presentTypingIndicator() {
+    var jumpToTypingIndicator = false
+
     typingIndicatorAdapter.registerAdapterDataObserver(object : RecyclerView.AdapterDataObserver() {
       override fun onItemRangeInserted(positionStart: Int, itemCount: Int) {
         if (positionStart == 0 && itemCount == 1 && layoutManager.findFirstCompletelyVisibleItemPosition() == 0) {
-          scrollToPositionDelegate.resetScrollPosition()
+          if (jumpToTypingIndicator) {
+            scrollToBottom()
+          } else {
+            scrollToPositionDelegate.resetScrollPosition()
+          }
         }
       }
     })
 
-    AppDependencies.typingStatusRepository.getTypists(args.threadId).observe(viewLifecycleOwner) {
+    val typists = AppDependencies.typingStatusRepository.getTypists(args.threadId)
+    var isInitialState = typists.value != null
+
+    typists.observe(viewLifecycleOwner) {
       val recipient = viewModel.recipientSnapshot ?: return@observe
+
+      jumpToTypingIndicator = isInitialState
+      isInitialState = false
 
       typingIndicatorAdapter.setState(
         ConversationTypingIndicatorAdapter.State(
@@ -2041,6 +2058,8 @@ class ConversationFragment :
           isReplacedByIncomingMessage = it.isReplacedByIncomingMessage
         )
       )
+
+      jumpToTypingIndicator = false
     }
   }
 
@@ -2688,7 +2707,11 @@ class ConversationFragment :
 
       is ShareOrDraftData.SetQuote -> {
         composeText.setDraftText(data.draftText)
-        handleReplyToMessage(data.quote)
+        if (!RemoteConfig.replyPrivately && getPrivateReplyGroup(data.quote) != null) {
+          Log.w(TAG, "Not restoring a private reply quote draft, reply privately is off.")
+        } else {
+          handleReplyToMessage(data.quote)
+        }
       }
 
       is ShareOrDraftData.StartSendMedia -> {
@@ -2783,6 +2806,11 @@ class ConversationFragment :
       canJumpToPosition = adapter::canJumpToPosition
     )
 
+    adapter.stateRestorationPolicy = if (viewModel.hasAppliedStartPosition) {
+      RecyclerView.Adapter.StateRestorationPolicy.PREVENT_WHEN_EMPTY
+    } else {
+      RecyclerView.Adapter.StateRestorationPolicy.PREVENT
+    }
     adapter.setPagingController(viewModel.pagingController)
 
     recyclerViewColorizer = RecyclerViewColorizer(binding.conversationItemRecycler)
@@ -3244,6 +3272,15 @@ class ConversationFragment :
       )
     }
 
+    if (menuState.shouldShowReplyPrivatelyAction()) {
+      items.add(
+        ActionItem(CoreUiR.drawable.symbol_person_reply_24, resources.getString(R.string.conversation_selection__menu_reply_directly)) {
+          handleReplyPrivately(getSelectedConversationMessage())
+          finishActionMode()
+        }
+      )
+    }
+
     if (menuState.shouldShowEditAction()) {
       items.add(
         ActionItem(CoreUiR.drawable.symbol_edit_24, resources.getString(R.string.conversation_selection__menu_edit)) {
@@ -3557,6 +3594,7 @@ class ConversationFragment :
 
     val (slideDeck, body) = viewModel.getSlideDeckAndBodyForReply(requireContext(), conversationMessage)
     val author = conversationMessage.messageRecord.fromRecipient
+    val quoteGroup = getPrivateReplyGroup(conversationMessage)
 
     val setQuoteAndFocus = {
       inputPanel.setQuote(
@@ -3565,7 +3603,8 @@ class ConversationFragment :
         author,
         body,
         slideDeck,
-        conversationMessage.messageRecord.getRecordQuoteType()
+        conversationMessage.messageRecord.getRecordQuoteType(),
+        quoteGroup
       )
 
       inputPanel.clickOnComposeInput()
@@ -3578,6 +3617,33 @@ class ConversationFragment :
     } else {
       setQuoteAndFocus()
     }
+  }
+
+  private fun handleReplyPrivately(conversationMessage: ConversationMessage) {
+    val author = conversationMessage.messageRecord.fromRecipient
+    if (!author.replyPrivatelyCapability.isSupported) {
+      Toast.makeText(requireContext(), R.string.ConversationFragment_reply_directly_not_supported, Toast.LENGTH_LONG).show()
+      return
+    }
+
+    val authorId = author.id
+    val quoteId = conversationMessage.messageRecord.dateSent
+
+    viewLifecycleOwner.lifecycleScope.launch {
+      val authorThreadId = draftViewModel.saveQuoteDraftInAuthorChat(authorId, quoteId)
+
+      startActivity(ConversationIntents.createBuilderSync(requireActivity(), authorId, authorThreadId).build())
+    }
+  }
+
+  /**
+   * The group a message being quoted came from, when it is being quoted into a 1:1 chat.
+   */
+  private fun getPrivateReplyGroup(conversationMessage: ConversationMessage): Recipient? {
+    val isGroupChat = viewModel.recipientSnapshot?.isGroup == true
+    val isFromAnotherChat = conversationMessage.messageRecord.threadId != viewModel.threadId
+
+    return conversationMessage.threadRecipient.takeIf { !isGroupChat && isFromAnotherChat && it.isGroup }
   }
 
   private fun handleEditMessage(conversationMessage: ConversationMessage) {
@@ -3814,14 +3880,19 @@ class ConversationFragment :
   //region Scroll Handling
 
   private fun moveToStartPosition(meta: ConversationData) {
-    if (meta.getStartPosition() == 0) {
-      layoutManager.scrollToPositionWithOffset(0, 0) {
-        animationsAllowed = true
-        markReadHelper.stopIgnoringViewReveals(MarkReadHelper.getLatestTimestamp(adapter, layoutManager).orNull())
-      }
+    if (viewModel.hasAppliedStartPosition) {
+      layoutManager.awaitPopulatedLayout(::onStartPositionApplied)
+    } else if (meta.getStartPosition() == 0) {
+      layoutManager.scrollToPositionWithOffset(0, 0, ::onStartPositionApplied)
     } else {
       binding.toolbar.viewTreeObserver.addOnGlobalLayoutListener(StartPositionScroller(meta))
     }
+  }
+
+  private fun onStartPositionApplied() {
+    viewModel.hasAppliedStartPosition = true
+    animationsAllowed = true
+    markReadHelper.stopIgnoringViewReveals(MarkReadHelper.getLatestTimestamp(adapter, layoutManager).orNull())
   }
 
   /** Helper to scroll the conversation to the correct position and offset based on toolbar height and the type of position */
@@ -3842,16 +3913,10 @@ class ConversationFragment :
 
       if (!meta.messageRequestData.isMessageRequestAccepted) {
         // Always scroll to the top to show header in MR state
-        layoutManager.scrollToPositionTopAligned(meta.threadSize, toolbarOffset) {
-          animationsAllowed = true
-          markReadHelper.stopIgnoringViewReveals(MarkReadHelper.getLatestTimestamp(adapter, layoutManager).orNull())
-        }
+        layoutManager.scrollToPositionTopAligned(meta.threadSize, toolbarOffset, ::onStartPositionApplied)
       } else if (meta.shouldScrollToFirstUnread()) {
         // Land the divider just below the toolbar.
-        layoutManager.scrollToPositionTopAligned(startPosition, toolbarOffset) {
-          animationsAllowed = true
-          markReadHelper.stopIgnoringViewReveals(MarkReadHelper.getLatestTimestamp(adapter, layoutManager).orNull())
-        }
+        layoutManager.scrollToPositionTopAligned(startPosition, toolbarOffset, ::onStartPositionApplied)
       } else {
         val offset = when {
           startPosition == 0 -> 0
@@ -3859,8 +3924,7 @@ class ConversationFragment :
           else -> binding.conversationItemRecycler.height
         }
         layoutManager.scrollToPositionWithOffset(startPosition, offset) {
-          animationsAllowed = true
-          markReadHelper.stopIgnoringViewReveals(MarkReadHelper.getLatestTimestamp(adapter, layoutManager).orNull())
+          onStartPositionApplied()
           if (meta.shouldJumpToMessage()) {
             binding.conversationItemRecycler.post {
               adapter.pulseAtPosition(startPosition)
@@ -4081,6 +4145,44 @@ class ConversationFragment :
       }
   }
 
+  private fun handleMoveToQuoteInGroup(quoteId: Long, authorId: RecipientId, groupRecipientId: RecipientId) {
+    viewLifecycleOwner.lifecycleScope.launch {
+      val location = viewModel.getQuotedMessageLocationInGroup(groupRecipientId, quoteId, authorId)
+
+      if (location == null) {
+        toast(R.string.ConversationFragment_quoted_message_no_longer_available)
+        return@launch
+      }
+
+      openChatAtPosition(groupRecipientId, location.threadId, location.position)
+    }
+  }
+
+  private fun openMessageInItsChat(messageRecord: MessageRecord) {
+    viewLifecycleOwner.lifecycleScope.launch {
+      val location = viewModel.getMessageLocation(messageRecord)
+
+      if (location == null) {
+        Log.w(TAG, "openMessageInItsChat: message ${messageRecord.id} or its chat no longer exists.")
+        toast(R.string.ConversationFragment_quoted_message_no_longer_available)
+        return@launch
+      }
+
+      openChatAtPosition(location.recipientId, location.threadId, location.position)
+    }
+  }
+
+  private fun openChatAtPosition(recipientId: RecipientId, threadId: Long, position: Int) {
+    val builder = ConversationIntents.createBuilderSync(requireActivity(), recipientId, threadId)
+      .withStartingPosition(position)
+
+    if (args.conversationScreenType.isNormal) {
+      mainNavigationEventSink.onEvent(MainNavigationEvents.GoToDetail(MainDetailRoute.Conversation(builder.toConversationArgs(), isStacked = true)))
+    } else {
+      startActivity(builder.build())
+    }
+  }
+
   //endregion Scroll Handling
 
   // region Conversation Callbacks
@@ -4090,6 +4192,12 @@ class ConversationFragment :
       val quote: Quote? = messageRecord.quote
       if (quote == null) {
         Log.w(TAG, "onQuoteClicked: Received an event but there is no quote.")
+        return
+      }
+
+      if (quote.isGroupMissing) {
+        Log.i(TAG, "onQuoteClicked: Original message and group are missing.")
+        toast(R.string.ConversationFragment_quoted_message_and_group_not_found)
         return
       }
 
@@ -4111,6 +4219,12 @@ class ConversationFragment :
           )
         )
 
+        return
+      }
+
+      val groupRecipientId = quote.groupRecipientId
+      if (groupRecipientId != null) {
+        handleMoveToQuoteInGroup(quote.id, quote.author, groupRecipientId)
         return
       }
 
@@ -4139,6 +4253,11 @@ class ConversationFragment :
     override fun onMoreTextClicked(conversationRecipientId: RecipientId, messageId: Long, isMms: Boolean) {
       context ?: return
       LongMessageFragment.create(messageId, isMms).show(childFragmentManager, null)
+    }
+
+    override fun onFirstLargeAttachmentDownloadStarted() {
+      context ?: return
+      AutoDownloadLargeFileBottomSheet.show(childFragmentManager)
     }
 
     override fun onStickerClicked(stickerSlide: StickerSlide) {
@@ -5155,6 +5274,7 @@ class ConversationFragment :
     fun onActionSelected(action: ReactionAction) {
       when (action) {
         ReactionAction.REPLY -> handleReplyToMessage(conversationMessage)
+        ReactionAction.REPLY_PRIVATELY -> handleReplyPrivately(conversationMessage)
         ReactionAction.EDIT -> handleEditMessage(conversationMessage)
         ReactionAction.FORWARD -> handleForwardMessageParts(conversationMessage.multiselectCollection.toSet())
         ReactionAction.RESEND -> handleResend(conversationMessage)
@@ -5684,7 +5804,12 @@ class ConversationFragment :
     }
 
     override fun onQuoteClicked(quoteId: Long, authorId: RecipientId) {
-      handleMoveToQuotePosition(quoteId = quoteId, authorId = authorId)
+      val groupRecipientId = inputPanel.quote.orNull()?.groupRecipientId
+      if (groupRecipientId != null) {
+        handleMoveToQuoteInGroup(quoteId = quoteId, authorId = authorId, groupRecipientId = groupRecipientId)
+      } else {
+        handleMoveToQuotePosition(quoteId = quoteId, authorId = authorId)
+      }
     }
 
     override fun onEnterEditMode() {

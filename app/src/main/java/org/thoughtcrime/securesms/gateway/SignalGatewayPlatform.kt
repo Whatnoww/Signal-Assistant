@@ -19,6 +19,7 @@ import org.thoughtcrime.securesms.groups.GroupId
 import org.thoughtcrime.securesms.jobs.GatewayWorkJob
 import org.thoughtcrime.securesms.jobs.GitHubAutoReplyJob
 import org.thoughtcrime.securesms.keyvalue.SignalStore
+import org.thoughtcrime.securesms.mms.QuoteMissingState
 import org.thoughtcrime.securesms.mms.QuoteModel
 import org.thoughtcrime.securesms.recipients.Recipient
 
@@ -240,7 +241,7 @@ internal class SignalGatewayPlatform(private val context: Context, private val s
       }
       if (!recipient.isGroup) store.preserveContact(recipient.id.toLong(), timestamp)
       val quote = if (index == 0) quoteId?.let { SignalDatabase.messages.getMessageRecordOrNull(it) }?.let {
-        QuoteModel(it.dateSent, it.fromRecipient.id, it.body, false, null, SignalDatabase.mentions.getMentionsForMessage(it.id), QuoteModel.Type.NORMAL, null)
+        QuoteModel(it.dateSent, it.fromRecipient.id, it.body, QuoteMissingState.None, null, SignalDatabase.mentions.getMentionsForMessage(it.id), QuoteModel.Type.NORMAL, null)
       } else null
       val threadId = SignalDatabase.threads.getOrCreateThreadIdFor(recipient)
       requireNotNull(GitHubAutoReplyJob.sendReply(context, page, recipient, threadId, timestamp = timestamp, quote = quote, audience = audience, messageToEdit = messageToEdit))

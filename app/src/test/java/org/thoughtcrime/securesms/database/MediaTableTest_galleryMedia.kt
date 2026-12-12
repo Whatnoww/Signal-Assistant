@@ -123,17 +123,18 @@ class MediaTableTest_galleryMedia {
   }
 
   @Test
-  fun `given link preview and scheduled messages, when I get gallery media, then their attachments are excluded`() {
+  fun `gallery keeps preview images for individual deletion and excludes scheduled attachments`() {
     val threadId = fixtures.createThread()
     val normalMessage = fixtures.insertMessage(threadId)
     val linkPreviewMessage = fixtures.insertMessage(threadId, linkPreviews = "[]")
     val scheduledMessage = fixtures.insertMessage(threadId, scheduledDate = 1000)
 
     val normal = fixtures.insertAttachment(normalMessage)
-    fixtures.insertAttachment(linkPreviewMessage)
+    val preview = fixtures.insertAttachment(linkPreviewMessage)
     fixtures.insertAttachment(scheduledMessage)
 
-    assertThat(galleryIds(threadId)).containsExactly(normal)
+    assertThat(galleryIds(threadId)).containsExactly(preview, normal)
+    assertThat(SignalDatabase.media.getGalleryMediaCountForThread(threadId)).isEqualTo(2)
   }
 
   @Test
@@ -273,7 +274,7 @@ class MediaTableTest_galleryMedia {
     val audioMessage = fixtures.insertMessage(second)
     val audio = fixtures.insertAttachment(audioMessage, contentType = "audio/aac", dataSize = 10)
     val linkMessage = fixtures.insertMessage(first, linkPreviews = "[]")
-    fixtures.insertAttachment(linkMessage, contentType = "image/jpeg", dataSize = 5)
+    val preview = fixtures.insertAttachment(linkMessage, contentType = "image/jpeg", dataSize = 5)
     val videoMessage = fixtures.insertMessage(second)
     val video = fixtures.insertAttachment(videoMessage, contentType = "video/mp4", dataSize = 20)
     fixtures.insertAttachment(fixtures.insertMessage(second, scheduledDate = 1000), contentType = "image/jpeg", dataSize = 60)
@@ -281,10 +282,10 @@ class MediaTableTest_galleryMedia {
     val media = SignalDatabase.media
     val allThreads = MediaTable.ALL_THREADS.toLong()
 
-    assertThat(media.getGalleryMediaForThread(first, Sorting.Newest).readIds()).containsExactly(offloaded, image)
-    assertThat(media.getGalleryMediaForThread(allThreads, Sorting.Newest).readIds()).containsExactly(video, image)
-    assertThat(media.getGalleryMediaForThread(allThreads, Sorting.Oldest).readIds()).containsExactly(image, video)
-    assertThat(media.getGalleryMediaForThread(allThreads, Sorting.Largest).readIds()).containsExactly(image, video)
+    assertThat(media.getGalleryMediaForThread(first, Sorting.Newest).readIds()).containsExactly(preview, offloaded, image)
+    assertThat(media.getGalleryMediaForThread(allThreads, Sorting.Newest).readIds()).containsExactly(video, preview, image)
+    assertThat(media.getGalleryMediaForThread(allThreads, Sorting.Oldest).readIds()).containsExactly(image, preview, video)
+    assertThat(media.getGalleryMediaForThread(allThreads, Sorting.Largest).readIds()).containsExactly(image, video, preview)
     assertThat(media.getGalleryMediaForThread(allThreads, Sorting.Largest, limit = 1, offset = 1).readIds()).containsExactly(video)
 
     for (sorting in Sorting.entries) {

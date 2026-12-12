@@ -494,7 +494,7 @@
     <string name="arrays__images">Imaxes</string>
     <string name="arrays__audio">Audio</string>
     <string name="arrays__video">Vídeo</string>
-    <string name="arrays__documents">Documentos</string>
+    <string name="arrays__files">Ficheiros</string>
     <string name="preferences__data_and_storage">Datos e almacenamento</string>
     <string name="preferences_chats__when_using_mobile_data">Usando datos móbiles</string>
     <string name="preferences_chats__when_using_wifi">Usando conexión wifi</string>
@@ -515,6 +515,10 @@
     <!-- Category title for the quality of the media to be sent -->
     <string name="DataAndStorageSettingsFragment__sent_media_quality">Calidade dos envíos</string>
     <string name="DataAndStorageSettingsFragment__sending_high_quality_media_will_use_more_data">Ao enviar arquivos multimedia con alta calidade usarás máis datos.</string>
+    <!-- Title of a toggle to autodownload large files -->
+    <string name="DataAndStorageSettingsFragment__autodownload_large_files_title">Auto-download large files</string>
+    <!-- Body of a toggle to autodownload large files. Placeholder is the file size like "200 MB" -->
+    <string name="DataAndStorageSettingsFragment__autodownload_large_files_body">Allow auto-downloads for files over %1$s</string>
     <!-- Disclaimer shown under the media auto-download settings. Placeholder is a formatted size like "100 KB". -->
     <string name="DataAndStorageSettingsFragment__voice_messages_and_stickers_under_size_are_always_auto_downloaded">As mensaxes de voz e os stickers (de menos de %1$s) sempre se descargan automaticamente.</string>
     <string name="DataAndStorageSettingsFragment__calls">Chamadas</string>
@@ -703,17 +707,33 @@
 
     <!-- HiddenContactsScreen -->
     <!-- Title of the screen listing the contacts the user has hidden -->
-    <string name="HiddenContactsScreen__hidden_contacts">Contactos ocultos</string>
+    <string name="HiddenContactsScreen__hidden">Oculto</string>
     <!-- Explanation at the top of the hidden contacts screen -->
-    <string name="HiddenContactsScreen__hidden_contacts_description">Os contactos ocultos non aparecerán nos resultados das buscas. Recibirás unha solicitude de mensaxe se che envía unha mensaxe. Preme nun contacto para volver amosalo.</string>
-    <!-- Shown on the hidden contacts screen when the user hasn\'t hidden anyone -->
-    <string name="HiddenContactsScreen__no_hidden_contacts">Non hai contactos ocultos</string>
+    <string name="HiddenContactsScreen__hidden_contacts_wont_show_up">Os contactos ocultos non aparecerán na túa listaxe de contactos nin nos resultados de busca. Recibirás unha solicitude de mensaxe dos contactos ocultos se che envían unha mensaxe.</string>
+    <!-- Row at the top of the hidden contacts list that lets the user pick another contact to hide -->
+    <string name="HiddenContactsScreen__add_a_contact">Engadir un contacto</string>
+    <!-- Shown in the middle of the hidden contacts screen when the user hasn\'t hidden anyone -->
+    <string name="HiddenContactsScreen__no_hidden_contacts_title">Non hai contactos ocultos</string>
+    <!-- Title of the screen where the user picks a contact to hide -->
+    <string name="HiddenContactsScreen__select_contact">Seleccionar contacto</string>
+    <!-- Hint in the search field above the list of contacts the user can pick to hide -->
+    <string name="HiddenContactsScreen__search">Buscar</string>
+    <!-- Dialog title asking whether to hide a contact. Placeholder is the contact\'s name. -->
+    <string name="HiddenContactsScreen__hide_s">Ocultar a %1$s?</string>
+    <!-- Dialog body explaining what hiding a contact does -->
+    <string name="HiddenContactsScreen__hide_body">Esta persoa xa non aparecerá na túa listaxe de contactos nin nos resultados de busca. Se che envía unha mensaxe, só recibirás a solicitude de mensaxe. Podes xestionar as persoas que ocultaches na configuración.</string>
+    <!-- Dialog button that hides a contact -->
+    <string name="HiddenContactsScreen__hide">Ocultar</string>
+    <!-- Snackbar shown after hiding a contact. Placeholder is the contact\'s name. -->
+    <string name="HiddenContactsScreen__s_has_been_hidden">Xa non se mostrará a %1$s</string>
     <!-- Dialog title asking whether to unhide a contact. Placeholder is the contact\'s name. -->
     <string name="HiddenContactsScreen__unhide_s">Volver amosar a %1$s?</string>
     <!-- Dialog body explaining what unhiding a contact does -->
-    <string name="HiddenContactsScreen__unhide_body">Esta persoa aparecerá nos resultados das buscas e poderá ver o teu perfil.</string>
+    <string name="HiddenContactsScreen__this_person_will_appear">Esta persoa aparecerá na túa listaxe de contactos e nos resultados de busca.</string>
     <!-- Dialog button that unhides a contact -->
     <string name="HiddenContactsScreen__unhide">Volver amosar</string>
+    <!-- Snackbar shown after unhiding a contact. Placeholder is the contact\'s name. -->
+    <string name="HiddenContactsScreen__s_has_been_unhidden">%1$s volve estar visible</string>
 
     <!-- AppSettingsScreen -->
     <!-- String alerting user that backup storage limit has been reached -->

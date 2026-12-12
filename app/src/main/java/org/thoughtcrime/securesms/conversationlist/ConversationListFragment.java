@@ -47,6 +47,8 @@ import androidx.compose.ui.platform.ComposeView;
 import androidx.coordinatorlayout.widget.CoordinatorLayout;
 import androidx.core.content.ContextCompat;
 import androidx.core.view.ViewCompat;
+import androidx.lifecycle.DefaultLifecycleObserver;
+import androidx.lifecycle.LifecycleOwner;
 import androidx.lifecycle.ViewModelProvider;
 import androidx.recyclerview.widget.DefaultItemAnimator;
 import androidx.recyclerview.widget.ItemTouchHelper;
@@ -215,7 +217,7 @@ public class ConversationListFragment extends MainFragment implements Conversati
   private View                                   coordinator;
   private RecyclerView                           chatFolderList;
   private RecyclerView                           list;
-  private View                                   searchLoading;
+  private Stub<View>                             searchLoading;
   private boolean                                searchInProgress;
   private Stub<ComposeView>                      bannerView;
   private ConversationListFilterPullView         pullView;
@@ -325,7 +327,7 @@ public class ConversationListFragment extends MainFragment implements Conversati
 
     chatFolderList          = view.findViewById(R.id.chat_folder_list);
     list                    = view.findViewById(R.id.list);
-    searchLoading           = view.findViewById(R.id.search_loading);
+    searchLoading           = new Stub<>(view.findViewById(R.id.search_loading));
     bottomActionBar         = view.findViewById(R.id.conversation_list_bottom_action_bar);
     bannerView              = new Stub<>(view.findViewById(R.id.banner_compose_view));
     voiceNotePlayerViewStub = new Stub<>(view.findViewById(R.id.voice_note_player));
@@ -537,7 +539,7 @@ public class ConversationListFragment extends MainFragment implements Conversati
     searchAdapter  = null;
 
     if (searchLoading != null) {
-      searchLoading.removeCallbacks(showSearchLoadingRunnable);
+      requireView().removeCallbacks(showSearchLoadingRunnable);
       searchLoading = null;
     }
 
@@ -972,11 +974,11 @@ public class ConversationListFragment extends MainFragment implements Conversati
     }
 
     boolean shouldShow = searchInProgress && activeAdapter == searchAdapter;
-    searchLoading.removeCallbacks(showSearchLoadingRunnable);
+    requireView().removeCallbacks(showSearchLoadingRunnable);
 
     if (shouldShow) {
-      if (searchLoading.getVisibility() != View.VISIBLE) {
-        searchLoading.postDelayed(showSearchLoadingRunnable, SEARCH_LOADING_SHOW_DELAY_MS);
+      if (!searchLoading.isVisible()) {
+        requireView().postDelayed(showSearchLoadingRunnable, SEARCH_LOADING_SHOW_DELAY_MS);
       }
     } else {
       searchLoading.setVisibility(View.GONE);
@@ -1001,6 +1003,7 @@ public class ConversationListFragment extends MainFragment implements Conversati
     Class<? extends ConversationListViewModel> viewModelClass = isArchived() ? ConversationListViewModel.ArchivedConversationListViewModel.class : ConversationListViewModel.UnarchivedConversationListViewModel.class;
     viewModel = new ViewModelProvider(requireActivity(), new ConversationListViewModel.Factory(isArchived())).get(viewModelClass);
 
+    submitLoadedConversationsOnStart();
     RxExtensions.subscribeWhileStarted(viewModel.getConversationsState(), getViewLifecycleOwner(), this::onConversationListChanged);
     RxExtensions.subscribeWhileStarted(viewModel.getHasNoConversations(), getViewLifecycleOwner(), this::updateEmptyState);
     lifecycleDisposable.add(viewModel.getWebSocketState().subscribe(pipeState -> requireCallback().updateProxyStatus(pipeState)));
@@ -1057,6 +1060,22 @@ public class ConversationListFragment extends MainFragment implements Conversati
       CachedInflater.from(context).cacheUntilLimit(R.layout.cursor_adapter_header_footer_view, parent, 2);
       CachedInflater.from(context).cacheUntilLimit(R.layout.v2_conversation_fragment, parent, 1);
     }
+  }
+
+  /**
+   * The subscription delivers through a main thread message, which cannot run until the frame that started this view
+   * has finished. Submitting an already loaded list directly lets that same frame draw it.
+   */
+  private void submitLoadedConversationsOnStart() {
+    getViewLifecycleOwner().getLifecycle().addObserver(new DefaultLifecycleObserver() {
+      @Override
+      public void onStart(@NonNull LifecycleOwner owner) {
+        List<Conversation> loaded = viewModel.getCurrentConversations();
+        if (!loaded.isEmpty()) {
+          onConversationListChanged(loaded);
+        }
+      }
+    });
   }
 
   private void onConversationListChanged(@NonNull List<Conversation> conversations) {

@@ -16,6 +16,12 @@ import org.signal.libsignal.protocol.IdentityKey
 import org.signal.libsignal.protocol.InvalidKeyException
 import org.signal.libsignal.zkgroup.profiles.ExpiringProfileKeyCredential
 import org.signal.libsignal.zkgroup.profiles.ProfileKey
+import org.signal.network.api.ProfileRepository
+import org.signal.network.api.ProfileRepository.IdProfilePair
+import org.signal.network.api.ProfileRepository.ProfileFetchRequest
+import org.signal.network.api.ProfileRepository.ProfileFetchResult
+import org.signal.network.api.ProfileRepository.SignalServiceProfileWithCredential
+import org.signal.remoteconfig.RemoteConfig
 import org.thoughtcrime.securesms.badges.Badges
 import org.thoughtcrime.securesms.crypto.ProfileKeyUtil
 import org.thoughtcrime.securesms.crypto.SealedSenderAccessUtil
@@ -35,6 +41,7 @@ import org.thoughtcrime.securesms.jobmanager.impl.NetworkConstraint
 import org.thoughtcrime.securesms.keyvalue.SignalStore
 import org.thoughtcrime.securesms.net.SignalNetwork
 import org.thoughtcrime.securesms.notifications.v2.ConversationId.Companion.forConversation
+import org.thoughtcrime.securesms.profiles.ProfileAvatarUrl
 import org.thoughtcrime.securesms.profiles.ProfileName
 import org.thoughtcrime.securesms.recipients.Recipient
 import org.thoughtcrime.securesms.recipients.RecipientCreator
@@ -44,11 +51,6 @@ import org.thoughtcrime.securesms.transport.RetryLaterException
 import org.thoughtcrime.securesms.util.IdentityUtil
 import org.thoughtcrime.securesms.util.ProfileUtil
 import org.whispersystems.signalservice.api.crypto.ProfileCipher
-import org.whispersystems.signalservice.api.profiles.ProfileRepository
-import org.whispersystems.signalservice.api.profiles.ProfileRepository.IdProfilePair
-import org.whispersystems.signalservice.api.profiles.ProfileRepository.ProfileFetchRequest
-import org.whispersystems.signalservice.api.profiles.ProfileRepository.ProfileFetchResult
-import org.whispersystems.signalservice.api.profiles.ProfileRepository.SignalServiceProfileWithCredential
 import org.whispersystems.signalservice.api.profiles.SignalServiceProfile
 import java.io.IOException
 import java.util.concurrent.TimeUnit
@@ -66,7 +68,7 @@ class RetrieveProfileJob private constructor(parameters: Parameters, private val
       .addConstraint(DataRestoreConstraint.KEY)
       .apply {
         if (recipientIds.size < 5) {
-          setQueue(recipientIds.map { it.toLong() }.sorted().joinToString(separator = "_", prefix = QUEUE_PREFIX))
+          setQueue(buildQueueName(recipientIds))
           setMaxInstancesForQueue(2)
         }
       }
@@ -244,7 +246,7 @@ class RetrieveProfileJob private constructor(parameters: Parameters, private val
 
   @Throws(InvalidCiphertextException::class, IOException::class)
   private fun isUpdated(localRecipientRecord: RecipientRecord, remoteProfile: SignalServiceProfile, remoteExpiringProfileKeyCredential: ExpiringProfileKeyCredential?): Boolean {
-    if (localRecipientRecord.signalProfileAvatar != remoteProfile.avatar) {
+    if (localRecipientRecord.signalProfileAvatar != ProfileAvatarUrl.fromPath(remoteProfile.avatar)) {
       return true
     }
 
@@ -346,8 +348,9 @@ class RetrieveProfileJob private constructor(parameters: Parameters, private val
       SignalDatabase.recipients.applyProfileUpdate(recipient.id, update)
     }
 
-    if (recipient.profileKey != null && profile.avatar != recipient.profileAvatar) {
-      avatarJobs += RetrieveProfileAvatarJob(recipient, profile.avatar)
+    val avatarUrl = ProfileAvatarUrl.fromPath(profile.avatar)
+    if (recipient.profileKey != null && avatarUrl != recipient.profileAvatar) {
+      avatarJobs += RetrieveProfileAvatarJob(recipient, avatarUrl)
     }
   }
 
@@ -577,8 +580,24 @@ class RetrieveProfileJob private constructor(parameters: Parameters, private val
     private const val KEY_SYNC_CONFIRMED_IDENTITY_KEY = "sync_confirmed_identity_key"
     private const val QUEUE_PREFIX = "RetrieveProfileJob_"
 
-    private val PROFILE_FETCH_DEBOUNCE_TIME = 5.minutes
-    private val UNREGISTERED_PROFILE_FETCH_DEBOUNCE_TIME = 6.hours
+    internal val PROFILE_FETCH_DEBOUNCE_TIME = 5.minutes
+    internal val UNREGISTERED_PROFILE_FETCH_DEBOUNCE_TIME = 6.hours
+
+    internal fun buildQueueName(recipientIds: Set<RecipientId>): String {
+      return recipientIds.map { it.toLong() }.sorted().joinToString(separator = "_", prefix = QUEUE_PREFIX)
+    }
+
+    private fun create(recipientIds: Set<RecipientId>, mode: RetrieveProfileJobV2.Mode): Job {
+      return if (RemoteConfig.profilesV2) {
+        RetrieveProfileJobV2(recipientIds, mode)
+      } else {
+        RetrieveProfileJob(
+          recipientIds = recipientIds,
+          skipDebounce = mode != RetrieveProfileJobV2.Mode.DEBOUNCED,
+          syncConfirmedIdentityKey = mode == RetrieveProfileJobV2.Mode.FORCE_FULL_REFRESH
+        )
+      }
+    }
 
     /**
      * Submits the necessary job to refresh the profile of the requested recipient. Works for any
@@ -633,7 +652,7 @@ class RetrieveProfileJob private constructor(parameters: Parameters, private val
           add(RefreshOwnProfileJob())
         }
         if (combined.isNotEmpty()) {
-          add(RetrieveProfileJob(combined, skipDebounce))
+          add(create(combined, if (skipDebounce) RetrieveProfileJobV2.Mode.SKIP_DEBOUNCE else RetrieveProfileJobV2.Mode.DEBOUNCED))
         }
       }
     }
@@ -644,7 +663,7 @@ class RetrieveProfileJob private constructor(parameters: Parameters, private val
      */
     @WorkerThread
     fun enqueueToResolveIdentityKeyConflict(recipientId: RecipientId) {
-      AppDependencies.jobManager.add(RetrieveProfileJob(setOf(recipientId), skipDebounce = true, syncConfirmedIdentityKey = true))
+      AppDependencies.jobManager.add(create(setOf(recipientId), RetrieveProfileJobV2.Mode.FORCE_FULL_REFRESH))
     }
 
     /**

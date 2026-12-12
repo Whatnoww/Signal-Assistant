@@ -168,7 +168,12 @@ open class MessageContentProcessor(private val context: Context) {
         }
 
         if (content.typingMessage!!.groupId != null) {
-          val groupId: GroupId = GroupId.push(content.typingMessage!!.groupId!!)
+          val groupId: GroupId? = GroupId.pushOrNull(content.typingMessage!!.groupId!!.toByteArray())
+          if (groupId == null) {
+            Log.w(TAG, "Ignoring typing indicator with an invalid group ID.")
+            return true
+          }
+
           val groupRecipient = Recipient.externalPossiblyMigratedGroup(groupId)
           return if (groupRecipient.isBlocked || !groupRecipient.isActiveGroup) {
             true
@@ -252,7 +257,7 @@ open class MessageContentProcessor(private val context: Context) {
       receivedTime: Long? = null
     ): Gv2PreProcessResult {
       val preUpdateGroupRecord = batchCache?.groupRecordCache[groupId] ?: SignalDatabase.groups.getGroup(groupId)
-      val groupUpdateResult = updateGv2GroupFromServerOrP2PChange(context, timestamp, groupV2, preUpdateGroupRecord, groupSecretParams, TriggeringMessage(serverGuid, receivedTime, sentBySelf = senderRecipient.isSelf))
+      val groupUpdateResult = updateGv2GroupFromServerOrP2PChange(context, timestamp, groupV2, preUpdateGroupRecord, groupSecretParams, TriggeringMessage(serverGuid, receivedTime, sentBySelf = senderRecipient.isSelf, sender = metadata.sourceServiceId, deleteData = groupV2.deleteData))
       if (groupUpdateResult == null) {
         log(timestamp, "Ignoring GV2 message for group we are not currently in $groupId")
         return Gv2PreProcessResult.IGNORE

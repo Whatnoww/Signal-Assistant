@@ -69,7 +69,14 @@ class RecipientBottomSheetDialogFragment : FixedRoundedCornerBottomSheetDialogFr
 
     @JvmStatic
     fun show(fragmentManager: FragmentManager, recipientId: RecipientId, groupId: GroupId?) {
-      val recipient = Recipient.resolved(recipientId)
+      show(fragmentManager, Recipient.resolved(recipientId), groupId)
+    }
+
+    /**
+     * For callers that have already looked [recipient] up, so that showing the sheet does not have to.
+     */
+    fun show(fragmentManager: FragmentManager, recipient: Recipient, groupId: GroupId?) {
+      val recipientId = recipient.id
       if (recipient.isSelf) {
         AboutSheet.create(recipient, groupId as? GroupId.V2)
           .show(fragmentManager, BottomSheetUtil.STANDARD_BOTTOM_SHEET_FRAGMENT_TAG)
@@ -324,7 +331,7 @@ class RecipientBottomSheetDialogFragment : FixedRoundedCornerBottomSheetDialogFr
       removeFromGroupButton.visible = adminStatus.isCanRemove
 
       if (adminStatus.isCanRemove) {
-        removeFromGroupButton.setOnClickListener { viewModel.onRemoveFromGroupClicked(requireActivity(), adminStatus.isLinkActive) { this.dismiss() } }
+        removeFromGroupButton.setOnClickListener { viewModel.onRemoveFromGroupClicked(requireActivity(), viewLifecycleOwner.lifecycle, adminStatus) { this.dismiss() } }
       }
     }
 

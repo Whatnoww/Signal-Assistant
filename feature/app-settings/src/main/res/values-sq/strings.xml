@@ -494,7 +494,7 @@
     <string name="arrays__images">Figura</string>
     <string name="arrays__audio">Audio</string>
     <string name="arrays__video">Video</string>
-    <string name="arrays__documents">Dokumente</string>
+    <string name="arrays__files">Kartela</string>
     <string name="preferences__data_and_storage">Të dhëna dhe depozitim</string>
     <string name="preferences_chats__when_using_mobile_data">Kur përdoret rrjet celular</string>
     <string name="preferences_chats__when_using_wifi">Kur përdoret Wi-Fi</string>
@@ -515,6 +515,10 @@
     <!-- Category title for the quality of the media to be sent -->
     <string name="DataAndStorageSettingsFragment__sent_media_quality">Cilësi medie të dërguar</string>
     <string name="DataAndStorageSettingsFragment__sending_high_quality_media_will_use_more_data">Dërgimi i medias në cilësi të lartë do të përdorë më tepër të dhëna.</string>
+    <!-- Title of a toggle to autodownload large files -->
+    <string name="DataAndStorageSettingsFragment__autodownload_large_files_title">Auto-download large files</string>
+    <!-- Body of a toggle to autodownload large files. Placeholder is the file size like "200 MB" -->
+    <string name="DataAndStorageSettingsFragment__autodownload_large_files_body">Allow auto-downloads for files over %1$s</string>
     <!-- Disclaimer shown under the media auto-download settings. Placeholder is a formatted size like "100 KB". -->
     <string name="DataAndStorageSettingsFragment__voice_messages_and_stickers_under_size_are_always_auto_downloaded">Mesazhet zanore dhe ngjitëset (nën %1$s) shkarkohen gjithmonë automatikisht.</string>
     <string name="DataAndStorageSettingsFragment__calls">Thirrje</string>
@@ -703,17 +707,33 @@
 
     <!-- HiddenContactsScreen -->
     <!-- Title of the screen listing the contacts the user has hidden -->
-    <string name="HiddenContactsScreen__hidden_contacts">Kontaktet e fshehura</string>
+    <string name="HiddenContactsScreen__hidden">Të fshehura</string>
     <!-- Explanation at the top of the hidden contacts screen -->
-    <string name="HiddenContactsScreen__hidden_contacts_description">Kontaktet e fshehura nuk shfaqen te rezultatet e kërkimit. Do të marrësh një kërkesë për mesazh nëse të dërgojnë mesazh. Prek një kontakt për ta zbuluar.</string>
-    <!-- Shown on the hidden contacts screen when the user hasn\'t hidden anyone -->
-    <string name="HiddenContactsScreen__no_hidden_contacts">Nuk ka kontakte të fshehura</string>
+    <string name="HiddenContactsScreen__hidden_contacts_wont_show_up">Kontaktet e fshehura nuk do të shfaqen në listën e kontakteve ose në rezultatet e kërkimit. Nëse të shkruajnë kontaktet e fshehura, do të të vijë kërkesa për mesazh prej tyre.</string>
+    <!-- Row at the top of the hidden contacts list that lets the user pick another contact to hide -->
+    <string name="HiddenContactsScreen__add_a_contact">Shto kontakt</string>
+    <!-- Shown in the middle of the hidden contacts screen when the user hasn\'t hidden anyone -->
+    <string name="HiddenContactsScreen__no_hidden_contacts_title">Nuk ka kontakte të fshehura</string>
+    <!-- Title of the screen where the user picks a contact to hide -->
+    <string name="HiddenContactsScreen__select_contact">Përzgjidh kontaktin</string>
+    <!-- Hint in the search field above the list of contacts the user can pick to hide -->
+    <string name="HiddenContactsScreen__search">Kërko</string>
+    <!-- Dialog title asking whether to hide a contact. Placeholder is the contact\'s name. -->
+    <string name="HiddenContactsScreen__hide_s">Të fshihet%1$s?</string>
+    <!-- Dialog body explaining what hiding a contact does -->
+    <string name="HiddenContactsScreen__hide_body">Ky person nuk do të shfaqet në listën e kontakteve apo në rezultatet e kërkimit. Nëse të dërgon mesazh në të ardhmen, do të marrësh një kërkesë për mesazh. Mund t\'i menaxhosh personat që ke fshehur te parametrat.</string>
+    <!-- Dialog button that hides a contact -->
+    <string name="HiddenContactsScreen__hide">Fshihe</string>
+    <!-- Snackbar shown after hiding a contact. Placeholder is the contact\'s name. -->
+    <string name="HiddenContactsScreen__s_has_been_hidden">%1$s u fsheh</string>
     <!-- Dialog title asking whether to unhide a contact. Placeholder is the contact\'s name. -->
     <string name="HiddenContactsScreen__unhide_s">Të zbulohet %1$s?</string>
     <!-- Dialog body explaining what unhiding a contact does -->
-    <string name="HiddenContactsScreen__unhide_body">Ky person do të shfaqet përsëri te rezultatet e kërkimit dhe do të mund të shohë profilin.</string>
+    <string name="HiddenContactsScreen__this_person_will_appear">Ky person do të shfaqet në listën e kontakteve dhe në rezultatet e kërkimit.</string>
     <!-- Dialog button that unhides a contact -->
     <string name="HiddenContactsScreen__unhide">Zbulo</string>
+    <!-- Snackbar shown after unhiding a contact. Placeholder is the contact\'s name. -->
+    <string name="HiddenContactsScreen__s_has_been_unhidden">%1$s u shfaq</string>
 
     <!-- AppSettingsScreen -->
     <!-- String alerting user that backup storage limit has been reached -->

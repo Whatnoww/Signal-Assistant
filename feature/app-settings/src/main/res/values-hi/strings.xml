@@ -494,7 +494,7 @@
     <string name="arrays__images">इमेज</string>
     <string name="arrays__audio">ऑडियो</string>
     <string name="arrays__video">वीडियो</string>
-    <string name="arrays__documents">डॉक्यूमेंट</string>
+    <string name="arrays__files">फ़ाइल</string>
     <string name="preferences__data_and_storage">डेटा और स्टोरेज</string>
     <string name="preferences_chats__when_using_mobile_data">मोबाइल डेटा इस्तेमाल करने पर</string>
     <string name="preferences_chats__when_using_wifi">वाई-फ़ाई इस्तेमाल करने पर</string>
@@ -515,6 +515,10 @@
     <!-- Category title for the quality of the media to be sent -->
     <string name="DataAndStorageSettingsFragment__sent_media_quality">भेजे गए मीडिया की क्वालिटी</string>
     <string name="DataAndStorageSettingsFragment__sending_high_quality_media_will_use_more_data">हाई क्वालिटी मीडिया भेजने में ज़्यादा डेटा लगेगा।</string>
+    <!-- Title of a toggle to autodownload large files -->
+    <string name="DataAndStorageSettingsFragment__autodownload_large_files_title">Auto-download large files</string>
+    <!-- Body of a toggle to autodownload large files. Placeholder is the file size like "200 MB" -->
+    <string name="DataAndStorageSettingsFragment__autodownload_large_files_body">Allow auto-downloads for files over %1$s</string>
     <!-- Disclaimer shown under the media auto-download settings. Placeholder is a formatted size like "100 KB". -->
     <string name="DataAndStorageSettingsFragment__voice_messages_and_stickers_under_size_are_always_auto_downloaded">वॉइस मैसेज और स्टिकर (%1$s से कम) हमेशा अपने-आप डाउनलोड हो जाते हैं।</string>
     <string name="DataAndStorageSettingsFragment__calls">कॉल</string>
@@ -703,17 +707,33 @@
 
     <!-- HiddenContactsScreen -->
     <!-- Title of the screen listing the contacts the user has hidden -->
-    <string name="HiddenContactsScreen__hidden_contacts">हाइड किए हुए कॉन्टैक्ट</string>
+    <string name="HiddenContactsScreen__hidden">हाइड किए हुए</string>
     <!-- Explanation at the top of the hidden contacts screen -->
-    <string name="HiddenContactsScreen__hidden_contacts_description">सर्च करने पर \'हाइड किए हुए कॉन्टैक्ट\' नहीं दिखाई देते। अगर यह व्यक्ति आपको कोई मैसेज करता है, तो पहले आपको मैसेज का अनुरोध मिलेगा। किसी कॉन्टैक्ट को अनहाइड करने के लिए उस पर टैप करें।</string>
-    <!-- Shown on the hidden contacts screen when the user hasn\'t hidden anyone -->
-    <string name="HiddenContactsScreen__no_hidden_contacts">हाइड किया हुआ कोई कॉन्टैक्ट नहीं है</string>
+    <string name="HiddenContactsScreen__hidden_contacts_wont_show_up">छिपे हुए कॉन्टैक्ट आपकी कॉन्टैक्ट लिस्ट या सर्च में नहीं दिखाई देंगे। अगर हाइड किए हुए कॉन्टैक्ट आपको मैसेज करते हैं, तो पहले आपको मैसेज का अनुरोध मिलेगा।</string>
+    <!-- Row at the top of the hidden contacts list that lets the user pick another contact to hide -->
+    <string name="HiddenContactsScreen__add_a_contact">कॉन्टैक्ट जोड़ें</string>
+    <!-- Shown in the middle of the hidden contacts screen when the user hasn\'t hidden anyone -->
+    <string name="HiddenContactsScreen__no_hidden_contacts_title">हाइड किया हुआ कोई कॉन्टैक्ट नहीं है</string>
+    <!-- Title of the screen where the user picks a contact to hide -->
+    <string name="HiddenContactsScreen__select_contact">कॉन्टैक्ट चुनें</string>
+    <!-- Hint in the search field above the list of contacts the user can pick to hide -->
+    <string name="HiddenContactsScreen__search">खोजें</string>
+    <!-- Dialog title asking whether to hide a contact. Placeholder is the contact\'s name. -->
+    <string name="HiddenContactsScreen__hide_s">%1$s को हाइड करना है?</string>
+    <!-- Dialog body explaining what hiding a contact does -->
+    <string name="HiddenContactsScreen__hide_body">यह व्यक्ति आपकी कॉन्टैक्ट लिस्ट और सर्च में नहीं दिखाई देगा। अगर आने वाले दिनों में यह व्यक्ति आपको मैसेज भेजता है, तो आपको पहले मैसेज का अनुरोध मिलेगा। आपने सेटिंग में जिन लोगों को हाइड किया है, उन्हें आसानी से मैनेज किया जा सकता है।</string>
+    <!-- Dialog button that hides a contact -->
+    <string name="HiddenContactsScreen__hide">छिपाएं</string>
+    <!-- Snackbar shown after hiding a contact. Placeholder is the contact\'s name. -->
+    <string name="HiddenContactsScreen__s_has_been_hidden">%1$s को हाइड कर दिया गया है</string>
     <!-- Dialog title asking whether to unhide a contact. Placeholder is the contact\'s name. -->
     <string name="HiddenContactsScreen__unhide_s">%1$s को अनहाइड करना है?</string>
     <!-- Dialog body explaining what unhiding a contact does -->
-    <string name="HiddenContactsScreen__unhide_body">यह व्यक्ति फिर सर्च करने पर दिखाई देगा और आपकी प्रोफ़ाइल देख पाएगा।</string>
+    <string name="HiddenContactsScreen__this_person_will_appear">यह व्यक्ति आपकी कॉन्टैक्ट लिस्ट और सर्च में दिखाई देगा।</string>
     <!-- Dialog button that unhides a contact -->
     <string name="HiddenContactsScreen__unhide">अनहाइड करें</string>
+    <!-- Snackbar shown after unhiding a contact. Placeholder is the contact\'s name. -->
+    <string name="HiddenContactsScreen__s_has_been_unhidden">%1$s को अनहाइड कर दिया गया है</string>
 
     <!-- AppSettingsScreen -->
     <!-- String alerting user that backup storage limit has been reached -->

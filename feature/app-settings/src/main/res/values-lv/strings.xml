@@ -495,7 +495,7 @@
     <string name="arrays__images">Attēli</string>
     <string name="arrays__audio">Audio</string>
     <string name="arrays__video">Video</string>
-    <string name="arrays__documents">Dokumenti</string>
+    <string name="arrays__files">Faili</string>
     <string name="preferences__data_and_storage">Dati un krātuve</string>
     <string name="preferences_chats__when_using_mobile_data">Izmantojot mobilos datus</string>
     <string name="preferences_chats__when_using_wifi">Izmantojot Wi-Fi</string>
@@ -516,6 +516,10 @@
     <!-- Category title for the quality of the media to be sent -->
     <string name="DataAndStorageSettingsFragment__sent_media_quality">Nosūtītās multivides kvalitāte</string>
     <string name="DataAndStorageSettingsFragment__sending_high_quality_media_will_use_more_data">Sūtot augstas kvalitātes multivides saturu, tiks izmantots vairāk datu.</string>
+    <!-- Title of a toggle to autodownload large files -->
+    <string name="DataAndStorageSettingsFragment__autodownload_large_files_title">Auto-download large files</string>
+    <!-- Body of a toggle to autodownload large files. Placeholder is the file size like "200 MB" -->
+    <string name="DataAndStorageSettingsFragment__autodownload_large_files_body">Allow auto-downloads for files over %1$s</string>
     <!-- Disclaimer shown under the media auto-download settings. Placeholder is a formatted size like "100 KB". -->
     <string name="DataAndStorageSettingsFragment__voice_messages_and_stickers_under_size_are_always_auto_downloaded">Balss ziņas un uzlīmes (mazākas par %1$s) vienmēr tiek lejupielādētas automātiski.</string>
     <string name="DataAndStorageSettingsFragment__calls">Zvani</string>
@@ -706,17 +710,33 @@
 
     <!-- HiddenContactsScreen -->
     <!-- Title of the screen listing the contacts the user has hidden -->
-    <string name="HiddenContactsScreen__hidden_contacts">Paslēptās kontaktpersonas</string>
+    <string name="HiddenContactsScreen__hidden">Paslēpts</string>
     <!-- Explanation at the top of the hidden contacts screen -->
-    <string name="HiddenContactsScreen__hidden_contacts_description">Paslēptās kontaktpersonas netiek rādītas meklēšanas rezultātos. Ja šīs personas jums nosūtīs ziņu, jūs saņemsiet ziņas pieprasījumu. Pieskarieties kontaktpersonai, lai tā atkal būtu redzama.</string>
-    <!-- Shown on the hidden contacts screen when the user hasn\'t hidden anyone -->
-    <string name="HiddenContactsScreen__no_hidden_contacts">Nav paslēptu kontaktpersonu</string>
+    <string name="HiddenContactsScreen__hidden_contacts_wont_show_up">Paslēptās kontaktpersonas nebūs redzamas jūsu kontaktpersonu sarakstā un meklēšanas rezultātos. Ja paslēpta kontaktpersona jums nosūtīs ziņu, jūs saņemsiet ziņas pieprasījumu.</string>
+    <!-- Row at the top of the hidden contacts list that lets the user pick another contact to hide -->
+    <string name="HiddenContactsScreen__add_a_contact">Pievienot kontaktpersonu</string>
+    <!-- Shown in the middle of the hidden contacts screen when the user hasn\'t hidden anyone -->
+    <string name="HiddenContactsScreen__no_hidden_contacts_title">Nav paslēptu kontaktpersonu</string>
+    <!-- Title of the screen where the user picks a contact to hide -->
+    <string name="HiddenContactsScreen__select_contact">Izvēlēties kontaktpersonas</string>
+    <!-- Hint in the search field above the list of contacts the user can pick to hide -->
+    <string name="HiddenContactsScreen__search">Meklēt</string>
+    <!-- Dialog title asking whether to hide a contact. Placeholder is the contact\'s name. -->
+    <string name="HiddenContactsScreen__hide_s">Vai paslēpt %1$s?</string>
+    <!-- Dialog body explaining what hiding a contact does -->
+    <string name="HiddenContactsScreen__hide_body">Šī persona netiks rādīta jūsu kontaktpersonu sarakstā un meklēšanas rezultātos. Ja šī persona jums nosūtīs ziņu, jūs saņemsiet ziņas pieprasījumu. Paslēptās personas varat pārvaldīt iestatījumos.</string>
+    <!-- Dialog button that hides a contact -->
+    <string name="HiddenContactsScreen__hide">Slēpt</string>
+    <!-- Snackbar shown after hiding a contact. Placeholder is the contact\'s name. -->
+    <string name="HiddenContactsScreen__s_has_been_hidden">%1$s ir paslēpts</string>
     <!-- Dialog title asking whether to unhide a contact. Placeholder is the contact\'s name. -->
     <string name="HiddenContactsScreen__unhide_s">Vai parādīt %1$s?</string>
     <!-- Dialog body explaining what unhiding a contact does -->
-    <string name="HiddenContactsScreen__unhide_body">Šī persona atkal būs redzama meklēšanas rezultātos un varēs skatīt jūsu profilu.</string>
+    <string name="HiddenContactsScreen__this_person_will_appear">Šī persona būs redzama jūsu kontaktpersonu sarakstā un meklēšanas rezultātos.</string>
     <!-- Dialog button that unhides a contact -->
     <string name="HiddenContactsScreen__unhide">Parādīt</string>
+    <!-- Snackbar shown after unhiding a contact. Placeholder is the contact\'s name. -->
+    <string name="HiddenContactsScreen__s_has_been_unhidden">%1$s ir paslēpts</string>
 
     <!-- AppSettingsScreen -->
     <!-- String alerting user that backup storage limit has been reached -->

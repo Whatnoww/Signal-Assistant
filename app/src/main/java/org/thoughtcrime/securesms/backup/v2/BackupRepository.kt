@@ -65,6 +65,7 @@ import org.signal.core.util.eventbus.EventBus
 import org.signal.core.util.logging.Log
 import org.signal.core.util.logging.logW
 import org.signal.core.util.money.FiatMoney
+import org.signal.core.util.readToList
 import org.signal.core.util.requireBoolean
 import org.signal.core.util.requireIntOrNull
 import org.signal.core.util.requireNonNullString
@@ -280,9 +281,24 @@ object BackupRepository {
   fun resetInitializedStateAndAuthCredentials() {
     SignalStore.backup.messageBackupInitialized = false
     SignalStore.backup.mediaBackupInitialized = false
+    clearAuthCredentials()
+    SignalStore.backup.cachedMediaCdnPath = null
+  }
+
+  fun clearAuthCredentials() {
     SignalStore.backup.messageCredentials.clearAll()
     SignalStore.backup.mediaCredentials.clearAll()
-    SignalStore.backup.cachedMediaCdnPath = null
+  }
+
+  fun downgradeExpiredPaidTier() {
+    if (SignalStore.backup.backupTier == MessageBackupTier.PAID) {
+      Log.w(TAG, "Local device thought it was on PAID tier. Downgrading to FREE tier.", true)
+      SignalStore.backup.backupTier = MessageBackupTier.FREE
+      SignalStore.backup.backupExpiredAndDowngraded = true
+      scheduleSyncForAccountChange()
+    }
+
+    SignalStore.uiHints.markHasEverEnabledRemoteBackups()
   }
 
   private suspend fun haltAllJobs() {
@@ -1475,10 +1491,19 @@ object BackupRepository {
         }
     }
 
+    val hiddenStickerJobs = SignalDatabase.stickers.getAllHiddenStickerPacks().use { cursor ->
+      cursor.readToList {
+        StickerPackDownloadJob.forReference(
+          it.requireNonNullString(StickerTables.Pack.PACK_ID),
+          it.requireNonNullString(StickerTables.Pack.PACK_KEY)
+        )
+      }
+    }
+
     val favoriteStickerJobs = SignalDatabase.stickers.getFavoritesFromUninstalledPacks().use { cursor ->
       StickerTables.StickerRecordReader(cursor).map { StickerPackDownloadJob.forFavoriteSticker(it.packId, it.packKey, it.stickerId) }
     }
-    AppDependencies.jobManager.addAll(installedStickerJobs + favoriteStickerJobs)
+    AppDependencies.jobManager.addAll(installedStickerJobs + hiddenStickerJobs + favoriteStickerJobs)
 
     stopwatch.split("sticker-jobs")
 

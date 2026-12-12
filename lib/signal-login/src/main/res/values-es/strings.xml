@@ -36,7 +36,7 @@
     <!-- Suggested file name prefilled in the system save dialog when saving the Signal Login as a PDF. Keep the .pdf extension. -->
     <string name="SignalLoginViewDetailsScreen__signal_login_pdf">Signal Login.pdf</string>
     <!-- Toast shown when the user taps the disabled save to password manager button and the device has no password manager. -->
-    <string name="SignalLoginViewDetailsScreen__no_password_manager_available">No tienes un gestor de contraseñas configurado.</string>
+    <string name="SignalLoginViewDetailsScreen__no_password_manager_available">No tienes configurado un gestor de contraseñas.</string>
     <!-- Body of the dialog asking the user to confirm saving their Signal Login credentials to the device password manager. -->
     <string name="SignalLoginViewDetailsScreen__only_store_your_credentials">Guarda tus credenciales solo en un gestor de contraseñas que consideres seguro. Signal no puede recomendarte cuál elegir.</string>
     <!-- Toast shown when saving the Signal Login PDF fails. -->
@@ -63,4 +63,6 @@
     <string name="SignalLoginPdf__account_id">ID de cuenta</string>
     <!-- Section header above the recovery key in the PDF. -->
     <string name="SignalLoginPdf__recovery_key">Clave de recuperación</string>
+    <!-- Footer at the bottom of the PDF that holds the user\'s Signal Login. Non-English translations should use "Signal is a nonprofit" instead, dropping the 501c3 reference. -->
+    <string name="SignalLoginPdf__signal_is_a_501c3_nonprofit">Signal es una organización sin ánimo de lucro</string>
 </resources>

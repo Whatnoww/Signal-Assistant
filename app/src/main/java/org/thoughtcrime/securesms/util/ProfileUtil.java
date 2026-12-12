@@ -16,6 +16,7 @@ import org.signal.libsignal.zkgroup.InvalidInputException;
 import org.signal.libsignal.zkgroup.profiles.ExpiringProfileKeyCredential;
 import org.signal.libsignal.zkgroup.profiles.ProfileKey;
 import org.signal.core.models.badges.Badge;
+import org.signal.remoteconfig.RemoteConfig;
 import org.thoughtcrime.securesms.crypto.ProfileKeyUtil;
 import org.thoughtcrime.securesms.crypto.SealedSenderAccessUtil;
 import org.thoughtcrime.securesms.database.RecipientTable;
@@ -34,7 +35,9 @@ import org.thoughtcrime.securesms.payments.MobileCoinPublicAddress;
 import org.thoughtcrime.securesms.payments.MobileCoinPublicAddressProfileUtil;
 import org.thoughtcrime.securesms.payments.PaymentsAddressException;
 import org.thoughtcrime.securesms.profiles.AvatarHelper;
+import org.thoughtcrime.securesms.profiles.ProfileAvatarUrl;
 import org.thoughtcrime.securesms.profiles.ProfileName;
+import org.thoughtcrime.securesms.profiles.ProfileUploadRepository;
 import org.thoughtcrime.securesms.recipients.Recipient;
 import org.thoughtcrime.securesms.recipients.RecipientUtil;
 import org.signal.network.NetworkResult;
@@ -99,7 +102,7 @@ public final class ProfileUtil {
 
     AppDependencies.getJobManager()
                    .startChain(new RefreshAttributesJob())
-                   .then(new ProfileUploadJob())
+                   .then(ProfileUploadJob.create())
                    .then(new MultiDeviceProfileKeyUpdateJob())
                    .then(gv2UpdateJobs)
                    .enqueue();
@@ -384,6 +387,11 @@ public final class ProfileUtil {
                                     @NonNull List<Badge> badges)
       throws IOException
   {
+    if (RemoteConfig.profilesV2()) {
+      ProfileUploadRepository.uploadSync(AppDependencies.getApplication(), profileName, about, aboutEmoji, paymentsAddress, avatar, badges);
+      return;
+    }
+
     List<String> badgeIds = badges.stream()
                                   .filter(Badge::getVisible)
                                   .map(Badge::getId)
@@ -416,12 +424,12 @@ public final class ProfileUtil {
 
     SignalStore.registration().setHasUploadedProfile(true);
     if (!avatar.keepTheSame) {
-      SignalDatabase.recipients().setProfileAvatar(Recipient.self().getId(), avatarPath, false);
+      SignalDatabase.recipients().setProfileAvatar(Recipient.self().getId(), ProfileAvatarUrl.fromPath(avatarPath), false);
     }
     AppDependencies.getJobManager().add(new RefreshOwnProfileJob());
   }
 
-  private static @Nullable PaymentAddress getSelfPaymentsAddressProtobuf() {
+  public static @Nullable PaymentAddress getSelfPaymentsAddressProtobuf() {
     if (!SignalStore.payments().mobileCoinPaymentsEnabled()) {
       return null;
     } else {

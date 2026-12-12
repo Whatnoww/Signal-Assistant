@@ -51,6 +51,7 @@ import org.thoughtcrime.securesms.jobmanager.JsonJobData
 import org.thoughtcrime.securesms.linkpreview.LinkPreview
 import org.thoughtcrime.securesms.mms.IncomingMessage
 import org.thoughtcrime.securesms.mms.OutgoingMessage
+import org.thoughtcrime.securesms.mms.QuoteMissingState
 import org.thoughtcrime.securesms.mms.QuoteModel
 import org.thoughtcrime.securesms.recipients.Recipient
 import org.thoughtcrime.securesms.sms.MessageSender
@@ -1242,7 +1243,7 @@ class GatewayIntegrationTest {
         incoming(other, room.groupId, "Another conversation", promptAt - 1000)
       }
       val target = SignalDatabase.messages.getMessageRecord(targetId)
-      val quote = QuoteModel(target.dateSent, target.fromRecipient.id, target.body, false, null, null, QuoteModel.Type.NORMAL, null)
+      val quote = QuoteModel(target.dateSent, target.fromRecipient.id, target.body, QuoteMissingState.None, null, null, QuoteModel.Type.NORMAL, null)
       val answerId = incoming(applicant, room.groupId, "I'd like to participate", promptAt + 1000, quote = quote)
       assertNotNull((SignalDatabase.messages.getMessageRecord(answerId) as MmsMessageRecord).quote)
       val before = sent.size
@@ -1264,7 +1265,7 @@ class GatewayIntegrationTest {
     val promptAt = System.currentTimeMillis() - 20000
     val request = waitingForResponse(room, room, applicant, promptAt)
     update(room.groupId.toString(), "deletemedia", "1")
-    val quote = QuoteModel(promptAt - 1000, recipients.self, "A photo", false, image(quoted = true), null, QuoteModel.Type.NORMAL, null)
+    val quote = QuoteModel(promptAt - 1000, recipients.self, "A photo", QuoteMissingState.None, image(quoted = true), null, QuoteModel.Type.NORMAL, null)
     val answerId = incoming(applicant, room.groupId, "I enjoy this topic", promptAt + 1000, quote = quote)
     val message = SignalDatabase.messages.getMessageRecord(answerId).withAttachments() as MmsMessageRecord
     assertTrue(message.quote!!.attachment.slides.isNotEmpty())
@@ -1282,7 +1283,7 @@ class GatewayIntegrationTest {
     val room = recipients.createGroup(applicant)
     val promptAt = System.currentTimeMillis() - 20000
     val request = waitingForResponse(room, room, applicant, promptAt)
-    val quote = QuoteModel(promptAt, recipients.self, "Nonempty quoted question", false, null, null, QuoteModel.Type.NORMAL, null)
+    val quote = QuoteModel(promptAt, recipients.self, "Nonempty quoted question", QuoteMissingState.None, null, null, QuoteModel.Type.NORMAL, null)
     listOf("", "   ", "!help", "#command").forEachIndexed { index, body ->
       observe(incoming(applicant, room.groupId, body, promptAt + 1000 + index, quote = quote))
       assertEquals(GatewayPhase.WAITING_FOR_RESPONSE, store.request(request.id)!!.phase)
@@ -1295,7 +1296,7 @@ class GatewayIntegrationTest {
     val room = recipients.createGroup(applicant)
     val promptAt = System.currentTimeMillis() - 20000
     val request = waitingForResponse(room, room, applicant, promptAt)
-    val quote = QuoteModel(promptAt, recipients.self, "The question", false, null, null, QuoteModel.Type.NORMAL, null)
+    val quote = QuoteModel(promptAt, recipients.self, "The question", QuoteMissingState.None, null, null, QuoteModel.Type.NORMAL, null)
     val answerId = incoming(applicant, room.groupId, "A caption", promptAt + 1000, quote = quote, attachments = listOf(image()))
     assertTrue((SignalDatabase.messages.getMessageRecord(answerId).withAttachments() as MmsMessageRecord).slideDeck.slides.isNotEmpty())
 
@@ -1311,7 +1312,7 @@ class GatewayIntegrationTest {
     val room = recipients.createGroup(applicant, other)
     val promptAt = System.currentTimeMillis() - 20000
     val request = waitingForResponse(room, room, applicant, promptAt)
-    val quote = QuoteModel(promptAt - 2000, other, "Older message", false, null, null, QuoteModel.Type.NORMAL, null)
+    val quote = QuoteModel(promptAt - 2000, other, "Older message", QuoteMissingState.None, null, null, QuoteModel.Type.NORMAL, null)
     observe(incoming(other, room.groupId, "I'll answer for them", promptAt + 1000, quote = quote))
     observe(incoming(applicant, room.groupId, "An earlier reply", promptAt - 1000, quote = quote, receivedTime = promptAt - 1000))
     assertEquals(GatewayPhase.WAITING_FOR_RESPONSE, store.request(request.id)!!.phase)
@@ -1324,7 +1325,7 @@ class GatewayIntegrationTest {
     val promptAt = System.currentTimeMillis() - 20000
     val first = waitingForResponse(recipients.createGroup(), room, applicant, promptAt)
     val second = waitingForResponse(recipients.createGroup(), room, applicant, promptAt)
-    val quote = QuoteModel(promptAt, recipients.self, "First question", false, null, null, QuoteModel.Type.NORMAL, null)
+    val quote = QuoteModel(promptAt, recipients.self, "First question", QuoteMissingState.None, null, null, QuoteModel.Type.NORMAL, null)
     val answerId = incoming(applicant, room.groupId, "My answer", promptAt + 1000, quote = quote, receivedTime = promptAt + 1000)
     observe(answerId)
     listOf(first, second).forEach {

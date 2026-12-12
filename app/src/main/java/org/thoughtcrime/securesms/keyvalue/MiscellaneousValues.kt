@@ -9,9 +9,9 @@ import org.signal.storage.keyvalue.SignalStoreValues
 import org.signal.storage.keyvalue.booleanValue
 import org.signal.storage.keyvalue.integerValue
 import org.signal.storage.keyvalue.longValue
-import org.signal.storage.keyvalue.stringValue
 import org.signal.storage.keyvalue.nullableBlobValue
 import org.signal.storage.keyvalue.protoValue
+import org.signal.storage.keyvalue.stringValue
 import org.thoughtcrime.securesms.database.model.databaseprotos.PendingChangeNumberMetadata
 import org.thoughtcrime.securesms.jobmanager.impl.ChangeNumberConstraintObserver
 import org.thoughtcrime.securesms.jobmanager.impl.SealedSenderConstraint
@@ -72,6 +72,7 @@ class MiscellaneousValues internal constructor(store: KeyValueStore, context: Co
     private const val LAST_APPLIED_PNI_CHANGE_SERVER_TIMESTAMP = "misc.last_applied_pni_change_server_timestamp"
     private const val LAST_MISSING_PLAY_SERVICES_FCM_VERIFICATION_TIME = "misc.last_missing_play_services_fcm_verification_time"
     private const val LAST_PROCESSED_SHARE_DATA_TIMESTAMP = "misc.last_processed_share_data_timestamp"
+    private const val LAST_CRASHED_ENVELOPE_GUID = "misc.last_crashed_envelope_guid"
     private const val DIRECTORY_REFRESH_TIME = "misc.directory_refresh_time"
     private const val HAS_SUCCESSFULLY_RETRIEVED_DIRECTORY = "misc.has_successfully_retrieved_directory"
     private const val LAST_FULL_CONTACT_SYNC_TIME = "misc.last_full_contact_sync_time"
@@ -85,6 +86,8 @@ class MiscellaneousValues internal constructor(store: KeyValueStore, context: Co
     private const val NOTIFICATION_MESSAGES_CHANNEL_VERSION = "misc.notification_messages_channel_version"
     private const val RATING_ENABLED = "misc.rating_enabled"
     private const val RATING_LATER_TIMESTAMP = "misc.rating_later_timestamp"
+    private const val LAST_TRIM_BY_DATE_TIME = "misc.last_trim_by_date_time"
+    private const val LAST_TRIM_BY_DATE_DURATION = "misc.last_trim_by_date_duration"
     //---------------------------------------------------------------------------
     // JW: added strings are in this block.
     // true = passphrase, false = Android lock or fingerprint
@@ -189,6 +192,10 @@ class MiscellaneousValues internal constructor(store: KeyValueStore, context: Co
   var lastOutageCheckTime: Long by longValue(LAST_OUTAGE_CHECK_TIME, 0)
 
   var signedPreKeyRotationTime: Long by longValue(SIGNED_PREKEY_ROTATION_TIME, 0)
+
+  var lastTrimByDateTime: Long by longValue(LAST_TRIM_BY_DATE_TIME, 0)
+
+  var lastTrimByDateDurationId: Int by integerValue(LAST_TRIM_BY_DATE_DURATION, -1)
 
   /** The [org.thoughtcrime.securesms.jobmanager.JobManager] version the job database was last migrated to. */
   var jobManagerVersion: Int by integerValue(JOB_MANAGER_VERSION, 1)
@@ -532,4 +539,10 @@ class MiscellaneousValues internal constructor(store: KeyValueStore, context: Co
    * the activity that consumed it is gone.
    */
   var lastProcessedShareDataTimestamp: Long by longValue(LAST_PROCESSED_SHARE_DATA_TIMESTAMP, -1)
+
+  /**
+   * Server GUID of the last envelope that crashed the app during processing. If it's redelivered, we drop it rather than
+   * crash again.
+   */
+  var lastCrashedEnvelopeGuid: String? by stringValue(LAST_CRASHED_ENVELOPE_GUID, null)
 }

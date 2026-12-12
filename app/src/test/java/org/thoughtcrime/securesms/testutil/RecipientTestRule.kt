@@ -37,6 +37,7 @@ import org.thoughtcrime.securesms.profiles.ProfileName
 import org.thoughtcrime.securesms.recipients.LiveRecipientCache
 import org.thoughtcrime.securesms.recipients.Recipient
 import org.whispersystems.signalservice.api.profiles.SignalServiceProfile
+import org.whispersystems.signalservice.api.push.ServiceIds
 import java.util.UUID
 import kotlin.random.Random
 
@@ -62,9 +63,11 @@ class RecipientTestRule : TestRule {
       every { AppDependencies.recipientCache } returns LiveRecipientCache(Runnable::run)
 
       mockkObject(RemoteConfig)
+      every { RemoteConfig.profilesV2 } returns false
 
       every { signalStore.account.aci } returns selfAci
       every { signalStore.account.requireAci() } returns selfAci
+      every { signalStore.account.getServiceIds() } returns ServiceIds(selfAci, null)
       every { signalStore.account.e164 } returns selfE164
       every { signalStore.account.requireE164() } returns selfE164
       every { signalStore.account.isRegistered } returns true
@@ -185,7 +188,7 @@ class RecipientTestRule : TestRule {
     }
     SignalDatabase.recipients.setProfileName(id, profileName)
     SignalDatabase.recipients.setProfileKeyIfAbsent(id, ProfileKey(Random.nextBytes(32)))
-    SignalDatabase.recipients.setCapabilities(id, SignalServiceProfile.Capabilities(true, true, true, false))
+    SignalDatabase.recipients.setCapabilities(id, SignalServiceProfile.Capabilities(storage = true, storageServiceEncryptionV2 = true, usernameSyncMessages = true, optionalPhoneNumber = false, adminRemoveAndDelete = true))
     SignalDatabase.recipients.setProfileSharing(id, profileSharing)
     SignalDatabase.recipients.markRegistered(id, aci)
     return id

@@ -494,7 +494,7 @@
     <string name="arrays__images">Mga imahe</string>
     <string name="arrays__audio">Audio</string>
     <string name="arrays__video">Video</string>
-    <string name="arrays__documents">Mga dokumento</string>
+    <string name="arrays__files">Files</string>
     <string name="preferences__data_and_storage">Data at storage</string>
     <string name="preferences_chats__when_using_mobile_data">Kapag gumagamit ng mobile data</string>
     <string name="preferences_chats__when_using_wifi">Kapag gumagamit ng WI-FI</string>
@@ -515,6 +515,10 @@
     <!-- Category title for the quality of the media to be sent -->
     <string name="DataAndStorageSettingsFragment__sent_media_quality">Sent media quality</string>
     <string name="DataAndStorageSettingsFragment__sending_high_quality_media_will_use_more_data">Gagamit ng mas maraming data ang pag-send ng high quality media.</string>
+    <!-- Title of a toggle to autodownload large files -->
+    <string name="DataAndStorageSettingsFragment__autodownload_large_files_title">Auto-download large files</string>
+    <!-- Body of a toggle to autodownload large files. Placeholder is the file size like "200 MB" -->
+    <string name="DataAndStorageSettingsFragment__autodownload_large_files_body">Allow auto-downloads for files over %1$s</string>
     <!-- Disclaimer shown under the media auto-download settings. Placeholder is a formatted size like "100 KB". -->
     <string name="DataAndStorageSettingsFragment__voice_messages_and_stickers_under_size_are_always_auto_downloaded">Ang voice messages at stickers (sa ilalim ng %1$s) ay palaging naka-auto-download.</string>
     <string name="DataAndStorageSettingsFragment__calls">Mga Tawag</string>
@@ -703,17 +707,33 @@
 
     <!-- HiddenContactsScreen -->
     <!-- Title of the screen listing the contacts the user has hidden -->
-    <string name="HiddenContactsScreen__hidden_contacts">Naka-hide na contacts</string>
+    <string name="HiddenContactsScreen__hidden">Naka-hide</string>
     <!-- Explanation at the top of the hidden contacts screen -->
-    <string name="HiddenContactsScreen__hidden_contacts_description">Hindi nakikita ang naka-hide na contacts kapag nagse-search. Makakakuha ka ng message request kapag nag-message sila sa \'yo. Mag-tap ng contact para i-unhide sila.</string>
-    <!-- Shown on the hidden contacts screen when the user hasn\'t hidden anyone -->
-    <string name="HiddenContactsScreen__no_hidden_contacts">Walang naka-hide na contacts</string>
+    <string name="HiddenContactsScreen__hidden_contacts_wont_show_up">Hindi lalabas ang naka-hide na contacts sa contact list o search mo. Makakatanggap ka ng message request mula sa naka-hide na contacts kapag nag-message sila sa \'yo.</string>
+    <!-- Row at the top of the hidden contacts list that lets the user pick another contact to hide -->
+    <string name="HiddenContactsScreen__add_a_contact">Maglagay ng contact</string>
+    <!-- Shown in the middle of the hidden contacts screen when the user hasn\'t hidden anyone -->
+    <string name="HiddenContactsScreen__no_hidden_contacts_title">Walang naka-hide na contacts</string>
+    <!-- Title of the screen where the user picks a contact to hide -->
+    <string name="HiddenContactsScreen__select_contact">Pumili ng contact</string>
+    <!-- Hint in the search field above the list of contacts the user can pick to hide -->
+    <string name="HiddenContactsScreen__search">Mag-search</string>
+    <!-- Dialog title asking whether to hide a contact. Placeholder is the contact\'s name. -->
+    <string name="HiddenContactsScreen__hide_s">I-hide si %1$s?</string>
+    <!-- Dialog body explaining what hiding a contact does -->
+    <string name="HiddenContactsScreen__hide_body">Hindi lalabas ang taong ito sa contact list at search mo. Makakatanggap ka ng message request kapag nag-message sila sa \'yo sa susunod. Pwede mong i-manage sa settings ang mga taong naka-hide.</string>
+    <!-- Dialog button that hides a contact -->
+    <string name="HiddenContactsScreen__hide">I-hide</string>
+    <!-- Snackbar shown after hiding a contact. Placeholder is the contact\'s name. -->
+    <string name="HiddenContactsScreen__s_has_been_hidden">Naka-hide si %1$s</string>
     <!-- Dialog title asking whether to unhide a contact. Placeholder is the contact\'s name. -->
     <string name="HiddenContactsScreen__unhide_s">Gusto mo bang i-unhide si %1$s?</string>
     <!-- Dialog body explaining what unhiding a contact does -->
-    <string name="HiddenContactsScreen__unhide_body">Makikita na ang taong ito kapag nag-search ulit, at makikita na rin niya ang profile mo.</string>
+    <string name="HiddenContactsScreen__this_person_will_appear">Hindi makikita ang taong ito sa contact list at search mo.</string>
     <!-- Dialog button that unhides a contact -->
     <string name="HiddenContactsScreen__unhide">I-unhide</string>
+    <!-- Snackbar shown after unhiding a contact. Placeholder is the contact\'s name. -->
+    <string name="HiddenContactsScreen__s_has_been_unhidden">In-unhide si %1$s</string>
 
     <!-- AppSettingsScreen -->
     <!-- String alerting user that backup storage limit has been reached -->

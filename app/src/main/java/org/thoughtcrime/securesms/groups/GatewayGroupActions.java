@@ -8,9 +8,13 @@ import org.thoughtcrime.securesms.database.SignalDatabase;
 import org.thoughtcrime.securesms.recipients.Recipient;
 import java.util.Collections;
 
-/** Gateway-only mutations: guarded ADD clears an applicant's internal room ban; removals never ban. */
+/** The guarded ADD clears an applicant's internal room ban. Removals preserve history and never ban. */
 public final class GatewayGroupActions {
   private GatewayGroupActions() {}
+
+  static void removeMember(GroupManagerV2.GroupEditor editor, ACI applicant) throws Exception {
+    editor.ejectMember(applicant, /* allowWhenBlocked= */ false, /* ban= */ false, /* sendToMembers= */ true, /* deleteData= */ false);
+  }
 
   public static GroupManager.GroupActionResult apply(Context context, GroupId.V2 groupId, Recipient applicant, String operation, Runnable precondition) throws Exception {
     precondition.run();
@@ -28,13 +32,13 @@ public final class GatewayGroupActions {
           editor.denyRequests(Collections.singleton(applicant.getId()), false);
           break;
         case "REMOVE":
-          editor.ejectMember(applicant.requireAci(), false, false, true);
+          removeMember(editor, applicant.requireAci());
           break;
         case "CLEANUP":
           var group = SignalDatabase.groups().requireGroup(groupId).requireV2GroupProperties().getDecryptedGroup();
           boolean member = group.members.stream().anyMatch(m -> m.aciBytes.equals(applicant.requireAci().toByteString()));
           if (member) {
-            editor.ejectMember(applicant.requireAci(), false, false, true);
+            removeMember(editor, applicant.requireAci());
           } else {
             for (var pending : group.pendingMembers) {
               if (pending.serviceIdBytes.equals(applicant.requireAci().toByteString())) {

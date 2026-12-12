@@ -494,7 +494,7 @@
     <string name="arrays__images">Təsvirlər</string>
     <string name="arrays__audio">Səs</string>
     <string name="arrays__video">Video</string>
-    <string name="arrays__documents">Sənədlər</string>
+    <string name="arrays__files">Fayllar</string>
     <string name="preferences__data_and_storage">Verilənlər və anbar</string>
     <string name="preferences_chats__when_using_mobile_data">Mobil verilənlər istifadə edərkən</string>
     <string name="preferences_chats__when_using_wifi">Wi-Fi istifadə edərkən</string>
@@ -515,6 +515,10 @@
     <!-- Category title for the quality of the media to be sent -->
     <string name="DataAndStorageSettingsFragment__sent_media_quality">Göndərilən media keyfiyyəti</string>
     <string name="DataAndStorageSettingsFragment__sending_high_quality_media_will_use_more_data">Yüksək keyfiyyətli media göndərərkən, daha çox verilənlər istifadə ediləcək.</string>
+    <!-- Title of a toggle to autodownload large files -->
+    <string name="DataAndStorageSettingsFragment__autodownload_large_files_title">Auto-download large files</string>
+    <!-- Body of a toggle to autodownload large files. Placeholder is the file size like "200 MB" -->
+    <string name="DataAndStorageSettingsFragment__autodownload_large_files_body">Allow auto-downloads for files over %1$s</string>
     <!-- Disclaimer shown under the media auto-download settings. Placeholder is a formatted size like "100 KB". -->
     <string name="DataAndStorageSettingsFragment__voice_messages_and_stickers_under_size_are_always_auto_downloaded">Səsli mesajlar və stikerlər (%1$s-dan az olan) hər zaman avtomatik endirilir.</string>
     <string name="DataAndStorageSettingsFragment__calls">Zənglər</string>
@@ -703,17 +707,33 @@
 
     <!-- HiddenContactsScreen -->
     <!-- Title of the screen listing the contacts the user has hidden -->
-    <string name="HiddenContactsScreen__hidden_contacts">Gizli kontaktlar</string>
+    <string name="HiddenContactsScreen__hidden">Gizli</string>
     <!-- Explanation at the top of the hidden contacts screen -->
-    <string name="HiddenContactsScreen__hidden_contacts_description">Gizli kontaktlar axtarışda görünmür. Gizli kontakt sizə mesaj göndərsə mesaj tələbi bildirişi alacaqsınız. Kontaktı göstərmək üçün üzərinə toxunun.</string>
-    <!-- Shown on the hidden contacts screen when the user hasn\'t hidden anyone -->
-    <string name="HiddenContactsScreen__no_hidden_contacts">Gizli kontakt yoxdur</string>
+    <string name="HiddenContactsScreen__hidden_contacts_wont_show_up">Gizlədilmiş kontaktlar sizin kontaktlar siyahınızda və axtarışda görünmür. Gizlədilmiş kontaktlar sizə mesaj göndərmək istədikdə onlardan mesaj tələbi alacaqsınız.</string>
+    <!-- Row at the top of the hidden contacts list that lets the user pick another contact to hide -->
+    <string name="HiddenContactsScreen__add_a_contact">Bir kontakt əlavə ett</string>
+    <!-- Shown in the middle of the hidden contacts screen when the user hasn\'t hidden anyone -->
+    <string name="HiddenContactsScreen__no_hidden_contacts_title">Gizli kontakt yoxdur</string>
+    <!-- Title of the screen where the user picks a contact to hide -->
+    <string name="HiddenContactsScreen__select_contact">Kontakt seçin</string>
+    <!-- Hint in the search field above the list of contacts the user can pick to hide -->
+    <string name="HiddenContactsScreen__search">Axtar</string>
+    <!-- Dialog title asking whether to hide a contact. Placeholder is the contact\'s name. -->
+    <string name="HiddenContactsScreen__hide_s">%1$s gizlədilsin?</string>
+    <!-- Dialog body explaining what hiding a contact does -->
+    <string name="HiddenContactsScreen__hide_body">Bu şəxs kontaktlar bölməsində və axtarışda görünməyəcək. Gələcəkdə sizə mesaj göndərsə mesaj tələbi bildirişi alacaqsınız. Gizlədiyiniz şəxsləri parametrlərdə idarə edə bilərsiniz.</string>
+    <!-- Dialog button that hides a contact -->
+    <string name="HiddenContactsScreen__hide">Gizlət</string>
+    <!-- Snackbar shown after hiding a contact. Placeholder is the contact\'s name. -->
+    <string name="HiddenContactsScreen__s_has_been_hidden">%1$s gizlədilib</string>
     <!-- Dialog title asking whether to unhide a contact. Placeholder is the contact\'s name. -->
     <string name="HiddenContactsScreen__unhide_s">%1$s göstərilsin?</string>
     <!-- Dialog body explaining what unhiding a contact does -->
-    <string name="HiddenContactsScreen__unhide_body">Yenidən axtarış zamanı bu şəxsin profili görünəcək və o da sizin profilinizi görə biləcək.</string>
+    <string name="HiddenContactsScreen__this_person_will_appear">Bu şəxs kontaktlar siyahısında və axtarışda görünəcək.</string>
     <!-- Dialog button that unhides a contact -->
     <string name="HiddenContactsScreen__unhide">Göstər</string>
+    <!-- Snackbar shown after unhiding a contact. Placeholder is the contact\'s name. -->
+    <string name="HiddenContactsScreen__s_has_been_unhidden">%1$s gizli rejimdən çıxarılıb</string>
 
     <!-- AppSettingsScreen -->
     <!-- String alerting user that backup storage limit has been reached -->

@@ -126,7 +126,9 @@ object RecipientDatabaseTestUtils {
       capabilities = RecipientRecord.Capabilities(
         rawBits = capabilities,
         usernameSyncMessages = Recipient.Capability.SUPPORTED,
-        optionalPhoneNumber = Recipient.Capability.SUPPORTED
+        optionalPhoneNumber = Recipient.Capability.SUPPORTED,
+        replyPrivately = Recipient.Capability.SUPPORTED,
+        adminRemoveAndDelete = Recipient.Capability.SUPPORTED
       ),
       storageId = storageId,
       mentionSetting = mentionSetting,
@@ -144,6 +146,7 @@ object RecipientDatabaseTestUtils {
       badges = badges,
       needsPniSignature = false,
       hiddenState = Recipient.HiddenState.NOT_HIDDEN,
+      hiddenAt = 0,
       callLinkRoomId = null,
       phoneNumberSharing = RecipientTable.PhoneNumberSharingState.UNKNOWN,
       nickname = ProfileName.EMPTY,

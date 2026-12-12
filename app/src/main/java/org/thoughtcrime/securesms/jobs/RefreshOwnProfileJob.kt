@@ -26,6 +26,7 @@ import org.thoughtcrime.securesms.jobmanager.Job
 import org.thoughtcrime.securesms.jobmanager.impl.NetworkConstraint
 import org.thoughtcrime.securesms.keyvalue.SignalStore
 import org.thoughtcrime.securesms.net.SignalNetwork
+import org.thoughtcrime.securesms.profiles.ProfileAvatarUrl
 import org.thoughtcrime.securesms.profiles.ProfileName
 import org.thoughtcrime.securesms.profiles.manage.UsernameRepository
 import org.thoughtcrime.securesms.recipients.Recipient
@@ -116,7 +117,7 @@ class RefreshOwnProfileJob private constructor(parameters: Parameters) : BaseJob
 
       if (!self.profileName.isEmpty()) {
         Log.w(TAG, "We have a name locally. Scheduling a profile upload.")
-        AppDependencies.jobManager.add(ProfileUploadJob())
+        AppDependencies.jobManager.add(ProfileUploadJob.create())
       } else {
         Log.w(TAG, "We don't have a name locally, either!")
       }
@@ -126,7 +127,7 @@ class RefreshOwnProfileJob private constructor(parameters: Parameters) : BaseJob
 
     setProfileName(profile.name)
     setProfileAbout(profile.about, profile.aboutEmoji)
-    setProfileAvatar(profile.avatar)
+    setProfileAvatar(ProfileAvatarUrl.fromPath(profile.avatar))
     setProfileCapabilities(profile.capabilities)
     setProfileBadges(profile.badges)
     ensureUnidentifiedAccessCorrect(profile.unidentifiedAccess, profile.unrestrictedUnidentifiedAccess)
@@ -269,7 +270,7 @@ class RefreshOwnProfileJob private constructor(parameters: Parameters) : BaseJob
   private fun syncWithStorageServiceThenUploadProfile() {
     AppDependencies.jobManager
       .startChain(StorageSyncJob.forRemoteChange())
-      .then(ProfileUploadJob())
+      .then(ProfileUploadJob.create())
       .enqueue()
   }
 

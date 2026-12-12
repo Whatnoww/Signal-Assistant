@@ -39,7 +39,6 @@ import org.thoughtcrime.securesms.util.FileUtilsJW;
 import org.signal.core.util.crypto.AttachmentSecret;
 import org.signal.core.util.crypto.AttachmentSecretProvider;
 import org.signal.core.util.crypto.KeyStoreHelper;
-import org.signal.core.util.JsonUtils;
 
 import java.io.BufferedReader;
 import java.io.File;
@@ -371,12 +370,7 @@ public class EncryptedBackupExporter {
         inputStreamReader.close();
         fIn.close();
 
-        ats = new AttachmentSecret();
-        try {
-          ats = JsonUtils.fromJson(encoded, AttachmentSecret.class);
-        } catch (IOException e) {
-          throw new AssertionError(e);
-        }
+        ats = AttachmentSecretProvider.getInstance(context, AppAttachmentSecretStore.INSTANCE).createAttachmentSecretFromString(encoded);
       }
     } catch (IOException e) {
       Log.w(TAG, "getAttachmentSecretFromBackup file read failed: " + e.toString());

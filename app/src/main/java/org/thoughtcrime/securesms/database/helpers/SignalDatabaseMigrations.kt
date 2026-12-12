@@ -186,6 +186,14 @@ import org.thoughtcrime.securesms.database.helpers.migration.V330_AddHiddenPackC
 import org.thoughtcrime.securesms.database.helpers.migration.V331_AddMessageThreadDateSentIndex
 import org.thoughtcrime.securesms.database.helpers.migration.V332_WidenAttachmentMediaNameIndex
 import org.thoughtcrime.securesms.database.helpers.migration.V333_AddMediaOverviewIndexes
+import org.thoughtcrime.securesms.database.helpers.migration.V334_AddHiddenAtToRecipientTable
+import org.thoughtcrime.securesms.database.helpers.migration.V335_AddQuoteGroupRecipientIdColumn
+import org.thoughtcrime.securesms.database.helpers.migration.V336_EnsureHiddenAtOnRecipientTable
+import org.thoughtcrime.securesms.database.helpers.migration.V337_AddDeletedContactRecipient
+import org.thoughtcrime.securesms.database.helpers.migration.V338_AddThreadPendingMessageDeleteBefore
+import org.thoughtcrime.securesms.database.helpers.migration.V339_WidenMessageThreadDateIndex
+import org.thoughtcrime.securesms.database.helpers.migration.V340_ProfileAvatarFullUrl
+import org.thoughtcrime.securesms.database.helpers.migration.V341_AddProfileEtagToRecipientTable
 import org.thoughtcrime.securesms.database.SQLiteDatabase as SignalSqliteDatabase
 
 /**
@@ -379,10 +387,18 @@ object SignalDatabaseMigrations {
     330 to V330_AddHiddenPackColumns,
     331 to V331_AddMessageThreadDateSentIndex,
     332 to V332_WidenAttachmentMediaNameIndex,
-    333 to V333_AddMediaOverviewIndexes
+    333 to V333_AddMediaOverviewIndexes,
+    334 to V334_AddHiddenAtToRecipientTable,
+    335 to V335_AddQuoteGroupRecipientIdColumn,
+    336 to V336_EnsureHiddenAtOnRecipientTable,
+    337 to V337_AddDeletedContactRecipient,
+    338 to V338_AddThreadPendingMessageDeleteBefore,
+    339 to V339_WidenMessageThreadDateIndex,
+    340 to V340_ProfileAvatarFullUrl,
+    341 to V341_AddProfileEtagToRecipientTable
   )
 
-  const val DATABASE_VERSION = 333
+  const val DATABASE_VERSION = 341
 
   @JvmStatic
   fun migrate(context: Application, db: SignalSqliteDatabase, oldVersion: Int, newVersion: Int) {

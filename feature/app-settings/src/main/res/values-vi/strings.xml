@@ -493,7 +493,7 @@
     <string name="arrays__images">Hình ảnh</string>
     <string name="arrays__audio">Âm thanh</string>
     <string name="arrays__video">Video</string>
-    <string name="arrays__documents">Tài liệu</string>
+    <string name="arrays__files">Tệp</string>
     <string name="preferences__data_and_storage">Dữ liệu và lưu trữ</string>
     <string name="preferences_chats__when_using_mobile_data">Khi dùng dữ liệu di động</string>
     <string name="preferences_chats__when_using_wifi">Khi dùng Wi-Fi</string>
@@ -514,6 +514,10 @@
     <!-- Category title for the quality of the media to be sent -->
     <string name="DataAndStorageSettingsFragment__sent_media_quality">Chất lượng tập tin đa phương tiện đã gửi</string>
     <string name="DataAndStorageSettingsFragment__sending_high_quality_media_will_use_more_data">Việc gửi tập tin đa phương tiện chất lượng cao sẽ tốn nhiều lưu lượng hơn.</string>
+    <!-- Title of a toggle to autodownload large files -->
+    <string name="DataAndStorageSettingsFragment__autodownload_large_files_title">Auto-download large files</string>
+    <!-- Body of a toggle to autodownload large files. Placeholder is the file size like "200 MB" -->
+    <string name="DataAndStorageSettingsFragment__autodownload_large_files_body">Allow auto-downloads for files over %1$s</string>
     <!-- Disclaimer shown under the media auto-download settings. Placeholder is a formatted size like "100 KB". -->
     <string name="DataAndStorageSettingsFragment__voice_messages_and_stickers_under_size_are_always_auto_downloaded">Tin nhắn thoại và nhãn dán (dưới %1$s) luôn được tự động tải xuống.</string>
     <string name="DataAndStorageSettingsFragment__calls">Cuộc gọi</string>
@@ -700,17 +704,33 @@
 
     <!-- HiddenContactsScreen -->
     <!-- Title of the screen listing the contacts the user has hidden -->
-    <string name="HiddenContactsScreen__hidden_contacts">Liên hệ đã ẩn</string>
+    <string name="HiddenContactsScreen__hidden">Đã ẩn</string>
     <!-- Explanation at the top of the hidden contacts screen -->
-    <string name="HiddenContactsScreen__hidden_contacts_description">Liên hệ đã ẩn sẽ không xuất hiện khi tìm kiếm. Bạn sẽ nhận được một yêu cầu gửi tin nhắn nếu người này nhắn tin cho bạn. Nhấn vào một liên hệ để bỏ ẩn.</string>
-    <!-- Shown on the hidden contacts screen when the user hasn\'t hidden anyone -->
-    <string name="HiddenContactsScreen__no_hidden_contacts">Không có liên hệ đã ẩn</string>
+    <string name="HiddenContactsScreen__hidden_contacts_wont_show_up">Các liên hệ bị ẩn sẽ không hiển thị trong danh bạ hoặc kết quả tìm kiếm của bạn. Bạn sẽ nhận được yêu cầu nhắn tin từ các liên hệ bị ẩn nếu họ nhắn tin cho bạn.</string>
+    <!-- Row at the top of the hidden contacts list that lets the user pick another contact to hide -->
+    <string name="HiddenContactsScreen__add_a_contact">Thêm liên hệ</string>
+    <!-- Shown in the middle of the hidden contacts screen when the user hasn\'t hidden anyone -->
+    <string name="HiddenContactsScreen__no_hidden_contacts_title">Không có liên hệ đã ẩn</string>
+    <!-- Title of the screen where the user picks a contact to hide -->
+    <string name="HiddenContactsScreen__select_contact">Chọn liên hệ</string>
+    <!-- Hint in the search field above the list of contacts the user can pick to hide -->
+    <string name="HiddenContactsScreen__search">Tìm kiếm</string>
+    <!-- Dialog title asking whether to hide a contact. Placeholder is the contact\'s name. -->
+    <string name="HiddenContactsScreen__hide_s">Ẩn %1$s?</string>
+    <!-- Dialog body explaining what hiding a contact does -->
+    <string name="HiddenContactsScreen__hide_body">Người này sẽ không xuất hiện trong danh sách liên hệ của bạn và khi tìm kiếm. Nếu người này nhắn tin cho bạn trong tương lai, bạn sẽ nhận được một yêu cầu gửi tin nhắn. Bạn có thể quản lý những người đã ẩn trong phần cài đặt.</string>
+    <!-- Dialog button that hides a contact -->
+    <string name="HiddenContactsScreen__hide">Ẩn</string>
+    <!-- Snackbar shown after hiding a contact. Placeholder is the contact\'s name. -->
+    <string name="HiddenContactsScreen__s_has_been_hidden">%1$s đã được ẩn</string>
     <!-- Dialog title asking whether to unhide a contact. Placeholder is the contact\'s name. -->
     <string name="HiddenContactsScreen__unhide_s">Bỏ ẩn %1$s?</string>
     <!-- Dialog body explaining what unhiding a contact does -->
-    <string name="HiddenContactsScreen__unhide_body">Người này sẽ lại xuất hiện khi tìm kiếm và có thể xem hồ sơ của bạn.</string>
+    <string name="HiddenContactsScreen__this_person_will_appear">Người này sẽ hiển thị trong danh bạ và kết quả tìm kiếm của bạn.</string>
     <!-- Dialog button that unhides a contact -->
     <string name="HiddenContactsScreen__unhide">Bỏ ẩn</string>
+    <!-- Snackbar shown after unhiding a contact. Placeholder is the contact\'s name. -->
+    <string name="HiddenContactsScreen__s_has_been_unhidden">Đã bỏ ẩn %1$s</string>
 
     <!-- AppSettingsScreen -->
     <!-- String alerting user that backup storage limit has been reached -->

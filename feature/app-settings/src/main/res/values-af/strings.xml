@@ -494,7 +494,7 @@
     <string name="arrays__images">Beelde</string>
     <string name="arrays__audio">Klank</string>
     <string name="arrays__video">Video</string>
-    <string name="arrays__documents">Dokumente</string>
+    <string name="arrays__files">Lêers</string>
     <string name="preferences__data_and_storage">Data en stoorruimte</string>
     <string name="preferences_chats__when_using_mobile_data">Wanneer mobiele data gebruik word</string>
     <string name="preferences_chats__when_using_wifi">Wanneer Wi-Fi gebruik word</string>
@@ -515,6 +515,10 @@
     <!-- Category title for the quality of the media to be sent -->
     <string name="DataAndStorageSettingsFragment__sent_media_quality">Gestuurde mediakwaliteit</string>
     <string name="DataAndStorageSettingsFragment__sending_high_quality_media_will_use_more_data">Stuur van hoëkwaliteitmedia sal meer data gebruik.</string>
+    <!-- Title of a toggle to autodownload large files -->
+    <string name="DataAndStorageSettingsFragment__autodownload_large_files_title">Auto-download large files</string>
+    <!-- Body of a toggle to autodownload large files. Placeholder is the file size like "200 MB" -->
+    <string name="DataAndStorageSettingsFragment__autodownload_large_files_body">Allow auto-downloads for files over %1$s</string>
     <!-- Disclaimer shown under the media auto-download settings. Placeholder is a formatted size like "100 KB". -->
     <string name="DataAndStorageSettingsFragment__voice_messages_and_stickers_under_size_are_always_auto_downloaded">Stemboodskappe en plakkers (onder %1$s) word altyd outomaties afgelaai.</string>
     <string name="DataAndStorageSettingsFragment__calls">Oproepe</string>
@@ -703,17 +707,33 @@
 
     <!-- HiddenContactsScreen -->
     <!-- Title of the screen listing the contacts the user has hidden -->
-    <string name="HiddenContactsScreen__hidden_contacts">Versteekte kontakte</string>
+    <string name="HiddenContactsScreen__hidden">Versteek</string>
     <!-- Explanation at the top of the hidden contacts screen -->
-    <string name="HiddenContactsScreen__hidden_contacts_description">Versteekte kontakte verskyn nie wanneer jy soek nie. Jy sal \'n boodskapversoek kry as hulle vir jou \'n boodskap stuur. Tik op \'n kontak om hulle sigbaar te maak.</string>
-    <!-- Shown on the hidden contacts screen when the user hasn\'t hidden anyone -->
-    <string name="HiddenContactsScreen__no_hidden_contacts">Geen versteekte kontakte nie</string>
+    <string name="HiddenContactsScreen__hidden_contacts_wont_show_up">Versteekte kontakte sal nie in jou kontaklys of soekfunksie verskyn nie. Jy sal \'n boodskapversoek van versteekte kontakte ontvang as hulle vir jou \'n boodskap stuur.</string>
+    <!-- Row at the top of the hidden contacts list that lets the user pick another contact to hide -->
+    <string name="HiddenContactsScreen__add_a_contact">Voeg \'n kontak by</string>
+    <!-- Shown in the middle of the hidden contacts screen when the user hasn\'t hidden anyone -->
+    <string name="HiddenContactsScreen__no_hidden_contacts_title">Geen versteekte kontakte nie</string>
+    <!-- Title of the screen where the user picks a contact to hide -->
+    <string name="HiddenContactsScreen__select_contact">Kies kontak</string>
+    <!-- Hint in the search field above the list of contacts the user can pick to hide -->
+    <string name="HiddenContactsScreen__search">Soek</string>
+    <!-- Dialog title asking whether to hide a contact. Placeholder is the contact\'s name. -->
+    <string name="HiddenContactsScreen__hide_s">Versteek %1$s?</string>
+    <!-- Dialog body explaining what hiding a contact does -->
+    <string name="HiddenContactsScreen__hide_body">Hierdie persoon sal nie in jou kontaklys en soekfunksie verskyn nie.. Indien hulle in die toekoms aan jou \'n boodskap stuur, sal jy \'n boodskapversoek ontvang. Jy kan mense wat jy versteek het in instellings bestuur.</string>
+    <!-- Dialog button that hides a contact -->
+    <string name="HiddenContactsScreen__hide">Versteek</string>
+    <!-- Snackbar shown after hiding a contact. Placeholder is the contact\'s name. -->
+    <string name="HiddenContactsScreen__s_has_been_hidden">%1$s is versteek</string>
     <!-- Dialog title asking whether to unhide a contact. Placeholder is the contact\'s name. -->
     <string name="HiddenContactsScreen__unhide_s">Maak %1$ssigbaar?</string>
     <!-- Dialog body explaining what unhiding a contact does -->
-    <string name="HiddenContactsScreen__unhide_body">Hierdie persoon sal wys wanneer jy weer \'n soektog doen, en sal jou profiel kan sien.</string>
+    <string name="HiddenContactsScreen__this_person_will_appear">Hierdie persoon sal in jou kontaklys en soekfunksie verskyn.</string>
     <!-- Dialog button that unhides a contact -->
     <string name="HiddenContactsScreen__unhide">Maak sigbaar</string>
+    <!-- Snackbar shown after unhiding a contact. Placeholder is the contact\'s name. -->
+    <string name="HiddenContactsScreen__s_has_been_unhidden">%1$s is sigbaar gemaak</string>
 
     <!-- AppSettingsScreen -->
     <!-- String alerting user that backup storage limit has been reached -->

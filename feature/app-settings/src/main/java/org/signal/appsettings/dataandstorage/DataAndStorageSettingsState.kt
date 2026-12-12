@@ -14,6 +14,9 @@ import org.signal.core.models.media.SentMediaQuality
 data class DataAndStorageSettingsState(
   val totalStorageUseBytes: Long? = null,
   val autoDownload: Map<AutoDownloadNetwork, Set<AutoDownloadMediaType>> = emptyMap(),
+  val showAutoDownloadLargeFiles: Boolean = false,
+  val autoDownloadLargeFiles: Boolean = false,
+  val autoDownloadLargeFilesBytes: Long = 0,
   val alwaysAutoDownloadedBytes: Long = 0,
   val sentMediaQuality: SentMediaQuality = SentMediaQuality.STANDARD,
   val callDataMode: CallDataMode = CallDataMode.HIGH_ALWAYS,
@@ -24,6 +27,9 @@ data class DataAndStorageSettingsState(
 ) {
 
   fun autoDownloadFor(network: AutoDownloadNetwork): Set<AutoDownloadMediaType> = autoDownload[network].orEmpty()
+
+  val canToggleAutoDownloadLargeFiles: Boolean
+    get() = AutoDownloadNetwork.entries.any { network -> AutoDownloadMediaType.DOCUMENTS in autoDownloadFor(network) }
 
   /** Whichever dialog the screen is showing, if any. */
   sealed interface Dialog {

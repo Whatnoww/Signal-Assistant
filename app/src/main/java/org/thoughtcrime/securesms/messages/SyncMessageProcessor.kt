@@ -25,6 +25,7 @@ import org.signal.libsignal.protocol.ServiceId.Pni
 import org.signal.libsignal.protocol.SignalProtocolAddress
 import org.signal.libsignal.protocol.state.KyberPreKeyRecord
 import org.signal.libsignal.protocol.state.SignedPreKeyRecord
+import org.signal.remoteconfig.RemoteConfig
 import org.signal.ringrtc.CallException
 import org.signal.ringrtc.CallId
 import org.signal.ringrtc.CallLinkRootKey
@@ -32,6 +33,8 @@ import org.thoughtcrime.securesms.attachments.Attachment
 import org.thoughtcrime.securesms.attachments.DatabaseAttachment
 import org.thoughtcrime.securesms.attachments.TombstoneAttachment
 import org.thoughtcrime.securesms.components.settings.app.changenumber.ChangeNumberRepository
+import org.thoughtcrime.securesms.contacts.management.ContactsManagementRepository
+import org.thoughtcrime.securesms.contacts.management.ContactsManagementRepository.DeleteResult
 import org.thoughtcrime.securesms.contactshare.Contact
 import org.thoughtcrime.securesms.database.AttachmentTable
 import org.thoughtcrime.securesms.database.CallLinkTable
@@ -109,6 +112,7 @@ import org.thoughtcrime.securesms.messages.SignalServiceProtoUtil.toSignalServic
 import org.thoughtcrime.securesms.messages.SignalServiceProtoUtil.type
 import org.thoughtcrime.securesms.mms.MmsException
 import org.thoughtcrime.securesms.mms.OutgoingMessage
+import org.thoughtcrime.securesms.mms.QuoteMissingState
 import org.thoughtcrime.securesms.mms.QuoteModel
 import org.thoughtcrime.securesms.notifications.MarkReadReceiver
 import org.thoughtcrime.securesms.payments.MobileCoinPublicAddress
@@ -144,6 +148,7 @@ import org.whispersystems.signalservice.internal.push.SyncMessage.Blocked
 import org.whispersystems.signalservice.internal.push.SyncMessage.CallLinkUpdate
 import org.whispersystems.signalservice.internal.push.SyncMessage.CallLogEvent
 import org.whispersystems.signalservice.internal.push.SyncMessage.Configuration
+import org.whispersystems.signalservice.internal.push.SyncMessage.DeleteContact
 import org.whispersystems.signalservice.internal.push.SyncMessage.FetchLatest
 import org.whispersystems.signalservice.internal.push.SyncMessage.MessageRequestResponse
 import org.whispersystems.signalservice.internal.push.SyncMessage.Read
@@ -155,6 +160,7 @@ import org.whispersystems.signalservice.internal.push.Verified
 import java.io.IOException
 import java.util.UUID
 import java.util.concurrent.TimeUnit
+import kotlin.jvm.optionals.getOrNull
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.seconds
@@ -198,6 +204,7 @@ object SyncMessageProcessor {
       syncMessage.attachmentBackfillRequest != null -> handleSynchronizeAttachmentBackfillRequest(syncMessage.attachmentBackfillRequest!!, envelope.clientTimestamp!!)
       syncMessage.attachmentBackfillResponse != null -> handleSynchronizeAttachmentBackfillResponse(syncMessage.attachmentBackfillResponse!!, envelope.clientTimestamp!!)
       syncMessage.usernameChange != null -> handleSynchronizeUsernameChange(envelope.clientTimestamp!!)
+      syncMessage.deleteContact != null -> handleSynchronizeDeleteContact(context, syncMessage.deleteContact!!, envelope.clientTimestamp!!)
       else -> warn(envelope.clientTimestamp!!, "Contains no known sync types...")
     }
   }
@@ -258,7 +265,7 @@ object SyncMessageProcessor {
           threadId = SignalDatabase.threads.getOrCreateThreadIdFor(getSyncMessageDestination(sent))
         }
         dataMessage.groupCallUpdate != null -> DataMessageProcessor.handleGroupCallUpdateMessage(envelope, senderRecipient.id, groupId, batchCache)
-        dataMessage.isEmptyGroupV2Message -> warn(envelope.clientTimestamp!!, "Empty GV2 message! Doing nothing.")
+        dataMessage.isEmptyGroupV2Message && dataMessage.isViewOnce != true -> warn(envelope.clientTimestamp!!, "Empty GV2 message! Doing nothing.")
         dataMessage.isExpirationUpdate -> threadId = handleSynchronizeSentExpirationUpdate(sent)
         dataMessage.storyContext != null -> threadId = handleSynchronizeSentStoryReply(sent, envelope.clientTimestamp!!)
         dataMessage.reaction != null -> {
@@ -267,7 +274,7 @@ object SyncMessageProcessor {
         }
         dataMessage.hasRemoteDelete -> DataMessageProcessor.handleRemoteDelete(context, envelope, dataMessage, senderRecipient.id, earlyMessageCacheEntry, batchCache)
         dataMessage.payment != null -> log(envelope.clientTimestamp!!, "Ignoring payment notification/activation from sync transcript; payment row arrives via SyncMessage.OutgoingPayment.")
-        dataMessage.isMediaMessage || dataMessage.giftBadge != null -> threadId = handleSynchronizeSentMediaMessage(context, sent, envelope.clientTimestamp!!, senderRecipient)
+        dataMessage.isMediaMessage || dataMessage.giftBadge != null || dataMessage.isViewOnce == true -> threadId = handleSynchronizeSentMediaMessage(context, sent, envelope.clientTimestamp!!, senderRecipient)
         dataMessage.pollCreate != null -> threadId = handleSynchronizedPollCreate(envelope, dataMessage, sent, senderRecipient)
         dataMessage.pollVote != null -> {
           val destination = getSyncMessageDestination(sent)
@@ -308,7 +315,7 @@ object SyncMessageProcessor {
 
       if (SignalStore.rateLimit.needsRecaptcha()) {
         log(envelope.clientTimestamp!!, "Got a sent transcript while in reCAPTCHA mode. Assuming we're good to message again.")
-        RateLimitUtil.retryAllRateLimitedMessages(context)
+        RateLimitUtil.retryAllRateLimitedMessages()
       }
 
       SignalStore.misc.lastSyncMessageSeenTimeMs = System.currentTimeMillis()
@@ -469,11 +476,12 @@ object SyncMessageProcessor {
         id = targetQuote.id,
         author = targetQuote.author,
         text = targetQuote.displayText.toString(),
-        isOriginalMissing = targetQuote.isOriginalMissing,
+        missingState = targetQuote.missingState,
         attachment = null,
         mentions = null,
         type = targetQuote.quoteType,
-        bodyRanges = null
+        bodyRanges = null,
+        groupRecipientId = targetQuote.groupRecipientId
       )
     } else {
       null
@@ -702,7 +710,7 @@ object SyncMessageProcessor {
       return
     }
 
-    if (MessageContentProcessor.updateGv2GroupFromServerOrP2PChange(context, envelope.clientTimestamp!!, dataMessage.groupV2!!, SignalDatabase.groups.getGroup(groupId), triggeringMessage = TriggeringMessage(serverGuid = null, receivedTime = null, sentBySelf = true)) == null) {
+    if (MessageContentProcessor.updateGv2GroupFromServerOrP2PChange(context, envelope.clientTimestamp!!, dataMessage.groupV2!!, SignalDatabase.groups.getGroup(groupId), triggeringMessage = TriggeringMessage(serverGuid = null, receivedTime = null, sentBySelf = true, sender = SignalStore.account.requireAci(), deleteData = dataMessage.groupV2!!.deleteData)) == null) {
       log(envelope.clientTimestamp!!, "Ignoring GV2 message for group we are not currently in $groupId")
     }
   }
@@ -789,7 +797,7 @@ object SyncMessageProcessor {
           quoteBody = story.body
           bodyBodyRanges = story.messageRanges
         }
-        quoteModel = QuoteModel(sentTimestamp, storyAuthorRecipient, quoteBody, false, story.slideDeck.asAttachments().firstOrNull(), emptyList(), QuoteModel.Type.NORMAL, bodyBodyRanges)
+        quoteModel = QuoteModel(sentTimestamp, storyAuthorRecipient, quoteBody, QuoteMissingState.None, story.slideDeck.asAttachments().firstOrNull(), emptyList(), QuoteModel.Type.NORMAL, bodyBodyRanges)
         expiresInMillis = dataMessage.expireTimerDuration.inWholeMilliseconds
       } else {
         warn(envelopeTimestamp, "Story has replies disabled. Dropping reply.")
@@ -2208,6 +2216,32 @@ object SyncMessageProcessor {
     log(timestamp, "[handleSynchronizeUsernameChange] Synchronize username change. Resetting KT.")
 
     KeyTransparencyApi.reset(aci = SignalStore.account.requireAci().libSignalAci, field = KeyTransparency.AccountDataField.USERNAME_HASH, keyTransparencyStore = KeyTransparencyStore)
+  }
+
+  private fun handleSynchronizeDeleteContact(context: Context, deleteContact: DeleteContact, timestamp: Long) {
+    if (!RemoteConfig.contactDelete) {
+      warn(timestamp, "[handleSynchronizeDeleteContact] Contact delete is not enabled. Ignoring.")
+      return
+    }
+
+    val serviceId = ServiceId.parseOrNull(deleteContact.serviceId)
+    if (serviceId == null) {
+      warn(timestamp, "[handleSynchronizeDeleteContact] Missing or invalid service ID. Ignoring.")
+      return
+    }
+
+    val recipientId = SignalDatabase.recipients.getByServiceId(serviceId).getOrNull()
+    if (recipientId == null) {
+      log(timestamp, "[handleSynchronizeDeleteContact] No recipient for $serviceId. Nothing to delete.")
+      return
+    }
+
+    log(timestamp, "[handleSynchronizeDeleteContact] Deleting $recipientId")
+
+    val result = ContactsManagementRepository(context).beginContactDeleteFromSyncMessage(recipientId)
+    if (result is DeleteResult.NotEligible) {
+      warn(timestamp, "[handleSynchronizeDeleteContact] Could not delete $recipientId: ${result.reason.javaClass.simpleName}")
+    }
   }
 
   private fun ConversationIdentifier.toRecipientId(): RecipientId? {

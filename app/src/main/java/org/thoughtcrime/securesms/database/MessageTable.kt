@@ -24,6 +24,7 @@ import android.text.SpannableString
 import android.text.TextUtils
 import androidx.annotation.VisibleForTesting
 import androidx.core.content.contentValuesOf
+import okio.ByteString.Companion.toByteString
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
@@ -42,6 +43,7 @@ import org.signal.core.database.update
 import org.signal.core.database.withFtsSecureDelete
 import org.signal.core.database.withinTransaction
 import org.signal.core.models.ServiceId
+import org.signal.core.models.ServiceId.ACI
 import org.signal.core.models.database.AttachmentId
 import org.signal.core.models.recipients.RecipientId
 import org.signal.core.util.Base64
@@ -63,6 +65,7 @@ import org.signal.core.util.requireBoolean
 import org.signal.core.util.requireInt
 import org.signal.core.util.requireLong
 import org.signal.core.util.requireLongOrNull
+import org.signal.core.util.requireNonNullBlob
 import org.signal.core.util.requireNonNullString
 import org.signal.core.util.requireString
 import org.signal.core.util.toInt
@@ -98,6 +101,7 @@ import org.thoughtcrime.securesms.database.documents.IdentityKeyMismatchSet
 import org.thoughtcrime.securesms.database.documents.NetworkFailure
 import org.thoughtcrime.securesms.database.documents.NetworkFailureSet
 import org.thoughtcrime.securesms.database.model.GroupCallUpdateDetailsUtil
+import org.thoughtcrime.securesms.database.model.GroupsV2UpdateMessageConverter
 import org.thoughtcrime.securesms.database.model.Mention
 import org.thoughtcrime.securesms.database.model.MessageExportStatus
 import org.thoughtcrime.securesms.database.model.MessageId
@@ -126,6 +130,7 @@ import org.thoughtcrime.securesms.database.model.databaseprotos.SessionSwitchove
 import org.thoughtcrime.securesms.database.model.databaseprotos.ThreadMergeEvent
 import org.thoughtcrime.securesms.dependencies.AppDependencies
 import org.thoughtcrime.securesms.groups.GroupMigrationMembershipChange
+import org.thoughtcrime.securesms.groups.stripGroupStateForStorage
 import org.thoughtcrime.securesms.jobs.OptimizeMessageSearchIndexJob
 import org.thoughtcrime.securesms.jobs.ThreadUpdateJob
 import org.thoughtcrime.securesms.jobs.TrimThreadJob
@@ -135,6 +140,7 @@ import org.thoughtcrime.securesms.mms.IncomingMessage
 import org.thoughtcrime.securesms.mms.MessageGroupContext
 import org.thoughtcrime.securesms.mms.MmsException
 import org.thoughtcrime.securesms.mms.OutgoingMessage
+import org.thoughtcrime.securesms.mms.QuoteMissingState
 import org.thoughtcrime.securesms.mms.QuoteModel
 import org.thoughtcrime.securesms.mms.SlideDeck
 import org.thoughtcrime.securesms.notifications.v2.ConversationId
@@ -214,6 +220,7 @@ open class MessageTable(context: Context?, databaseHelper: SignalDatabase) : Dat
     const val QUOTE_MISSING = "quote_missing"
     const val QUOTE_BODY_RANGES = "quote_mentions"
     const val QUOTE_TYPE = "quote_type"
+    const val QUOTE_GROUP_RECIPIENT_ID = "quote_group_recipient_id"
     const val SHARED_CONTACTS = "shared_contacts"
     const val LINK_PREVIEWS = "link_previews"
     const val MENTIONS_SELF = "mentions_self"
@@ -311,7 +318,8 @@ open class MessageTable(context: Context?, databaseHelper: SignalDatabase) : Dat
         $STORY_ARCHIVED INTEGER DEFAULT 0,
         $STARRED INTEGER DEFAULT 0,
         $COLLAPSED_STATE INTEGER DEFAULT 0,
-        $COLLAPSED_HEAD_ID INTEGER DEFAULT 0
+        $COLLAPSED_HEAD_ID INTEGER DEFAULT 0,
+        $QUOTE_GROUP_RECIPIENT_ID INTEGER DEFAULT NULL
       )
     """
 
@@ -331,6 +339,7 @@ open class MessageTable(context: Context?, databaseHelper: SignalDatabase) : Dat
     private const val INDEX_RATE_LIMITED = "message_rate_limited_index"
     private const val INDEX_SCHEDULED_NON_STORY = "message_scheduled_non_story_index"
     private const val INDEX_MESSAGE_PINNED_UNTIL = "message_pinned_until_index"
+    private const val INDEX_QUOTE_ID_QUOTE_AUTHOR_SCHEDULED_DATE_LATEST_REVISION_ID = "message_quote_id_quote_author_scheduled_date_latest_revision_id_index"
 
     @JvmField
     val CREATE_INDEXS = arrayOf(
@@ -341,8 +350,8 @@ open class MessageTable(context: Context?, databaseHelper: SignalDatabase) : Dat
       "CREATE INDEX IF NOT EXISTS message_reactions_unread_index ON $TABLE_NAME ($REACTIONS_UNREAD);",
       "CREATE INDEX IF NOT EXISTS $INDEX_STORY_TYPE ON $TABLE_NAME ($STORY_TYPE);",
       "CREATE INDEX IF NOT EXISTS message_parent_story_id_index ON $TABLE_NAME ($PARENT_STORY_ID);",
-      "CREATE INDEX IF NOT EXISTS $INDEX_THREAD_STORY_SCHEDULED_DATE_LATEST_REVISION_ID ON $TABLE_NAME ($THREAD_ID, $DATE_RECEIVED, $STORY_TYPE, $PARENT_STORY_ID, $SCHEDULED_DATE, $LATEST_REVISION_ID);",
-      "CREATE INDEX IF NOT EXISTS message_quote_id_quote_author_scheduled_date_latest_revision_id_index ON $TABLE_NAME ($QUOTE_ID, $QUOTE_AUTHOR, $SCHEDULED_DATE, $LATEST_REVISION_ID);",
+      "CREATE INDEX IF NOT EXISTS $INDEX_THREAD_STORY_SCHEDULED_DATE_LATEST_REVISION_ID ON $TABLE_NAME ($THREAD_ID, $DATE_RECEIVED, $STORY_TYPE, $PARENT_STORY_ID, $SCHEDULED_DATE, $LATEST_REVISION_ID, $VIEW_ONCE, $FROM_RECIPIENT_ID);",
+      "CREATE INDEX IF NOT EXISTS $INDEX_QUOTE_ID_QUOTE_AUTHOR_SCHEDULED_DATE_LATEST_REVISION_ID ON $TABLE_NAME ($QUOTE_ID, $QUOTE_AUTHOR, $SCHEDULED_DATE, $LATEST_REVISION_ID);",
       "CREATE INDEX IF NOT EXISTS message_exported_index ON $TABLE_NAME ($EXPORTED);",
       "CREATE INDEX IF NOT EXISTS message_id_type_payment_transactions_index ON $TABLE_NAME ($ID,$TYPE) WHERE $TYPE & ${MessageTypes.SPECIAL_TYPE_PAYMENTS_NOTIFICATION} != 0;",
       "CREATE INDEX IF NOT EXISTS message_original_message_id_index ON $TABLE_NAME ($ORIGINAL_MESSAGE_ID);",
@@ -405,6 +414,7 @@ open class MessageTable(context: Context?, databaseHelper: SignalDatabase) : Dat
       QUOTE_TYPE,
       QUOTE_MISSING,
       QUOTE_BODY_RANGES,
+      QUOTE_GROUP_RECIPIENT_ID,
       SHARED_CONTACTS,
       LINK_PREVIEWS,
       UNIDENTIFIED,
@@ -1236,24 +1246,33 @@ open class MessageTable(context: Context?, databaseHelper: SignalDatabase) : Dat
   }
 
   fun insertEditMessageInbox(mediaMessage: IncomingMessage, targetMessage: MmsMessageRecord, skipThreadUpdate: Boolean = false): Optional<InsertResult> {
-    val insertResult = insertMessageInbox(retrieved = mediaMessage, editedMessage = targetMessage, notifyObservers = false, skipThreadUpdate = skipThreadUpdate)
+    // An edit can target an older revision than the one on screen, so build it off the newest revision.
+    val latestRevisionId = getLatestRevisionIdForChain(targetMessage.getOriginalOrOwnMessageId().id)
+    val latestRevision = if (latestRevisionId == targetMessage.id) {
+      targetMessage
+    } else {
+      getMessageRecord(latestRevisionId).withAttachments() as MmsMessageRecord
+    }
+
+    val insertResult = insertMessageInbox(retrieved = mediaMessage, editedMessage = latestRevision, notifyObservers = false, skipThreadUpdate = skipThreadUpdate)
 
     if (insertResult.isPresent) {
       val (messageId) = insertResult.get()
 
-      if (targetMessage.expireStarted > 0) {
-        markExpireStarted(messageId, targetMessage.expireStarted)
+      if (latestRevision.expireStarted > 0) {
+        markExpireStarted(messageId, latestRevision.expireStarted)
       }
 
+      val chainOriginalId = latestRevision.getOriginalOrOwnMessageId().id
       writableDatabase.update(TABLE_NAME)
         .values(LATEST_REVISION_ID to messageId)
-        .where("$ID != ? AND ($ID = ? OR $LATEST_REVISION_ID = ? OR $ORIGINAL_MESSAGE_ID = ?)", messageId, targetMessage.id, targetMessage.id, targetMessage.getOriginalOrOwnMessageId().id)
+        .where("$ID != ? AND ($ID = ? OR $ORIGINAL_MESSAGE_ID = ?)", messageId, chainOriginalId, chainOriginalId)
         .run()
 
-      reactions.moveReactionsToNewMessage(newMessageId = messageId, previousId = targetMessage.id)
-      movePinnedDetailsToNewMessage(newMessageId = messageId, previousId = targetMessage.id)
+      reactions.moveReactionsToNewMessage(newMessageId = messageId, previousId = latestRevision.id)
+      movePinnedDetailsToNewMessage(newMessageId = messageId, previousId = latestRevision.id)
 
-      notifyConversationListeners(targetMessage.threadId)
+      notifyConversationListeners(latestRevision.threadId)
     }
 
     return insertResult
@@ -1512,6 +1531,13 @@ open class MessageTable(context: Context?, databaseHelper: SignalDatabase) : Dat
     return readableDatabase
       .exists(TABLE_NAME)
       .where("$IS_STORY_CLAUSE AND $ID = ?", messageId)
+      .run()
+  }
+
+  fun isArchivedStory(messageId: Long): Boolean {
+    return readableDatabase
+      .exists(TABLE_NAME)
+      .where("$IS_ARCHIVED_STORY_CLAUSE AND $ID = ?", messageId)
       .run()
   }
 
@@ -1886,14 +1912,16 @@ open class MessageTable(context: Context?, databaseHelper: SignalDatabase) : Dat
 
   /**
    * Delete all the stories received from the recipient in 1:1 stories
+   *
+   * @param maxMessageId Stories with a higher ID are left alone.
    */
-  fun deleteStoriesForRecipient(recipientId: RecipientId): Int {
+  fun deleteStoriesForRecipient(recipientId: RecipientId, maxMessageId: Long = Long.MAX_VALUE): Int {
     return writableDatabase.withinTransaction { db ->
       val threadId = threads.getThreadIdFor(recipientId) ?: return@withinTransaction 0
 
       val storyIds = db.select(ID)
         .from("$TABLE_NAME INDEXED BY $INDEX_STORY_TYPE")
-        .where("$IS_STORY_CLAUSE AND $THREAD_ID = ?", threadId)
+        .where("$IS_STORY_CLAUSE AND $THREAD_ID = ? AND $ID <= ?", threadId, maxMessageId)
         .run()
         .readToList { it.requireLong(ID) }
 
@@ -2186,6 +2214,15 @@ open class MessageTable(context: Context?, databaseHelper: SignalDatabase) : Dat
     }
   }
 
+  /**
+   * Returns the [DATE_RECEIVED] of the newest message in the conversation, or null if it has none.
+   */
+  fun getLatestDateReceived(threadId: Long): Long? {
+    return getConversation(threadId, limit = 1).use { cursor ->
+      if (cursor.moveToFirst()) cursor.requireLong(DATE_RECEIVED) else null
+    }
+  }
+
   fun getMessageRecordOrNull(messageId: Long): MessageRecord? {
     queryMessages(RAW_ID_WHERE, buildArgs(messageId)).use { cursor ->
       return MmsReader(cursor).firstOrNull()
@@ -2294,14 +2331,18 @@ open class MessageTable(context: Context?, databaseHelper: SignalDatabase) : Dat
       .run()
       .readToSingleLong(0)
 
+    return getLatestRevisionIdForChain(if (chainOriginalId > 0) chainOriginalId else messageId)
+  }
+
+  private fun getLatestRevisionIdForChain(chainOriginalId: Long): Long {
     return readableDatabase
       .select(ID)
       .from(TABLE_NAME)
-      .where("$ORIGINAL_MESSAGE_ID = ?", if (chainOriginalId > 0) chainOriginalId else messageId)
+      .where("$ORIGINAL_MESSAGE_ID = ?", chainOriginalId)
       .orderBy("$ID DESC")
       .limit(1)
       .run()
-      .readToSingleLong(messageId)
+      .readToSingleLong(chainOriginalId)
   }
 
   fun getMessages(messageIds: Collection<Long?>): MmsReader {
@@ -2956,12 +2997,23 @@ open class MessageTable(context: Context?, databaseHelper: SignalDatabase) : Dat
       val quoteAuthor = cursor.requireLong(QUOTE_AUTHOR)
       val quoteText = cursor.requireString(QUOTE_BODY)
       val quoteType = cursor.requireInt(QUOTE_TYPE)
-      val quoteMissing = cursor.requireBoolean(QUOTE_MISSING)
+      val quoteMissingState = QuoteMissingState.fromCode(cursor.requireInt(QUOTE_MISSING))
+      val quoteGroupRecipientId = cursor.requireLongOrNull(QUOTE_GROUP_RECIPIENT_ID)?.let { RecipientId.from(it) }
       val quoteAttachment: Attachment? = associatedAttachments.filter { it.quote }.firstOrNull()
       val quoteMentions: List<Mention> = parseQuoteMentions(cursor)
       val quoteBodyRanges: BodyRangeList? = parseQuoteBodyRanges(cursor)
       val quote: QuoteModel? = if (quoteId != QUOTE_NOT_PRESENT_ID && quoteAuthor > 0 && (!TextUtils.isEmpty(quoteText) || quoteAttachment != null)) {
-        QuoteModel(quoteId, RecipientId.from(quoteAuthor), quoteText ?: "", quoteMissing, quoteAttachment, quoteMentions, QuoteModel.Type.fromCode(quoteType), quoteBodyRanges)
+        QuoteModel(
+          id = quoteId,
+          author = RecipientId.from(quoteAuthor),
+          text = quoteText ?: "",
+          missingState = quoteMissingState,
+          attachment = quoteAttachment,
+          mentions = quoteMentions,
+          type = QuoteModel.Type.fromCode(quoteType),
+          bodyRanges = quoteBodyRanges,
+          groupRecipientId = quoteGroupRecipientId
+        )
       } else {
         null
       }
@@ -3004,14 +3056,10 @@ open class MessageTable(context: Context?, databaseHelper: SignalDatabase) : Dat
         OutgoingMessage.groupUpdateMessage(
           threadRecipient = threadRecipient,
           groupContext = if (messageExtras != null) MessageGroupContext(messageExtras, MessageTypes.isGroupV2(outboxType)) else MessageGroupContext(body, MessageTypes.isGroupV2(outboxType)),
-          avatar = attachments,
           sentTimeMillis = timestamp,
-          expiresIn = 0,
-          viewOnce = false,
-          quote = quote,
-          contacts = contacts,
-          previews = previews,
-          mentions = mentions
+          messageExtras = messageExtras,
+          networkFailures = networkFailures,
+          mismatches = mismatches
         )
       } else if (MessageTypes.isExpirationTimerUpdate(outboxType)) {
         OutgoingMessage.expirationUpdateMessage(
@@ -3185,7 +3233,7 @@ open class MessageTable(context: Context?, databaseHelper: SignalDatabase) : Dat
       LATEST_REVISION_ID to null,
       ORIGINAL_MESSAGE_ID to editedMessage?.getOriginalOrOwnMessageId()?.id,
       REVISION_NUMBER to (editedMessage?.revisionNumber?.inc() ?: 0),
-      MESSAGE_EXTRAS to (retrieved.messageExtras?.encode())
+      MESSAGE_EXTRAS to retrieved.messageExtras?.stripGroupStateForStorage()?.encode()
     )
 
     val quoteAttachments: MutableList<Attachment> = mutableListOf()
@@ -3194,7 +3242,8 @@ open class MessageTable(context: Context?, databaseHelper: SignalDatabase) : Dat
       contentValues.put(QUOTE_BODY, retrieved.quote.text)
       contentValues.put(QUOTE_AUTHOR, retrieved.quote.author.serialize())
       contentValues.put(QUOTE_TYPE, retrieved.quote.type.code)
-      contentValues.put(QUOTE_MISSING, if (retrieved.quote.isOriginalMissing) 1 else 0)
+      contentValues.put(QUOTE_MISSING, retrieved.quote.missingState.code)
+      contentValues.put(QUOTE_GROUP_RECIPIENT_ID, retrieved.quote.groupRecipientId?.toLong())
 
       val quoteBodyRanges: BodyRangeList.Builder = retrieved.quote.bodyRanges?.newBuilder() ?: BodyRangeList.Builder()
       val mentionsList = MentionUtil.mentionsToBodyRangeList(retrieved.quote.mentions)
@@ -3264,9 +3313,9 @@ open class MessageTable(context: Context?, databaseHelper: SignalDatabase) : Dat
       if (retrieved.quote != null && editedMessage.quote != null) {
         writableDatabase.execSQL(
           """  
-          WITH o as (SELECT $QUOTE_ID, $QUOTE_AUTHOR, $QUOTE_BODY, $QUOTE_TYPE, $QUOTE_MISSING, $QUOTE_BODY_RANGES FROM $TABLE_NAME WHERE $ID = ${editedMessage.id})
+          WITH o as (SELECT $QUOTE_ID, $QUOTE_AUTHOR, $QUOTE_BODY, $QUOTE_TYPE, $QUOTE_MISSING, $QUOTE_BODY_RANGES, $QUOTE_GROUP_RECIPIENT_ID FROM $TABLE_NAME WHERE $ID = ${editedMessage.id})
           UPDATE $TABLE_NAME
-          SET $QUOTE_ID = old.$QUOTE_ID, $QUOTE_AUTHOR = old.$QUOTE_AUTHOR, $QUOTE_BODY = old.$QUOTE_BODY, $QUOTE_TYPE = old.$QUOTE_TYPE, $QUOTE_MISSING = old.$QUOTE_MISSING, $QUOTE_BODY_RANGES = old.$QUOTE_BODY_RANGES
+          SET $QUOTE_ID = old.$QUOTE_ID, $QUOTE_AUTHOR = old.$QUOTE_AUTHOR, $QUOTE_BODY = old.$QUOTE_BODY, $QUOTE_TYPE = old.$QUOTE_TYPE, $QUOTE_MISSING = old.$QUOTE_MISSING, $QUOTE_BODY_RANGES = old.$QUOTE_BODY_RANGES, $QUOTE_GROUP_RECIPIENT_ID = old.$QUOTE_GROUP_RECIPIENT_ID
           FROM o old
           WHERE $TABLE_NAME.$ID = $messageId
           """
@@ -3596,7 +3645,7 @@ open class MessageTable(context: Context?, databaseHelper: SignalDatabase) : Dat
     var editedMessage: MessageRecord? = null
     if (message.isMessageEdit) {
       try {
-        editedMessage = getMessageRecord(getLatestRevisionId(message.messageToEdit))
+        editedMessage = getMessageRecord(getLatestRevisionId(message.messageToEdit)).withAttachments()
         if (!MessageConstraintsUtil.isValidEditMessageSend(editedMessage)) {
           throw MmsException("Message is not valid to edit")
         }
@@ -3638,7 +3687,7 @@ open class MessageTable(context: Context?, databaseHelper: SignalDatabase) : Dat
     contentValues.put(PARENT_STORY_ID, parentStoryId)
     contentValues.put(SCHEDULED_DATE, message.scheduledDate)
     contentValues.putNull(LATEST_REVISION_ID)
-    contentValues.put(MESSAGE_EXTRAS, message.messageExtras?.encode())
+    contentValues.put(MESSAGE_EXTRAS, message.messageExtras?.stripGroupStateForStorage()?.encode())
 
     if (editedMessage != null) {
       contentValues.put(ORIGINAL_MESSAGE_ID, editedMessage.getOriginalOrOwnMessageId().id)
@@ -3662,7 +3711,8 @@ open class MessageTable(context: Context?, databaseHelper: SignalDatabase) : Dat
       contentValues.put(QUOTE_AUTHOR, message.outgoingQuote.author.serialize())
       contentValues.put(QUOTE_BODY, updated.bodyAsString)
       contentValues.put(QUOTE_TYPE, message.outgoingQuote.type.code)
-      contentValues.put(QUOTE_MISSING, if (message.outgoingQuote.isOriginalMissing) 1 else 0)
+      contentValues.put(QUOTE_MISSING, message.outgoingQuote.missingState.code)
+      contentValues.put(QUOTE_GROUP_RECIPIENT_ID, message.outgoingQuote.groupRecipientId?.toLong())
 
       val adjustedQuoteBodyRanges = message.outgoingQuote.bodyRanges.adjustBodyRanges(updated.bodyAdjustments)
       val quoteBodyRanges: BodyRangeList.Builder = if (adjustedQuoteBodyRanges != null) {
@@ -4450,6 +4500,10 @@ open class MessageTable(context: Context?, databaseHelper: SignalDatabase) : Dat
     return deleteMessagesInThread(listOf(threadId), extraWhere)
   }
 
+  fun deleteMessagesInThreadUpToId(threadId: Long, maxMessageId: Long): Int {
+    return deleteMessagesInThread(listOf(threadId), "AND ${TABLE_NAME}.$ID <= $maxMessageId")
+  }
+
   fun deleteMessagesInThread(threadIds: Collection<Long>, extraWhere: String = ""): Int {
     var totalDeletedCount = 0
 
@@ -4526,6 +4580,179 @@ open class MessageTable(context: Context?, databaseHelper: SignalDatabase) : Dat
     SignalTrace.endSection()
 
     return totalDeletedCount
+  }
+
+  /**
+   * Deletes every message [recipientId] sent, across all chats, up to and including [maxMessageId].
+   *
+   * @return The threads that lost messages.
+   */
+  fun deleteMessagesFromRecipient(recipientId: RecipientId, maxMessageId: Long): Set<Long> {
+    val threadIds: Set<Long> = readableDatabase
+      .select("DISTINCT $THREAD_ID")
+      .from(TABLE_NAME)
+      .where("$FROM_RECIPIENT_ID = ? AND $ID <= ?", recipientId, maxMessageId)
+      .run()
+      .readToSet { it.requireLong(THREAD_ID) }
+
+    deleteMessagesInThread(threadIds, "AND $FROM_RECIPIENT_ID = ${recipientId.toLong()} AND ${TABLE_NAME}.$ID <= $maxMessageId")
+
+    return threadIds
+  }
+
+  /**
+   * Removes every trace of [identifiers] from data that messages hold in serialized form
+   *
+   * @param maxMessageId Messages with a higher ID are left alone.
+   * @return The threads with messages that were deleted or rewritten.
+   */
+  fun scrubSerializedReferences(identifiers: RecipientIdentifiers, maxMessageId: Long = Long.MAX_VALUE): Set<Long> {
+    if (identifiers.isEmpty) {
+      return emptySet()
+    }
+
+    return scrubEventsReferencing(identifiers, maxMessageId) + scrubGroupCallParticipants(identifiers, maxMessageId) + scrubQuoteMentions(identifiers, maxMessageId)
+  }
+
+  private fun scrubEventsReferencing(identifiers: RecipientIdentifiers, maxMessageId: Long): Set<Long> {
+    val byteForms = identifiers.byteForms
+    val threadIds: MutableSet<Long> = mutableSetOf()
+
+    val extrasQuery = SqlUtil.buildBlobContainsQuery(MESSAGE_EXTRAS, byteForms)
+    val extrasMatches: List<Triple<Long, Long, MessageExtras>> = readableDatabase
+      .select(ID, THREAD_ID, MESSAGE_EXTRAS)
+      .from(TABLE_NAME)
+      .where("$ID <= $maxMessageId AND ${extrasQuery.where}", extrasQuery.whereArgs)
+      .run()
+      .readToList { cursor -> Triple(cursor.requireLong(ID), cursor.requireLong(THREAD_ID), MessageExtras.ADAPTER.decode(cursor.requireNonNullBlob(MESSAGE_EXTRAS))) }
+
+    for ((messageId, threadId, extras) in extrasMatches) {
+      threadIds += threadId
+      val scrubbed = extras.gv2UpdateDescription?.gv2ChangeDescription?.let { context ->
+        extras.copy(gv2UpdateDescription = extras.gv2UpdateDescription.copy(gv2ChangeDescription = context.withSnapshotsScrubbed(identifiers)))
+      }?.encode()
+
+      if (scrubbed != null && !scrubbed.containsAny(byteForms)) {
+        writableDatabase
+          .update(TABLE_NAME)
+          .values(MESSAGE_EXTRAS to scrubbed)
+          .where("$ID = ?", messageId)
+          .run()
+      } else {
+        deleteMessage(messageId, threadId, notify = false, updateThread = false)
+      }
+    }
+
+    // Group updates from before the details moved into the extras keep them, base64 encoded, in the body
+    val bodyQuery = SqlUtil.buildBase64ContainsQuery(BODY, byteForms)
+    val bodyMatches: List<Triple<Long, Long, String>> = readableDatabase
+      .select(ID, THREAD_ID, BODY)
+      .from(TABLE_NAME)
+      .where("$ID <= $maxMessageId AND $TYPE & ${MessageTypes.GROUP_V2_BIT} != 0 AND $TYPE & ${MessageTypes.GROUP_UPDATE_BIT} != 0 AND ${bodyQuery.where}", bodyQuery.whereArgs)
+      .run()
+      .readToList { cursor -> Triple(cursor.requireLong(ID), cursor.requireLong(THREAD_ID), cursor.requireNonNullString(BODY)) }
+
+    for ((messageId, threadId, body) in bodyMatches) {
+      threadIds += threadId
+      val scrubbed = Base64.decodeOrNull(body)
+        ?.let { DecryptedGroupV2Context.ADAPTER.decode(it) }
+        ?.withSnapshotsScrubbed(identifiers)
+        ?.encode()
+
+      if (scrubbed != null && !scrubbed.containsAny(byteForms)) {
+        writableDatabase
+          .update(TABLE_NAME)
+          .values(BODY to Base64.encodeWithPadding(scrubbed))
+          .where("$ID = ?", messageId)
+          .run()
+      } else {
+        deleteMessage(messageId, threadId, notify = false, updateThread = false)
+      }
+    }
+
+    return threadIds
+  }
+
+  private fun DecryptedGroupV2Context.withSnapshotsScrubbed(identifiers: RecipientIdentifiers): DecryptedGroupV2Context {
+    return copy(
+      groupState = groupState?.withMembersScrubbed(identifiers),
+      previousGroupState = previousGroupState?.withMembersScrubbed(identifiers)
+    )
+  }
+
+  private fun ByteArray.containsAny(patterns: List<ByteArray>): Boolean {
+    val bytes = toByteString()
+    return patterns.any { bytes.indexOf(it) >= 0 }
+  }
+
+  private fun scrubGroupCallParticipants(identifiers: RecipientIdentifiers, maxMessageId: Long): Set<Long> {
+    val serviceIdStrings = identifiers.serviceIdStrings
+    if (serviceIdStrings.isEmpty()) {
+      return emptySet()
+    }
+
+    val query = SqlUtil.buildBase64ContainsQuery(BODY, serviceIdStrings.map { it.toByteArray() })
+    val calls: List<Triple<Long, Long, GroupCallUpdateDetails>> = readableDatabase
+      .select(ID, THREAD_ID, BODY)
+      .from(TABLE_NAME)
+      .where("$ID <= $maxMessageId AND $TYPE = ${MessageTypes.GROUP_CALL_TYPE} AND ${query.where}", query.whereArgs)
+      .run()
+      .readToList { cursor -> Triple(cursor.requireLong(ID), cursor.requireLong(THREAD_ID), GroupCallUpdateDetailsUtil.parse(cursor.requireString(BODY))) }
+
+    for ((messageId, threadId, details) in calls) {
+      val scrubbed = details.copy(
+        startedCallUuid = if (details.startedCallUuid.matchesAny(identifiers)) {
+          ACI.DELETED_CONTACT.toString()
+        } else {
+          details.startedCallUuid
+        },
+        inCallUuids = details.inCallUuids.filterNot { it.matchesAny(identifiers) }
+      )
+
+      if (scrubbed != details) {
+        writableDatabase
+          .update(TABLE_NAME)
+          .values(BODY to Base64.encodeWithPadding(scrubbed.encode()))
+          .where("$ID = ?", messageId)
+          .run()
+      } else {
+        Log.w(TAG, "Group call $messageId references the recipient in a field we don't scrub. Deleting it.")
+        deleteMessage(messageId, threadId, notify = false, updateThread = false)
+      }
+    }
+
+    return calls.map { it.second }.toSet()
+  }
+
+  private fun scrubQuoteMentions(identifiers: RecipientIdentifiers, maxMessageId: Long): Set<Long> {
+    val serviceIdStrings = identifiers.serviceIdStrings
+    if (serviceIdStrings.isEmpty()) {
+      return emptySet()
+    }
+
+    val query = SqlUtil.buildBlobContainsQuery(QUOTE_BODY_RANGES, serviceIdStrings.map { it.toByteArray() })
+    val quotes: List<Triple<Long, Long, BodyRangeList>> = readableDatabase
+      .select(ID, THREAD_ID, QUOTE_BODY_RANGES)
+      .from(TABLE_NAME)
+      .where("$ID <= $maxMessageId AND ${query.where}", query.whereArgs)
+      .run()
+      .readToList { cursor -> Triple(cursor.requireLong(ID), cursor.requireLong(THREAD_ID), BodyRangeList.ADAPTER.decode(cursor.requireNonNullBlob(QUOTE_BODY_RANGES))) }
+
+    for ((messageId, threadId, ranges) in quotes) {
+      val scrubbed = ranges.withMentionsScrubbed(identifiers)
+      if (scrubbed != ranges) {
+        writableDatabase
+          .update(TABLE_NAME)
+          .values(QUOTE_BODY_RANGES to scrubbed.encode())
+          .where("$ID = ?", messageId)
+          .run()
+      } else {
+        Log.w(TAG, "Message $messageId references the recipient in a quote body range field we don't scrub. Deleting it.")
+        deleteMessage(messageId, threadId, notify = false, updateThread = false)
+      }
+    }
+
+    return quotes.map { it.second }.toSet()
   }
 
   fun deleteAbandonedMessages(threadId: Long? = null): Int {
@@ -4726,7 +4953,11 @@ open class MessageTable(context: Context?, databaseHelper: SignalDatabase) : Dat
               updatedContext = MessageRecord.createNewContextWithAppendedDeleteJoinRequest(latestMessage, changeRevision, changeEditor.get().toByteString())
             }
 
-            val updatedMessageExtras = (messageExtras?.newBuilder() ?: MessageExtras.Builder()).gv2UpdateDescription(GV2UpdateDescription(gv2ChangeDescription = updatedContext)).build()
+            val updatedDescription = GV2UpdateDescription(
+              gv2ChangeDescription = updatedContext.stripGroupStateForStorage(),
+              groupChangeUpdate = GroupsV2UpdateMessageConverter.translateDecryptedChange(SignalStore.account.getServiceIds(), updatedContext)
+            )
+            val updatedMessageExtras = (messageExtras?.newBuilder() ?: MessageExtras.Builder()).gv2UpdateDescription(updatedDescription).build()
 
             db.update(TABLE_NAME)
               .values(MESSAGE_EXTRAS to updatedMessageExtras.encode())
@@ -5020,12 +5251,22 @@ open class MessageTable(context: Context?, databaseHelper: SignalDatabase) : Dat
       return
     }
 
-    val query = buildSingleCollectionQuery(ID, ids)
+    val query = SqlUtil.buildFastCollectionQuery(ID, ids)
 
     writableDatabase
       .update(TABLE_NAME)
       .values(NOTIFIED_TIMESTAMP to timestamp)
       .where(query.where, query.whereArgs)
+      .run()
+  }
+
+  /**
+   * Whether the message has been posted in a notification that hasn't been dismissed or read yet.
+   */
+  fun isInActiveNotification(messageId: Long): Boolean {
+    return readableDatabase
+      .exists(TABLE_NAME)
+      .where("$ID = ? AND $NOTIFIED = 0 AND $NOTIFIED_TIMESTAMP > 0", messageId)
       .run()
   }
 
@@ -5144,12 +5385,12 @@ open class MessageTable(context: Context?, databaseHelper: SignalDatabase) : Dat
   }
 
   /**
-   * Whether or not the message has been quoted by another message.
+   * Whether or not the message has been quoted by another message in the same chat, or by a private reply that names its chat.
    */
   fun isQuoted(messageRecord: MessageRecord): Boolean {
     return readableDatabase
-      .exists(TABLE_NAME).where(
-        "$QUOTE_ID = ? AND $QUOTE_AUTHOR = ? AND $SCHEDULED_DATE = ? AND $ID NOT IN (SELECT $ORIGINAL_MESSAGE_ID FROM $TABLE_NAME)",
+      .exists("$TABLE_NAME INDEXED BY $INDEX_QUOTE_ID_QUOTE_AUTHOR_SCHEDULED_DATE_LATEST_REVISION_ID").where(
+        "$QUOTE_ID = ? AND $QUOTE_AUTHOR = ? AND ${quoteGroupMatchesThread(messageRecord.threadId)} AND $SCHEDULED_DATE = ? AND $LATEST_REVISION_ID IS NULL",
         messageRecord.dateSent,
         messageRecord.fromRecipient.id,
         -1
@@ -5158,8 +5399,10 @@ open class MessageTable(context: Context?, databaseHelper: SignalDatabase) : Dat
   }
 
   /**
-   * Given a collection of MessageRecords, this will return a set of the IDs of the records that have been quoted by another message.
+   * Given a collection of MessageRecords, this will return a set of the IDs of the records that have been quoted by another message in the same chat, or by a
+   * private reply that names their chat.
    * Does an efficient bulk lookup that makes it faster than [.isQuoted] for multiple records.
+   * The quote lookup reads only columns in the quote index, and private reply groups are then read by message ID.
    */
   fun isQuoted(records: Collection<MessageRecord>): Set<Long> {
     if (records.isEmpty()) {
@@ -5184,38 +5427,58 @@ open class MessageTable(context: Context?, databaseHelper: SignalDatabase) : Dat
       return emptySet()
     }
 
-    val quotedIds: MutableSet<Long> = mutableSetOf()
-
     val pastRevisionMessageIds = records.mapNotNull { it.originalMessageId?.id }.toSet()
 
     val quoteIdQuery = SqlUtil.buildFastCollectionQuery(QUOTE_ID, timestamps)
 
-    readableDatabase
-      .select(ID, QUOTE_ID, QUOTE_AUTHOR)
-      .from(TABLE_NAME)
-      .where("${quoteIdQuery.where} AND $QUOTE_AUTHOR > 0 AND $SCHEDULED_DATE = -1", quoteIdQuery.whereArgs)
-      .run()
-      .forEach { cursor ->
-        val messageId = cursor.requireLong(ID)
-        if (messageId !in pastRevisionMessageIds) {
+    val quotedRecordsByQuotingId: Map<Long, MessageRecord> = buildMap {
+      readableDatabase
+        .select(ID, QUOTE_ID, QUOTE_AUTHOR)
+        .from("$TABLE_NAME INDEXED BY $INDEX_QUOTE_ID_QUOTE_AUTHOR_SCHEDULED_DATE_LATEST_REVISION_ID")
+        .where("${quoteIdQuery.where} AND $QUOTE_AUTHOR > 0 AND $SCHEDULED_DATE = -1", quoteIdQuery.whereArgs)
+        .run()
+        .forEach { cursor ->
+          val quotingId = cursor.requireLong(ID)
           val quoteLocator = QuoteDescriptor(
             timestamp = cursor.requireLong(QUOTE_ID),
             author = RecipientId.from(cursor.requireLong(QUOTE_AUTHOR))
           )
+          val quotedRecord = byQuoteDescriptor[quoteLocator]
 
-          if (byQuoteDescriptor.containsKey(quoteLocator)) {
-            quotedIds += byQuoteDescriptor[quoteLocator]!!.id
+          if (quotedRecord != null && quotingId !in pastRevisionMessageIds) {
+            put(quotingId, quotedRecord)
           }
         }
-      }
+    }
 
-    return quotedIds
+    val privateReplyGroupIds: Map<Long, RecipientId> = SqlUtil.buildCollectionQuery(ID, quotedRecordsByQuotingId.keys).flatMap { query ->
+      readableDatabase
+        .select(ID, QUOTE_GROUP_RECIPIENT_ID)
+        .from(TABLE_NAME)
+        .where("${query.where} AND $QUOTE_GROUP_RECIPIENT_ID NOT NULL", query.whereArgs)
+        .run()
+        .readToList { cursor -> cursor.requireLong(ID) to RecipientId.from(cursor.requireLong(QUOTE_GROUP_RECIPIENT_ID)) }
+    }.toMap()
+
+    val threadRecipientIds: Map<Long, RecipientId?> = quotedRecordsByQuotingId
+      .filterKeys { it in privateReplyGroupIds }
+      .values
+      .mapTo(mutableSetOf()) { it.threadId }
+      .associateWith { threads.getRecipientIdForThreadId(it) }
+
+    return quotedRecordsByQuotingId
+      .filter { (quotingId, quotedRecord) ->
+        val groupId = privateReplyGroupIds[quotingId]
+        groupId == null || groupId == threadRecipientIds[quotedRecord.threadId]
+      }
+      .values
+      .mapTo(mutableSetOf()) { it.id }
   }
 
   fun getRootOfQuoteChain(id: MessageId): MessageId {
     val targetMessage: MmsMessageRecord = messages.getMessageRecord(id.id) as MmsMessageRecord
 
-    if (targetMessage.quote == null) {
+    if (targetMessage.quote == null || targetMessage.quote!!.groupRecipientId != null) {
       return id
     }
 
@@ -5231,28 +5494,41 @@ open class MessageTable(context: Context?, databaseHelper: SignalDatabase) : Dat
     return id
   }
 
+  /**
+   * Messages that quote the target, and the messages that quote those, recursively. Private replies that name the target's chat are included, but the
+   * messages quoting them in their 1:1 chat are not.
+   */
   fun getAllMessagesThatQuote(id: MessageId): List<MessageRecord> {
     val targetMessage: MessageRecord = getMessageRecord(id.id)
 
-    val query = "$QUOTE_ID = ${targetMessage.dateSent} AND $QUOTE_AUTHOR = ${targetMessage.fromRecipient.id.serialize()} AND $SCHEDULED_DATE = -1 AND $LATEST_REVISION_ID IS NULL"
+    val query = "$QUOTE_ID = ${targetMessage.dateSent} AND $QUOTE_AUTHOR = ${targetMessage.fromRecipient.id.serialize()} AND ${quoteGroupMatchesThread(targetMessage.threadId)} AND $SCHEDULED_DATE = -1 AND $LATEST_REVISION_ID IS NULL"
     val order = "$DATE_RECEIVED DESC"
 
     val records: MutableList<MessageRecord> = ArrayList()
-    MmsReader(readableDatabase.query(TABLE_NAME, MMS_PROJECTION, query, null, null, null, order)).use { reader ->
+    MmsReader(readableDatabase.query("$TABLE_NAME INDEXED BY $INDEX_QUOTE_ID_QUOTE_AUTHOR_SCHEDULED_DATE_LATEST_REVISION_ID", MMS_PROJECTION, query, null, null, null, order)).use { reader ->
       for (record in reader) {
         records += record
-        records += getAllMessagesThatQuote(MessageId(record.id))
+        if ((record as? MmsMessageRecord)?.quote?.groupRecipientId == null) {
+          records += getAllMessagesThatQuote(MessageId(record.id))
+        }
       }
     }
 
     return records.sortedByDescending { it.dateReceived }
   }
 
+  /**
+   * Matches quotes with no group, and private replies whose group is the recipient of [threadId].
+   */
+  private fun quoteGroupMatchesThread(threadId: Long): String {
+    return "($QUOTE_GROUP_RECIPIENT_ID IS NULL OR $QUOTE_GROUP_RECIPIENT_ID = (SELECT ${ThreadTable.RECIPIENT_ID} FROM ${ThreadTable.TABLE_NAME} WHERE ${ThreadTable.ID} = $threadId))"
+  }
+
   fun getQuotedMessagePosition(threadId: Long, quoteId: Long, authorId: RecipientId): Int {
     val targetMessageDateReceived: Long = readableDatabase
       .select(DATE_RECEIVED, LATEST_REVISION_ID)
       .from(TABLE_NAME)
-      .where("$DATE_SENT = $quoteId AND $FROM_RECIPIENT_ID = ? AND $DELETED_BY IS NULL AND $SCHEDULED_DATE = -1", authorId)
+      .where("$DATE_SENT = $quoteId AND $FROM_RECIPIENT_ID = ? AND $THREAD_ID = $threadId AND $DELETED_BY IS NULL AND $SCHEDULED_DATE = -1", authorId)
       .run()
       .readToSingleObject { cursor ->
         val latestRevisionId = cursor.requireLongOrNull(LATEST_REVISION_ID)
@@ -5519,6 +5795,23 @@ open class MessageTable(context: Context?, databaseHelper: SignalDatabase) : Dat
       .exists(TABLE_NAME)
       .where("$ID = ?", messageRecord.id)
       .run()
+  }
+
+  /**
+   * @return the subset of [messageIds] that still have a row in the message table.
+   */
+  fun checkMessagesStillExist(messageIds: Collection<Long>): Set<Long> {
+    if (messageIds.isEmpty()) {
+      return emptySet()
+    }
+
+    val query = SqlUtil.buildFastCollectionQuery(ID, messageIds)
+    return readableDatabase
+      .select(ID)
+      .from(TABLE_NAME)
+      .where(query.where, query.whereArgs)
+      .run()
+      .readToSet { it.requireLong(ID) }
   }
 
   fun messageExists(sentTimestamp: Long, author: RecipientId): Boolean {
@@ -6282,16 +6575,13 @@ open class MessageTable(context: Context?, databaseHelper: SignalDatabase) : Dat
     }
   }
 
+  /**
+   * Quotes of them and messages they deleted as an admin are kept, so that a deleted contact is still shown as their author.
+   */
   override fun onDeletedRecipient(recipientId: RecipientId) {
     val deleted = writableDatabase
       .delete(TABLE_NAME)
-      .where(
-        "$FROM_RECIPIENT_ID = ? OR $TO_RECIPIENT_ID = ? OR $QUOTE_AUTHOR = ? OR $DELETED_BY = ?",
-        recipientId,
-        recipientId,
-        recipientId,
-        recipientId
-      )
+      .where("$FROM_RECIPIENT_ID = ? OR $TO_RECIPIENT_ID = ?", recipientId, recipientId)
       .run()
 
     Log.d(TAG, "Deleted recipient: $deleted")
@@ -6300,6 +6590,17 @@ open class MessageTable(context: Context?, databaseHelper: SignalDatabase) : Dat
   /** To get here a thread already needs to be empty, so this is effectively a no-op */
   override fun onDeletedGroupThread(threadId: Long) {
     deleteMessagesInThread(listOf(threadId))
+  }
+
+  /**
+   * The highest message ID currently in the table, or 0 if there are no messages.
+   */
+  fun getMaxId(): Long {
+    return readableDatabase
+      .select("MAX($ID)")
+      .from(TABLE_NAME)
+      .run()
+      .readToSingleLong(0)
   }
 
   /**
@@ -7289,7 +7590,8 @@ open class MessageTable(context: Context?, databaseHelper: SignalDatabase) : Dat
       val quoteAuthor = cursor.requireLong(QUOTE_AUTHOR)
       var quoteText: CharSequence? = cursor.requireString(QUOTE_BODY)
       val quoteType = cursor.requireInt(QUOTE_TYPE)
-      val quoteMissing = cursor.requireBoolean(QUOTE_MISSING)
+      val quoteMissingState = QuoteMissingState.fromCode(cursor.requireInt(QUOTE_MISSING))
+      val quoteGroupRecipientId = cursor.requireLongOrNull(QUOTE_GROUP_RECIPIENT_ID)?.let { RecipientId.from(it) }
       var quoteMentions = parseQuoteMentions(cursor)
       val bodyRanges = parseQuoteBodyRanges(cursor)
 
@@ -7308,13 +7610,14 @@ open class MessageTable(context: Context?, databaseHelper: SignalDatabase) : Dat
         }
 
         Quote(
-          quoteId,
-          RecipientId.from(quoteAuthor),
-          quoteText,
-          quoteMissing,
-          quoteDeck,
-          quoteMentions,
-          QuoteModel.Type.fromCode(quoteType)
+          id = quoteId,
+          author = RecipientId.from(quoteAuthor),
+          text = quoteText,
+          missingState = quoteMissingState,
+          attachment = quoteDeck,
+          mentions = quoteMentions,
+          quoteType = QuoteModel.Type.fromCode(quoteType),
+          groupRecipientId = quoteGroupRecipientId
         )
       } else {
         null

@@ -494,7 +494,7 @@
     <string name="arrays__images">სურათები</string>
     <string name="arrays__audio">აუდიო</string>
     <string name="arrays__video">ვიდეო</string>
-    <string name="arrays__documents">დოკუმენტები</string>
+    <string name="arrays__files">ფაილები</string>
     <string name="preferences__data_and_storage">მონაცემები და მეხსიერება</string>
     <string name="preferences_chats__when_using_mobile_data">მობილური ინტერნეტის გამოყენებისას</string>
     <string name="preferences_chats__when_using_wifi">Wi-Fi-ის გამოყენებისას</string>
@@ -515,6 +515,10 @@
     <!-- Category title for the quality of the media to be sent -->
     <string name="DataAndStorageSettingsFragment__sent_media_quality">გაგზავნილი მედია-ფაილების ხარისხი</string>
     <string name="DataAndStorageSettingsFragment__sending_high_quality_media_will_use_more_data">მაღალი ხარისხის მედია-ფაილის გაგზავნა უფრო მეტ მობილურ ინტერნეტს გამოიყენებს.</string>
+    <!-- Title of a toggle to autodownload large files -->
+    <string name="DataAndStorageSettingsFragment__autodownload_large_files_title">Auto-download large files</string>
+    <!-- Body of a toggle to autodownload large files. Placeholder is the file size like "200 MB" -->
+    <string name="DataAndStorageSettingsFragment__autodownload_large_files_body">Allow auto-downloads for files over %1$s</string>
     <!-- Disclaimer shown under the media auto-download settings. Placeholder is a formatted size like "100 KB". -->
     <string name="DataAndStorageSettingsFragment__voice_messages_and_stickers_under_size_are_always_auto_downloaded">ხმოვანი შეტყობინებები და სტიკერები (%1$s-(ი)ს ქვეშ) ყოველთვის ავტომატურად იტვირთება.</string>
     <string name="DataAndStorageSettingsFragment__calls">ზარები</string>
@@ -703,17 +707,33 @@
 
     <!-- HiddenContactsScreen -->
     <!-- Title of the screen listing the contacts the user has hidden -->
-    <string name="HiddenContactsScreen__hidden_contacts">დამალული კონტაქტები</string>
+    <string name="HiddenContactsScreen__hidden">დამალული</string>
     <!-- Explanation at the top of the hidden contacts screen -->
-    <string name="HiddenContactsScreen__hidden_contacts_description">ძიებისას დამალული კონტაქტები არ გამოჩნდება. თუ მოგწერენ, მიმოწერის მოთხოვნას მიიღებ. დააჭირე კონტაქტს, რომ გამოაჩინო.</string>
-    <!-- Shown on the hidden contacts screen when the user hasn\'t hidden anyone -->
-    <string name="HiddenContactsScreen__no_hidden_contacts">დამალული კონტაქტები ვერ მოიძებნა</string>
+    <string name="HiddenContactsScreen__hidden_contacts_wont_show_up">დამალული კონტაქტები შენი კონტაქტების სიასა თუ საძიებო ველში აღარ გამოჩნდება. თუ მოგწერენ, დამალული კონტაქტებისგან მიმოწერის მოთხოვნას მიიღებ.</string>
+    <!-- Row at the top of the hidden contacts list that lets the user pick another contact to hide -->
+    <string name="HiddenContactsScreen__add_a_contact">დაამატე კონტაქტი</string>
+    <!-- Shown in the middle of the hidden contacts screen when the user hasn\'t hidden anyone -->
+    <string name="HiddenContactsScreen__no_hidden_contacts_title">დამალული კონტაქტები ვერ მოიძებნა</string>
+    <!-- Title of the screen where the user picks a contact to hide -->
+    <string name="HiddenContactsScreen__select_contact">კონტაქტების არჩევა</string>
+    <!-- Hint in the search field above the list of contacts the user can pick to hide -->
+    <string name="HiddenContactsScreen__search">ძიება</string>
+    <!-- Dialog title asking whether to hide a contact. Placeholder is the contact\'s name. -->
+    <string name="HiddenContactsScreen__hide_s">გსურს %1$s დამალო?</string>
+    <!-- Dialog body explaining what hiding a contact does -->
+    <string name="HiddenContactsScreen__hide_body">ეს ადამიანი შენს კონტაქტებსა და ძიებაში არ გამოჩნდება. თუ მომავალში მოგწერს, მიმოწერის მოთხოვნას მიიღებ. დამალული ხალხის მართვა პარამეტრებიდან შეგიძლია.</string>
+    <!-- Dialog button that hides a contact -->
+    <string name="HiddenContactsScreen__hide">დამალვა</string>
+    <!-- Snackbar shown after hiding a contact. Placeholder is the contact\'s name. -->
+    <string name="HiddenContactsScreen__s_has_been_hidden">%1$s დამალულია</string>
     <!-- Dialog title asking whether to unhide a contact. Placeholder is the contact\'s name. -->
     <string name="HiddenContactsScreen__unhide_s">გსურს %1$s გამოაჩინო?</string>
     <!-- Dialog body explaining what unhiding a contact does -->
-    <string name="HiddenContactsScreen__unhide_body">ეს ადამიანი ძიებისას ისევ გამოჩნდება და შენი პროფილის ნახვასაც შეძლებს.</string>
+    <string name="HiddenContactsScreen__this_person_will_appear">ეს ადამიანი შენს კონტაქტებსა და ძიებაში გამოჩნდება.</string>
     <!-- Dialog button that unhides a contact -->
     <string name="HiddenContactsScreen__unhide">გამოჩენა</string>
+    <!-- Snackbar shown after unhiding a contact. Placeholder is the contact\'s name. -->
+    <string name="HiddenContactsScreen__s_has_been_unhidden">%1$s დამალულია</string>
 
     <!-- AppSettingsScreen -->
     <!-- String alerting user that backup storage limit has been reached -->

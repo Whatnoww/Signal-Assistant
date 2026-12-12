@@ -5,6 +5,7 @@ import android.text.TextUtils;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.annotation.VisibleForTesting;
 
 import org.signal.core.models.recipients.RecipientId;
 import org.signal.core.util.concurrent.SignalExecutors;
@@ -22,6 +23,7 @@ import org.thoughtcrime.securesms.jobmanager.impl.DataRestoreConstraint;
 import org.thoughtcrime.securesms.jobmanager.impl.NetworkConstraint;
 import org.thoughtcrime.securesms.keyvalue.SignalStore;
 import org.thoughtcrime.securesms.profiles.AvatarHelper;
+import org.thoughtcrime.securesms.profiles.ProfileAvatarUrl;
 import org.thoughtcrime.securesms.recipients.Recipient;
 import org.whispersystems.signalservice.api.SignalServiceMessageReceiver;
 import org.signal.network.exceptions.NonSuccessfulResponseCodeException;
@@ -83,7 +85,7 @@ public class RetrieveProfileAvatarJob extends BaseJob {
   }
 
   private RetrieveProfileAvatarJob(Recipient recipient, String profileAvatar, boolean forceUpdate, boolean forUnblurred, @Parameters.Priority int priority) {
-    this(recipient, profileAvatar, forceUpdate, forUnblurred, priority, "RetrieveProfileAvatarJob::" + recipient.getId().toQueueKey(), 1);
+    this(recipient, profileAvatar, forceUpdate, forUnblurred, priority, "RetrieveProfileAvatarJob::" + recipient.getId().toQueueKey(), Parameters.UNLIMITED);
   }
 
   private RetrieveProfileAvatarJob(Recipient recipient, String profileAvatar, boolean forceUpdate, boolean forUnblurred, @Parameters.Priority int priority, @NonNull String queue, int maxAttempts) {
@@ -92,7 +94,7 @@ public class RetrieveProfileAvatarJob extends BaseJob {
                                      .setMaxAttempts(maxAttempts)
                                      .addConstraint(NetworkConstraint.KEY)
                                      .addConstraint(DataRestoreConstraint.KEY)
-                                     .setLifespan(TimeUnit.HOURS.toMillis(1))
+                                     .setLifespan(TimeUnit.DAYS.toMillis(1))
                                      .build(),
          recipient,
          profileAvatar,
@@ -121,6 +123,11 @@ public class RetrieveProfileAvatarJob extends BaseJob {
   @Override
   public @NonNull String getFactoryKey() {
     return KEY;
+  }
+
+  @VisibleForTesting
+  @Nullable String getProfileAvatar() {
+    return profileAvatar;
   }
 
   @Override
@@ -169,7 +176,7 @@ public class RetrieveProfileAvatarJob extends BaseJob {
     try {
       SignalServiceMessageReceiver receiver = AppDependencies.getSignalServiceMessageReceiver();
 
-      try (InputStream avatarStream = receiver.retrieveProfileAvatar(profileAvatar, downloadDestination, profileKey, AvatarHelper.AVATAR_DOWNLOAD_FAILSAFE_MAX_SIZE)) {
+      try (InputStream avatarStream = receiver.retrieveProfileAvatar(ProfileAvatarUrl.toCdn0Path(profileAvatar), downloadDestination, profileKey, AvatarHelper.AVATAR_DOWNLOAD_FAILSAFE_MAX_SIZE)) {
         AvatarHelper.setAvatar(context, recipient.getId(), avatarStream);
 
         if (recipient.isSelf()) {
@@ -213,7 +220,7 @@ public class RetrieveProfileAvatarJob extends BaseJob {
 
       return new RetrieveProfileAvatarJob(parameters,
                                           Recipient.resolved(RecipientId.from(data.getString(KEY_RECIPIENT))),
-                                          data.getString(KEY_PROFILE_AVATAR),
+                                          ProfileAvatarUrl.fromPath(data.getString(KEY_PROFILE_AVATAR)),
                                           data.getBooleanOrDefault(KEY_FORCE_UPDATE, false),
                                           data.getBooleanOrDefault(KEY_FOR_UNBLURRED, false));
     }
