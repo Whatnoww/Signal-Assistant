@@ -2,6 +2,7 @@ package org.thoughtcrime.securesms.components.settings.app.chats
 
 import android.net.Uri
 import kotlinx.coroutines.flow.StateFlow
+import org.signal.core.ui.util.StorageUtil
 import org.signal.core.util.ThrottledDebouncer
 import org.signal.core.util.concurrent.SignalExecutors
 import org.signal.remoteconfig.RemoteConfig
@@ -16,11 +17,8 @@ import org.thoughtcrime.securesms.keyvalue.SignalStore
 import org.thoughtcrime.securesms.keyvalue.protos.LocalBackupCreationProgress
 import org.thoughtcrime.securesms.recipients.Recipient
 import org.thoughtcrime.securesms.storage.StorageSyncHelper
-import org.thoughtcrime.securesms.util.BackupUtil
 import org.thoughtcrime.securesms.util.ConversationUtil
-// JW: added
 import org.thoughtcrime.securesms.util.TextSecurePreferences
-import org.thoughtcrime.securesms.util.UriUtils
 
 object ChatsSettingsRepository {
 
@@ -41,10 +39,23 @@ object ChatsSettingsRepository {
     TextSecurePreferences.setBackupLocationChanged(AppDependencies.application, true) // Used in BackupUtil.getAllBackupsNewestFirst()
   }
 
-  fun isChatBackupLocationApi30(): String = UriUtils.getFullPathFromTreeUri(AppDependencies.application, SignalStore.settings.signalBackupDirectory)
+  // The legacy exporter and the current archive job read separate settings.
+  private fun usesLegacyDirectory(): Boolean = isLegacyLocalBackupEnabled() && !isLocalBackupsEnabled()
 
-  fun setChatBackupsLocationApi30(directory: String) {
-    SignalStore.settings.signalBackupDirectory = Uri.parse(directory)
+  fun chatBackupDirectory(): Uri? = if (usesLegacyDirectory()) {
+    SignalStore.settings.signalBackupDirectory
+  } else {
+    SignalStore.backup.newLocalBackupsDirectory?.let(Uri::parse)
+  }
+
+  fun isChatBackupLocationApi30(): String = chatBackupDirectory()?.let { StorageUtil.getDisplayPath(AppDependencies.application, it) }.orEmpty()
+
+  fun setChatBackupsLocationApi30(directory: Uri) {
+    if (usesLegacyDirectory()) {
+      SignalStore.settings.signalBackupDirectory = directory
+    } else {
+      SignalStore.backup.newLocalBackupsDirectory = directory.toString()
+    }
   }
 
   fun isChatBackupZipfile(): Boolean = SignalStore.misc.rawBackupInZipfile
@@ -142,7 +153,7 @@ object ChatsSettingsRepository {
     SignalStore.settings.isEnterKeySends = enabled
   }
 
-  fun isLocalBackupsEnabled(): Boolean = SignalStore.settings.isBackupEnabled && BackupUtil.canUserAccessBackupDirectory(AppDependencies.application)
+  fun isLocalBackupsEnabled(): Boolean = SignalStore.backup.newLocalBackupsEnabled
 
   fun getFolderCount(): Int = ChatFoldersRepository.getFolderCount()
 

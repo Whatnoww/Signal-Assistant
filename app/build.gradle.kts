@@ -788,7 +788,7 @@ dependencies {
   implementation(project(":feature:media-overview"))
   implementation(project(":feature:registration"))
 
-  implementation("net.lingala.zip4j:zip4j:2.11.6") // JW: added
+  implementation("net.lingala.zip4j:zip4j:2.12.0") // JW: added
   implementation(libs.androidx.fragment.ktx)
   implementation(libs.androidx.appcompat)
   implementation(libs.androidx.window.window)

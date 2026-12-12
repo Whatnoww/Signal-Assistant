@@ -36,8 +36,13 @@ fun ChatsSettingsEntry(
   val context = LocalContext.current
   val backupDirectoryLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
     if (uri != null) {
-      context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
-      SignalStore.settings.signalBackupDirectory = uri
+      try {
+        context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+      } catch (_: SecurityException) {
+        Toast.makeText(context, R.string.preferences_chats__backup_folder_access_failed, Toast.LENGTH_LONG).show()
+        return@rememberLauncherForActivityResult
+      }
+      ChatsSettingsRepository.setChatBackupsLocationApi30(uri)
       SignalStore.settings.localBackupNextTime = 0
       LocalBackupListener.schedule(context)
       viewModel.onEvent(ChatsSettingsEvents.Refresh)
@@ -53,7 +58,7 @@ fun ChatsSettingsEntry(
           .setNegativeButton(android.R.string.cancel, null)
           .setPositiveButton(R.string.BackupDialog_choose_folder) { _, _ ->
             try {
-              backupDirectoryLauncher.launch(SignalStore.settings.signalBackupDirectory)
+              backupDirectoryLauncher.launch(ChatsSettingsRepository.chatBackupDirectory() ?: SignalStore.settings.latestSignalBackupDirectory)
             } catch (_: ActivityNotFoundException) {
               Toast.makeText(context, R.string.BackupDialog_no_file_picker_available, Toast.LENGTH_LONG).show()
             }

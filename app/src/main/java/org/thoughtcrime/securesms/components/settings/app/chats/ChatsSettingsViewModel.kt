@@ -21,8 +21,6 @@ import org.signal.core.ui.compose.EventDrivenViewModel
 import org.signal.core.util.concurrent.SignalDispatchers
 import org.signal.core.util.logging.Log
 import org.thoughtcrime.securesms.backup.toBackupCreationProgress
-import org.thoughtcrime.securesms.dependencies.AppDependencies // JW: added
-import org.thoughtcrime.securesms.util.UriUtils // JW: added
 
 /**
  * Drives [org.signal.appsettings.chats.ChatsSettingsScreen]. Navigation goes straight to [parentEventEmitter].
@@ -172,15 +170,10 @@ class ChatsSettingsViewModel(
       it.copy(
         folderCount = count,
         localBackupsEnabled = backupsEnabled,
+        legacyLocalBackupEnabled = ChatsSettingsRepository.isLegacyLocalBackupEnabled(),
         chatBackupsLocationApi30 = ChatsSettingsRepository.isChatBackupLocationApi30()
       )
     }
-  }
-
-  // JW: added
-  private fun setChatBackupLocationApi30(directory: String) {
-    _state.update { it.copy(chatBackupsLocationApi30 = directory) }
-    ChatsSettingsRepository.setChatBackupsLocationApi30(directory)
   }
 
   private fun setChatBackupLocation(enabled: Boolean) {

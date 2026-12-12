@@ -37,6 +37,7 @@
   <string name="preferences_chats__chat_backups">Chat backups</string>
   <string name="preferences_chats__chat_backups_removable">Backup location</string>
   <string name="preferences_chats__chat_backups_location_tap_to_change">Backup location (tap to change)</string>
+  <string name="preferences_chats__backup_folder_access_failed">Signal couldn\'t keep access to that folder. Choose a different backup folder.</string>
   <string name="preferences_chats__backup_chats_to_removable_storage">Backup chats to removable storage (if available)</string>
   <!--backup zipfile or not-->
   <string name="preferences_chats__chat_backups_zipfile">Store encrypted backups in zipfile</string>
