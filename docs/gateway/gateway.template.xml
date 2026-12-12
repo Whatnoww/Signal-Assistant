@@ -14,7 +14,7 @@
       <adminreminderhours>12</adminreminderhours>
       <autodenyhours>72</autodenyhours>
       <joinpollseconds>30</joinpollseconds>
-      <!-- Global directory-reply window: 0 disables throttling; otherwise 1–1440 minutes. -->
+      <!-- Global directory-reply window: 0 disables throttling; otherwise 1-1440 minutes. -->
       <groupreplycooldownminutes>5</groupreplycooldownminutes>
       <scancooldowns><dmminutes>15</dmminutes><groupminutes>0</groupminutes></scancooldowns>
     </defaults>
@@ -46,67 +46,67 @@
     </responses>
     <help>
       <section scope="public">
-        <text>!groups — browse groups. 📩 means the directory was sent by DM.</text>
+        <text>!groups - browse groups. 📩 means the directory was sent by DM.</text>
       </section>
       <section scope="group-admin">
-        <text>!groupid — get this group’s ID by DM.</text>
+        <text>!groupid - get this group’s ID by DM.</text>
       </section>
       <section scope="group-scan">
-        <text>!scan — check members against the ACI-Blocklist.</text>
+        <text>!scan - check members against the ACI-Blocklist.</text>
       </section>
       <section scope="source-admin">
-        <text><b>Gateway source controls · in the source group</b><br/></text>
-        <text>!gateway — get status and help by DM.<br/></text>
-        <text>!gateway enable / disable — start or pause screening.<br/></text>
-        <text>!gateway group &lt;groupID&gt; — set the review room.<br/></text>
-        <text>!gateway admin enable / disable — let Assistant act on join requests or leave them to humans.<br/></text>
-        <text>!gateway mode 1 — only source admins can approve or deny (default).<br/></text>
-        <text>!gateway mode 2 — room admins can also approve or deny.<br/></text>
-        <text>!gateway mentionadmins enable / disable — toggle reviewer mentions.<br/></text>
-        <text>!gateway spamtext &lt;text&gt; — set the question.<br/></text>
-        <text>!gateway minresponsechars &lt;0–4096|default&gt; — set minimum answer length.<br/></text>
-        <text>!gateway reminder &lt;hours|default&gt; — remind the applicant.<br/></text>
-        <text>!gateway removal &lt;hours|default&gt; — expire unanswered requests.<br/></text>
-        <text>!gateway adminreminder &lt;hours|default&gt; — remind reviewers.<br/></text>
-        <text>!gateway autodeny &lt;hours|default&gt; — deny after the review deadline.</text>
+        <text><b>Gateway source controls - in the source group</b><br/></text>
+        <text>!gateway - get status and help by DM.<br/></text>
+        <text>!gateway enable / disable - start or pause screening.<br/></text>
+        <text>!gateway group &lt;groupID&gt; - set the review room.<br/></text>
+        <text>!gateway admin enable / disable - let Assistant act on join requests or leave them to humans.<br/></text>
+        <text>!gateway mode 1 - only source admins can approve or deny (default).<br/></text>
+        <text>!gateway mode 2 - room admins can also approve or deny.<br/></text>
+        <text>!gateway mentionadmins enable / disable - toggle reviewer mentions.<br/></text>
+        <text>!gateway spamtext &lt;text&gt; - set the question.<br/></text>
+        <text>!gateway minresponsechars &lt;0-4096|default&gt; - set minimum answer length.<br/></text>
+        <text>!gateway reminder &lt;hours|default&gt; - remind the applicant.<br/></text>
+        <text>!gateway removal &lt;hours|default&gt; - expire unanswered requests.<br/></text>
+        <text>!gateway adminreminder &lt;hours|default&gt; - remind reviewers.<br/></text>
+        <text>!gateway autodeny &lt;hours|default&gt; - deny after the review deadline.</text>
       </section>
       <section scope="gateway-admin">
-        <text><b>Gateway room controls · in the room</b><br/></text>
-        <text>!gateway help — get status and commands by DM.<br/></text>
-        <text>!gateway deletemedia enable / disable — remove applicant media.<br/></text>
-        <text>!gateway isolateusers enable / disable — delete applicant messages for other non-admins after delivery.<br/></text>
-        <text>!gateway admit &lt;review-id&gt; — retry screening from an old ban notice. Requires admin in both groups.</text>
+        <text><b>Gateway room controls - in the room</b><br/></text>
+        <text>!gateway help - get status and commands by DM.<br/></text>
+        <text>!gateway deletemedia enable / disable - remove applicant media.<br/></text>
+        <text>!gateway isolateusers enable / disable - delete applicant messages for other non-admins after delivery.<br/></text>
+        <text>!gateway admit &lt;review-id&gt; - retry screening from an old ban notice. Requires admin in both groups.</text>
       </section>
       <section scope="review-admin">
         <text><b>Review in the room</b><br/></text>
         <text>Source admins and mode 2 room admins can decide. Use a Signal mention and add the number for multiple requests.</text>
       </section>
       <section scope="review-approve">
-        <text>!approve @user [number] — accept now, even before an answer.</text>
+        <text>!approve @user [number] - accept now, even before an answer.</text>
       </section>
       <section scope="review-deny">
-        <text>!deny @user [number] — reject without banning.</text>
+        <text>!deny @user [number] - reject without banning.</text>
       </section>
       <section scope="dm-group-admin">
-        <text>!scan — check all known groups you administer against the ACI-Blocklist. The DM cooldown applies.</text>
+        <text>!scan - check all known groups you administer against the ACI-Blocklist. The DM cooldown applies.</text>
       </section>
       <section scope="owner">
-        <text><b>Owner controls · DM or group</b><br/></text>
-        <text>!admin disable all — pause automation except ACI-Blocklist reporting.<br/></text>
-        <text>!admin enable all — resume automation.<br/></text>
-        <text>!admin disable &lt;trigger&gt; — disable a command and its aliases.<br/></text>
-        <text>!admin enable &lt;trigger&gt; — restore a command and its aliases.<br/></text>
-        <text>!admin group category create &lt;category&gt; — add a category.<br/></text>
-        <text>!admin gateway throttle &lt;groupID&gt; enable — pause Gateway for a group.<br/></text>
-        <text>!admin gateway throttle &lt;groupID&gt; disable — resume Gateway for a group.</text>
+        <text><b>Owner controls - DM or group</b><br/></text>
+        <text>!admin disable all - pause automation except ACI-Blocklist reporting.<br/></text>
+        <text>!admin enable all - resume automation.<br/></text>
+        <text>!admin disable &lt;trigger&gt; - disable a command and its aliases.<br/></text>
+        <text>!admin enable &lt;trigger&gt; - restore a command and its aliases.<br/></text>
+        <text>!admin group category create &lt;category&gt; - add a category.<br/></text>
+        <text>!admin gateway throttle &lt;groupID&gt; enable - pause Gateway for a group.<br/></text>
+        <text>!admin gateway throttle &lt;groupID&gt; disable - resume Gateway for a group.</text>
       </section>
       <section scope="owner-group">
-        <text><b>Owner controls · in the group</b><br/></text>
-        <text>!admin group status — check directory settings.<br/></text>
-        <text>!admin group enable autoupdate &lt;description&gt; — keep the link current.<br/></text>
-        <text>!admin group disable autoupdate — stop link updates.<br/></text>
-        <text>!admin group add &lt;category&gt; &lt;name&gt; — list this group.<br/></text>
-        <text>!admin group move &lt;category&gt; — change its category.<br/></text>
+        <text><b>Owner controls - in the group</b><br/></text>
+        <text>!admin group status - check directory settings.<br/></text>
+        <text>!admin group enable autoupdate &lt;description&gt; - keep the link current.<br/></text>
+        <text>!admin group disable autoupdate - stop link updates.<br/></text>
+        <text>!admin group add &lt;category&gt; &lt;name&gt; - list this group.<br/></text>
+        <text>!admin group move &lt;category&gt; - change its category.<br/></text>
         <text>Use an existing category. Quote names with spaces when adding a group, e.g. !admin group add "Live Music" My group.</text>
       </section>
     </help>

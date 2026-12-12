@@ -209,16 +209,16 @@ internal object GatewayController {
     return buildList {
       if (policy == null && !isRoom) add("This group is not configured. Add a group entry to the XML. Use <silent>1</silent> to keep it out of public listings.")
       if (policy != null && !config.isRoomOnly(policy)) {
-        add("${policy.name}${if (!policy.publiclyListed) " [silent]" else ""} · Gateway ${if (policy.enabled) "enabled" else "disabled"}")
+        add("${policy.name}${if (!policy.publiclyListed) " [silent]" else ""} - Gateway ${if (policy.enabled) "enabled" else "disabled"}")
         add("Destination: ${policy.destination.ifBlank { "not configured" }}")
-        add("Source actions: ${if (policy.admin) "enabled" else "disabled"}. Mode ${policy.mode.number} · ${policy.mode.description}.")
+        add("Source actions: ${if (policy.admin) "enabled" else "disabled"}. Mode ${policy.mode.number} - ${policy.mode.description}.")
         add("Minimum answer: ${policy.minimumResponseChars(config.defaults)} non-whitespace characters.")
         add("After screening: remind after ${policy.adminReminderHours ?: config.defaults.adminReminderHours} hours, auto-deny after ${policy.autoDenyHours ?: config.defaults.autoDenyHours} hours (requires source actions).")
       }
       if (isRoom) {
         val sources = config.reviewSources(groupId).filter { it.id != groupId }
         sources.filter { it.admin }.groupBy { it.mode }.forEach { (mode, linked) ->
-          add("Mode ${mode.number} (${linked.size} linked ${if (linked.size == 1) "source" else "sources"}) · ${mode.description}.")
+          add("Mode ${mode.number} (${linked.size} linked ${if (linked.size == 1) "source" else "sources"}) - ${mode.description}.")
         }
         val manual = sources.count { !it.admin }
         if (manual > 0) add("Linked sources requiring manual decisions in Signal: $manual.")

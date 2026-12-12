@@ -1167,11 +1167,12 @@ class GatewayIntegrationTest {
     assertTrue(sent.all { it.threadRecipient.id == admin })
     val reference = sent.joinToString("\n") { it.body }
     assertTrue(reference.contains("Mode 1"))
-    listOf("!groupid", "!scan", "!approve @user", "!deny @user", "!gateway —", "!gateway help", "!gateway enable", "!gateway group",
+    assertFalse(reference.contains('\u2014'))
+    listOf("!groupid", "!scan", "!approve @user", "!deny @user", "!gateway -", "!gateway help", "!gateway enable", "!gateway group",
       "!gateway admin ", "!gateway mode 1", "!gateway mode 2", "!gateway spamtext", "!gateway mentionadmins", "!gateway minresponsechars",
       "!gateway reminder", "!gateway removal", "!gateway adminreminder", "!gateway autodeny", "!gateway deletemedia",
       "!gateway isolateusers", "!gateway admit").forEach { command ->
-      assertTrue("Missing description of $command", reference.lines().any { command in it && " — " in it })
+      assertTrue("Missing description of $command", reference.lines().any { command in it && it.substringAfter(" - ", "").isNotBlank() })
     }
     assertFalse(reference.contains("!admin"))
     val document = CommandDocument.parse(xml)
