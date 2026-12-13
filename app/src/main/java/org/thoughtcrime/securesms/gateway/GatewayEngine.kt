@@ -33,7 +33,8 @@ internal interface GatewayPlatform {
   fun group(id: String, fresh: Boolean): GatewayGroupState = groupOrNull(id, fresh) ?: throw GatewayGroupUnavailableException()
   fun blocklist(): Set<String>?
   fun mutate(request: GatewayRequest, operation: GatewayMutation, actor: String? = null): GatewayMutationResult
-  fun send(request: GatewayRequest, key: String, template: String, fields: Map<String, String> = emptyMap(), quoteId: Long? = null): Long
+  /** No message is queued when an isolated reply has no remaining recipients. */
+  fun send(request: GatewayRequest, key: String, template: String, fields: Map<String, String> = emptyMap(), quoteId: Long? = null): Long?
   fun sendState(messageId: Long): GatewaySendState
   /** Maps each notified review to its audience's outgoing message. */
   fun notify(requests: List<GatewayRequest>, messageId: Long): Map<Long, Long>
@@ -177,6 +178,10 @@ internal class GatewayEngine(private val store: GatewayStore, private val platfo
         if (request.aci in room.members) {
           store.saveSession(request.room, request.aci, session.put("present", true))
           val promptId = platform.send(request, "prompt", "spam", mapOf("spamtext" to (source.spamText ?: config.defaults.spamText)))
+          if (promptId == null) {
+            platform.schedule(id, now + 30_000)
+            return
+          }
           store.save(request, request.transition(GatewayPhase.PROMPTING) { it.put("promptId", promptId) })
           platform.schedule(id, now + 30_000)
         } else if (now >= request.data.getLong("admissionAt") + request.data.getLong("admissionMillis")) {
@@ -205,7 +210,7 @@ internal class GatewayEngine(private val store: GatewayStore, private val platfo
         if (now >= expiresAt) timeout(request, source) else {
           val reminderAt = promptAt + request.data.getLong("reminderMillis")
           if (now >= reminderAt && !request.data.optBoolean("reminded")) {
-            platform.send(request, "reminder", "spam_reminder", quoteId = request.data.getLong("promptId"))
+            platform.send(request, "reminder", "spam_reminder", mapOf("spamtext" to (source.spamText ?: config.defaults.spamText)), quoteId = request.data.getLong("promptId"))
             store.save(request, request.transition { it.put("reminded", true) })
           }
           platform.schedule(id, if (now < reminderAt) reminderAt else expiresAt)
@@ -316,7 +321,8 @@ internal class GatewayEngine(private val store: GatewayStore, private val platfo
   }
 
   private fun notifyReviews(requests: List<GatewayRequest>, messageId: Long) {
-    requests.forEach { platform.send(it, "waiting-for-review", "waiting_for_review") }
+    // Keep the question visible even if the applicant's client missed the initial group message.
+    requests.forEach { platform.send(it, "waiting-for-review", "waiting_for_review", quoteId = it.data.optLong("promptId").takeIf { id -> id > 0 }) }
     val notifications = platform.notify(requests, messageId)
     requests.forEach { request ->
       val notification = notifications[request.id] ?: return@forEach
@@ -508,15 +514,16 @@ internal class GatewayEngine(private val store: GatewayStore, private val platfo
   private fun finishWork(request: GatewayRequest, source: GatewayGroupState, room: GatewayGroupState, isolated: Boolean) {
     val reason = request.data.optString("reason", "finished")
     var auditId = request.data.optLong("auditId", 0)
-    if (auditId == 0L) {
-      auditId = platform.send(request, "outcome", "outcome", mapOf("confirmed_result" to reason))
+    if (!request.data.has("auditId")) {
+      // Remember an empty audience as a completed no-op. A later join must not revive this notice.
+      auditId = platform.send(request, "outcome", "outcome", mapOf("confirmed_result" to reason)) ?: 0L
       if (!store.save(request, request.transition { it.put("auditId", auditId) })) return
     }
     val session = store.session(request.room, request.aci)
     val others = store.requests().any { it.id != request.id && it.room == request.room && it.aci == request.aci && it.active }
     val owned = session.optBoolean("owned")
     val needsCleanup = request.source != request.room && !others && owned && (request.aci in room.members || request.aci in room.invites)
-    val complete = platform.sendState(auditId).let { it.sentAt != null || it.failed }
+    val complete = auditId == 0L || platform.sendState(auditId).let { it.sentAt != null || it.failed }
     if (needsCleanup) {
       // Transport rechecks room membership. Let a private outcome send or fail before removing its recipient.
       if (isolated && request.aci in room.members && !complete) {

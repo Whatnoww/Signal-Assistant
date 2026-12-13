@@ -27,6 +27,7 @@ import org.thoughtcrime.securesms.database.model.MessageId;
 import org.thoughtcrime.securesms.database.model.MessageRecord;
 import org.thoughtcrime.securesms.database.model.RecipientRecord;
 import org.thoughtcrime.securesms.dependencies.AppDependencies;
+import org.thoughtcrime.securesms.gateway.GatewayAudience;
 import org.thoughtcrime.securesms.groups.GroupAccessControl;
 import org.thoughtcrime.securesms.groups.GroupId;
 import org.thoughtcrime.securesms.jobmanager.Job;
@@ -287,17 +288,27 @@ public final class PushGroupSendJob extends PushSendJob {
         return;
       }
 
+      boolean skipMissing = false;
       if (!assistantAudience.isEmpty()) {
-        Set<RecipientId> allowed = org.thoughtcrime.securesms.gateway.GatewayAudience.targets(context, assistantAudience, groupRecipient);
-        target = target.stream().filter(r -> allowed.contains(r.getId())).collect(Collectors.toList());
-        if (target.isEmpty()) {
+        GatewayAudience.Delivery delivery = GatewayAudience.delivery(context, assistantAudience, groupRecipient);
+        skipMissing = delivery.getSkipMissing();
+        if (skipMissing) {
+          // A member leaving or an admin losing their role is final for this attempt.
+          // Retire stale failures too, including a retry whose last recipient left.
+          target.stream().map(Recipient::getId).filter(id -> !delivery.getAllowed().contains(id)).forEach(skipped::add);
+        }
+        target = target.stream().filter(r -> delivery.getAllowed().contains(r.getId())).collect(Collectors.toList());
+        if (target.isEmpty() && !skipMissing) {
           database.markAsSentFailed(messageId);
           org.thoughtcrime.securesms.gateway.GatewayRuntime.failed(context, messageId);
           return;
         }
       }
-      List<SendMessageResult> results = deliver(message, originalEditedMessage, groupRecipient, groupRecord.get(), target);
-      processGroupMessageResults(context, messageId, threadId, groupRecipient, message, results, target, skipped, existingNetworkFailures, existingIdentityMismatches);
+      // An empty restricted send must never reach the network or fall back to the full group.
+      List<SendMessageResult> results = skipMissing && target.isEmpty()
+                                        ? Collections.emptyList()
+                                        : deliver(message, originalEditedMessage, groupRecipient, groupRecord.get(), target);
+      processGroupMessageResults(context, messageId, threadId, groupRecipient, message, results, target, skipped, existingNetworkFailures, existingIdentityMismatches, skipMissing);
       ConversationShortcutRankingUpdateJob.enqueueForOutgoingIfNecessary(groupRecipient);
       Log.i(TAG, JobLogger.format(this, "Finished send."));
 
@@ -453,7 +464,7 @@ public final class PushGroupSendJob extends PushSendJob {
         }
 
         SignalServiceDataMessage groupMessage = groupMessageBuilder.build();
-        long editTarget = org.thoughtcrime.securesms.gateway.GatewayAudience.editTarget(assistantAudience, originalEditedMessage != null ? originalEditedMessage.getDateSent() : 0);
+        long editTarget = GatewayAudience.editTarget(assistantAudience, originalEditedMessage != null ? originalEditedMessage.getDateSent() : 0);
         SignalServiceEditMessage editMessage = editTarget > 0 ? new SignalServiceEditMessage(editTarget, groupMessage)
                                                                              : null;
 
@@ -491,7 +502,8 @@ public final class PushGroupSendJob extends PushSendJob {
                                          @NonNull List<Recipient> target,
                                          @NonNull List<RecipientId> skipped,
                                          @NonNull Set<NetworkFailure> existingNetworkFailures,
-                                         @NonNull Set<IdentityKeyMismatch> existingIdentityMismatches)
+                                         @NonNull Set<IdentityKeyMismatch> existingIdentityMismatches,
+                                         boolean recordSkippedBeforeRetry)
       throws RetryLaterException, ProofRequiredException
   {
     MessageTable        database   = SignalDatabase.messages();
@@ -535,6 +547,12 @@ public final class PushGroupSendJob extends PushSendJob {
 
     SignalDatabase.groupReceipts().setUnidentified(successUnidentifiedStatus, messageId);
 
+    // A partial retry can target just the remaining network failures. Keep the skipped
+    // recipients from this attempt so Gateway never starts a timer for a skipped applicant.
+    if (recordSkippedBeforeRetry && !skippedRecipients.isEmpty()) {
+      SignalDatabase.groupReceipts().setSkipped(skippedRecipients, messageId);
+    }
+
     if (proofRequired != null) {
       ProofRequiredExceptionHandler.Result result = ProofRequiredExceptionHandler.handle(context, proofRequired, groupRecipient, threadId, messageId);
       if (result.isRetry()) {
@@ -553,7 +571,7 @@ public final class PushGroupSendJob extends PushSendJob {
       // For scheduled messages, which may not have updated the thread with it's snippet yet
       SignalDatabase.threads().updateSilently(threadId, false);
 
-      if (skippedRecipients.size() > 0) {
+      if (!recordSkippedBeforeRetry && !skippedRecipients.isEmpty()) {
         SignalDatabase.groupReceipts().setSkipped(skippedRecipients, messageId);
       }
 

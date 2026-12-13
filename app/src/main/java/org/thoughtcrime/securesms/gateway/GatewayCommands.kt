@@ -6,6 +6,8 @@ import org.thoughtcrime.securesms.database.model.Mention
 internal sealed interface GatewayCommand {
   data object Status : GatewayCommand
   data object GroupId : GatewayCommand
+  data object Question : GatewayCommand
+  data class Resend(val target: Mention) : GatewayCommand
   data class Set(val field: String, val value: String?) : GatewayCommand
   data class Throttle(val group: String, val enabled: Boolean) : GatewayCommand
   data class Decide(val approve: Boolean, val target: Mention, val number: Long?) : GatewayCommand
@@ -14,11 +16,12 @@ internal sealed interface GatewayCommand {
   data class Admit(val reviewId: Long) : GatewayCommand
 
   companion object {
-    fun candidate(body: String): Boolean = listOf("!gateway", "!groupid", "!approve", "!deny", "!aci", BlocklistCommands.TRIGGER).any { body == it || body.startsWith("$it ") } || body.startsWith("!admin gateway ")
+    fun candidate(body: String): Boolean = listOf("!gateway", "!question", "!groupid", "!approve", "!deny", "!aci", BlocklistCommands.TRIGGER).any { body == it || body.startsWith("$it ") } || body.startsWith("!admin gateway ")
 
     fun parse(body: String, mentions: List<Mention>): GatewayCommand {
       require(body.length <= 4096 && body == body.trim() && body.none { it.isISOControl() && it != '\n' }) { "Invalid Gateway command." }
       if (body == "!groupid") return GroupId
+      if (body == "!question" && mentions.isEmpty()) return Question
       if (body == "!gateway" || body == "!gateway help") return Status
       if (body.startsWith("!gateway mode ")) {
         val mode = GatewayMode.parse(body.removePrefix("!gateway mode "))
@@ -26,11 +29,12 @@ internal sealed interface GatewayCommand {
       }
       val owner = Regex("!admin gateway throttle (\\S+) (enable|disable)").matchEntire(body)
       if (owner != null) return Throttle(owner.groupValues[1], owner.groupValues[2] == "enable")
-      if (body.startsWith("!aci ") || body.startsWith("!blocklist add ")) {
+      if (body.startsWith("!aci ") || body.startsWith("!blocklist add ") || body.startsWith("!gateway resend ")) {
         val target = requireNotNull(mentions.singleOrNull()) { "Use exactly one native Signal mention." }
         require(target.start in body.indices && target.length == body.length - target.start) { "Invalid mention." }
         return when (body.substring(0, target.start)) {
           "!aci " -> Aci(target)
+          "!gateway resend " -> Resend(target)
           "!blocklist add " -> BlocklistAdd(target, admin = false)
           "!blocklist add admin " -> BlocklistAdd(target, admin = true)
           else -> throw IllegalArgumentException("Use one Signal mention as the final argument.")

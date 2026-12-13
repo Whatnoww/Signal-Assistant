@@ -652,10 +652,12 @@ class GatewayEngineTest {
   }
 
   @Test fun `unanswered reminder is sent once and an answer starts a separate review window`() {
+    platform.config = platform.config.copy(groups = platform.config.groups + ("source" to source.copy(spamText = "What brings you here?")))
     val id = start(); prompted(id)
     platform.clock += source.reminderMillis(GatewayDefaults())
     engine.step(id); engine.step(id)
     assertEquals(1, platform.sends.count { it.second == "spam_reminder" })
+    assertEquals("What brings you here?", platform.fields.single { it.first == "spam_reminder" }.second["spamtext"])
     answer(id)
     platform.clock += source.removalMillis(GatewayDefaults()) - source.reminderMillis(GatewayDefaults())
     engine.step(id)

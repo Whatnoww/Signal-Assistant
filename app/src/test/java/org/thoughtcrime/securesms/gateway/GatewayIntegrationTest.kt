@@ -20,6 +20,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.signal.core.models.recipients.RecipientId
 import org.signal.core.models.storage.KeepMessagesDuration
+import org.signal.libsignal.protocol.message.CiphertextMessage
 import org.signal.libsignal.zkgroup.groups.GroupMasterKey
 import org.signal.libsignal.zkgroup.profiles.ProfileKey
 import org.signal.remoteconfig.RemoteConfig
@@ -38,12 +39,15 @@ import org.thoughtcrime.securesms.attachments.Cdn
 import org.thoughtcrime.securesms.attachments.PointerAttachment
 import org.thoughtcrime.securesms.crypto.ProfileKeyUtil
 import org.thoughtcrime.securesms.database.AttachmentTable
+import org.thoughtcrime.securesms.database.GroupReceiptTable
 import org.thoughtcrime.securesms.database.GroupTable
 import org.thoughtcrime.securesms.database.MentionUtil
 import org.thoughtcrime.securesms.database.MessageType
 import org.thoughtcrime.securesms.database.SignalDatabase
 import org.thoughtcrime.securesms.database.model.MmsMessageRecord
 import org.thoughtcrime.securesms.database.model.Mention
+import org.thoughtcrime.securesms.database.model.MessageId
+import org.thoughtcrime.securesms.database.model.ReactionRecord
 import org.thoughtcrime.securesms.database.withAttachments
 import org.thoughtcrime.securesms.dependencies.AppDependencies
 import org.thoughtcrime.securesms.github.CommandDocument
@@ -62,9 +66,13 @@ import org.thoughtcrime.securesms.jobs.GatewayWorkJob
 import org.thoughtcrime.securesms.jobs.GatewayRequestPollJob
 import org.thoughtcrime.securesms.jobs.GatewayCommandJob
 import org.thoughtcrime.securesms.jobs.GatewayHelpJob
+import org.thoughtcrime.securesms.jobs.PushGroupSendJob
 import org.thoughtcrime.securesms.jobmanager.JsonJobData
 import org.thoughtcrime.securesms.linkpreview.LinkPreview
 import org.thoughtcrime.securesms.messages.DataMessageProcessor
+import org.thoughtcrime.securesms.messages.GroupSendUtil
+import org.thoughtcrime.securesms.messages.OneTimeBatchCache
+import org.thoughtcrime.securesms.messages.ReceiptMessageProcessor
 import org.thoughtcrime.securesms.mms.IncomingMessage
 import org.thoughtcrime.securesms.mms.OutgoingMessage
 import org.thoughtcrime.securesms.mms.QuoteMissingState
@@ -74,8 +82,12 @@ import org.thoughtcrime.securesms.sms.MessageSender
 import org.thoughtcrime.securesms.testing.JdbcSqliteDatabase
 import org.thoughtcrime.securesms.testutil.RecipientTestRule
 import org.thoughtcrime.securesms.util.toDataMessage
+import org.whispersystems.signalservice.api.crypto.EnvelopeMetadata
 import org.whispersystems.signalservice.internal.push.BodyRange
+import org.whispersystems.signalservice.internal.push.Content
 import org.whispersystems.signalservice.internal.push.DataMessage
+import org.whispersystems.signalservice.internal.push.Envelope
+import org.whispersystems.signalservice.internal.push.ReceiptMessage
 import java.io.File
 import java.util.Optional
 
@@ -744,9 +756,9 @@ class GatewayIntegrationTest {
     update(room.groupId.toString(), "isolateusers", "1")
     SignalGatewayPlatform(context, store).notify(rows, incoming(applicant, room.groupId, "Another answer", 151))
     val isolated = sent.last()
-    assertEquals(setOf(firstAdmin), GatewayAudience.targets(context, audienceOf(isolated), isolated.threadRecipient))
+    assertEquals(setOf(firstAdmin, secondAdmin), GatewayAudience.targets(context, audienceOf(isolated), isolated.threadRecipient))
     demote(first, firstAdmin)
-    assertTrue(GatewayAudience.targets(context, audienceOf(isolated), isolated.threadRecipient).isEmpty())
+    assertEquals(setOf(secondAdmin), GatewayAudience.targets(context, audienceOf(isolated), isolated.threadRecipient))
     assertEquals(setOf(secondAdmin), GatewayAudience.targets(context, metadata, notification.threadRecipient))
     update(second.groupId.toString(), "enabled", "0")
     assertTrue(GatewayAudience.targets(context, metadata, notification.threadRecipient).isEmpty())
@@ -1643,7 +1655,7 @@ class GatewayIntegrationTest {
     listOf("!groupid", "!scan", "!aci @user", "!approve @user", "!deny @user", "!gateway -", "!gateway help", "!gateway enable", "!gateway group",
       "!gateway admin ", "!gateway mode 1", "!gateway mode 2", "!gateway spamtext", "!gateway mentionadmins", "!gateway minresponsechars",
       "!gateway reminder", "!gateway removal", "!gateway adminreminder", "!gateway autodeny", "!gateway deletemedia",
-      "!gateway isolateusers", "!gateway admit").forEach { command ->
+      "!gateway isolateusers", "!gateway resend @user", "!gateway admit").forEach { command ->
       assertTrue("Missing description of $command", reference.lines().any { command in it && it.substringAfter(" - ", "").isNotBlank() })
     }
     assertFalse(reference.contains("!admin"))
@@ -1924,6 +1936,8 @@ class GatewayIntegrationTest {
       assertEquals(answerId, store.request(request.id)!!.data.getLong("replyId"))
       assertEquals(before + 2, sent.size)
       assertTrue(sent[before].body.contains("Please wait"))
+      assertEquals("Why would you like to join?", sent[before].outgoingQuote!!.text)
+      assertEquals(recipients.self, sent[before].outgoingQuote!!.author)
       assertEquals(promptAt + 1000, sent.last().outgoingQuote!!.id)
       assertEquals(applicant, sent.last().outgoingQuote!!.author)
     }
@@ -2044,7 +2058,7 @@ class GatewayIntegrationTest {
     assertNull(GatewayConfiguration.parse(CommandDocument.parse(xml)).groups.getValue(room.groupId.toString()).minResponseChars)
   }
 
-  @Test fun `isolation sends all applicant mentions only to that member and keeps review details with admins`() {
+  @Test fun `isolation includes the applicant and current admins but keeps review details with reviewers`() {
     val admin = recipients.createRecipient("Admin")
     val applicant = recipients.createRecipient("Applicant")
     val peer = recipients.createRecipient("Peer")
@@ -2061,7 +2075,7 @@ class GatewayIntegrationTest {
     assertEquals(5, sent.size)
     sent.forEach {
       assertEquals(room.recipientId, it.threadRecipient.id)
-      assertEquals(setOf(applicant), GatewayAudience.targets(context, audienceOf(it), it.threadRecipient))
+      assertEquals(setOf(applicant, admin), GatewayAudience.targets(context, audienceOf(it), it.threadRecipient))
     }
     assertEquals(request.id to "spam", store.outgoingRequest(sent.first().sentTimeMillis))
     val answer = incoming(applicant, room.groupId, "I would like to join", 100)
@@ -2072,12 +2086,331 @@ class GatewayIntegrationTest {
     assertEquals(setOf(admin), GatewayAudience.targets(context, audienceOf(notice), notice.threadRecipient))
   }
 
+  @Test fun `isolated departure notices go to room and source admins still in the room and recheck roles`() {
+    val roomAdmin = recipients.createRecipient("Room admin")
+    val sourceAdmin = recipients.createRecipient("Source admin")
+    val absentAdmin = recipients.createRecipient("Absent admin")
+    val applicant = recipients.createRecipient("Applicant")
+    val peer = recipients.createRecipient("Peer")
+    val source = recipients.createGroup(sourceAdmin, absentAdmin)
+    val room = recipients.createGroup(roomAdmin, sourceAdmin, peer)
+    listOf(sourceAdmin, peer).forEach { demote(room, it) }
+    xml = xml.replace("__signal_group__v2__!REPLACE_WITH_GATEWAY_ID_HEX", room.groupId.toString())
+    val request = waitingForResponse(source, room, applicant, System.currentTimeMillis() - 20000)
+    update(request.room, "isolateusers", "1")
+    store.finish(request, "spam_test_failed_departure")
+    val platform = SignalGatewayPlatform(context, store)
+    val engine = GatewayEngine(store, platform)
+    engine.step(request.id)
+    val outcome = sent.single()
+    val id = store.request(request.id)!!.data.getLong("auditId")
+    assertEquals(applicant, outcome.mentions.single().recipientId)
+    GatewayAudience.prepareReceipts(context, id)
+    assertEquals(setOf(roomAdmin, sourceAdmin), SignalDatabase.groupReceipts.getGroupReceiptInfo(id).map { it.recipientId }.toSet())
+    val metadata = GatewayAudience.metadata(context, id)
+    fun targets() = GatewayAudience.targets(context, metadata, outcome.threadRecipient)
+    assertEquals(setOf(roomAdmin, sourceAdmin), targets())
+    demote(source, sourceAdmin)
+    assertEquals(setOf(roomAdmin), targets())
+    demote(room, roomAdmin)
+    assertTrue(targets().isEmpty())
+    // Transport should retire the message without a broadcast or a permanent red retry indicator.
+    justRun { AppDependencies.jobManager.cancelAllInQueue(any()) }
+    val job = PushGroupSendJob(id, room.recipientId, emptySet(), false, false, metadata)
+    job.setContext(context)
+    job.onPushSend()
+    assertFalse(SignalDatabase.messages.getMessageRecord(id).isFailed)
+    assertTrue(SignalDatabase.groupReceipts.getGroupReceiptInfo(id).all { it.status == GroupReceiptTable.STATUS_SKIPPED })
+    engine.step(request.id)
+    assertNull(store.request(request.id))
+    assertEquals(1, sent.size)
+  }
+
+  @Test fun `isolated prompt reaches the applicant and admins through the restored native send job`() {
+    val admin = recipients.createRecipient("Admin")
+    val applicant = recipients.createRecipient("Applicant")
+    val peer = recipients.createRecipient("Peer")
+    val room = recipients.createGroup(admin, applicant, peer)
+    listOf(applicant, peer).forEach { demote(room, it) }
+    val request = waitingForResponse(room, room, applicant, System.currentTimeMillis() - 20000)
+    update(request.room, "isolateusers", "1")
+    val platform = SignalGatewayPlatform(context, store)
+    val id = platform.send(request, "prompt", "spam", mapOf("spamtext" to "Why join?"))!!
+    val metadata = GatewayAudience.metadata(context, id)
+    GatewayAudience.prepareReceipts(context, id, metadata)
+    val queued = PushGroupSendJob(id, room.recipientId, emptySet(), false, false, metadata)
+    val job = PushGroupSendJob.Factory().create(queued.parameters, queued.serialize()) as PushGroupSendJob
+    job.setContext(context)
+    justRun { AppDependencies.jobManager.cancelAllInQueue(any()) }
+    mockkStatic(GroupSendUtil::class, ProfileKeyUtil::class) {
+      every { ProfileKeyUtil.getSelfProfileKey() } returns ProfileKey(ByteArray(32) { 1 })
+      val targets = mutableListOf<RecipientId>()
+      every { GroupSendUtil.sendResendableDataMessage(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } answers {
+        targets += arg<List<Recipient>>(3).map { it.id }
+        val data = arg<org.whispersystems.signalservice.api.messages.SignalServiceDataMessage>(7)
+        assertTrue(data.body.get().contains("Why join?"))
+        assertEquals(Recipient.resolved(applicant).requireAci(), data.mentions.get().single().serviceId)
+        emptyList()
+      }
+      job.onPushSend()
+      assertEquals(setOf(applicant, admin), targets.toSet())
+      assertEquals(2, targets.size)
+      assertNotNull(platform.sendState(id).sentAt)
+    }
+  }
+
+  @Test fun `a skipped applicant cannot start a screening timer from an admin copy`() {
+    val admin = recipients.createRecipient("Admin")
+    val applicant = recipients.createRecipient("Applicant")
+    val room = recipients.createGroup(admin, applicant)
+    demote(room, applicant)
+    val request = waitingForResponse(room, room, applicant, System.currentTimeMillis() - 20000)
+    update(request.room, "isolateusers", "1")
+    val platform = SignalGatewayPlatform(context, store)
+    val id = platform.send(request, "prompt", "spam", mapOf("spamtext" to "Why join?"))!!
+    GatewayAudience.prepareReceipts(context, id)
+    SignalDatabase.groupReceipts.setSkipped(setOf(applicant), id)
+    SignalDatabase.groupReceipts.update(admin, id, GroupReceiptTable.STATUS_READ, System.currentTimeMillis())
+    SignalDatabase.messages.markAsSent(id)
+    assertEquals(GatewaySendState(failed = true), platform.sendState(id))
+  }
+
+  @Test fun `question commands repeat the original privately without changing the screening or extending its deadline`() {
+    val admin = recipients.createRecipient("Admin")
+    val applicant = recipients.createRecipient("Applicant")
+    val peer = recipients.createRecipient("Peer")
+    val room = recipients.createGroup(admin, applicant, peer)
+    demote(room, peer)
+    val request = questionReview(room, applicant)
+    val original = sent.single()
+    update(request.source, "spamtext", "Replacement question for future applicants")
+    val invocation = incoming(applicant, room.groupId, "!question")
+    observe(invocation)
+    repeat(2) { assertTrue(GatewayController.handle(context, invocation)) }
+    val prefix = "!gateway resend "
+    fun resend(sender: RecipientId, time: Long) = incoming(sender, room.groupId, prefix + "\uFFFC", time, mentions = listOf(Mention(applicant, prefix.length, 1)))
+    assertTrue(GatewayController.handle(context, resend(admin, 101)))
+    assertEquals(3, sent.size)
+    assertEquals(3, sent.map { it.sentTimeMillis }.distinct().size)
+    sent.drop(1).forEach {
+      assertEquals(original.body, it.body)
+      assertEquals(applicant, it.mentions.single().recipientId)
+      assertEquals(setOf(applicant, admin), GatewayAudience.targets(context, audienceOf(it), it.threadRecipient))
+      assertEquals(request.id to "spam_resend", store.outgoingRequest(it.sentTimeMillis))
+    }
+    assertEquals(request.version, store.request(request.id)!!.version)
+    assertTrue(GatewayController.handle(context, incoming(peer, room.groupId, "!question", 102)))
+    assertTrue(GatewayController.handle(context, resend(peer, 103)))
+    assertTrue(GatewayController.handle(context, incoming(applicant, body = "!question", timestamp = 104)))
+    assertTrue(GatewayController.handle(context, incoming(applicant, room.groupId, "!question", 105, receivedTime = request.data.getLong("promptAt") - 1)))
+    demote(room, admin)
+    assertTrue(GatewayController.handle(context, resend(admin, 106)))
+    update(request.source, "throttle", "1")
+    assertTrue(GatewayController.handle(context, incoming(applicant, room.groupId, "!question", 107)))
+    update(request.source, "throttle", "0")
+    store.finish(request, "externally_approved")
+    assertTrue(GatewayController.handle(context, incoming(applicant, room.groupId, "!question", 108)))
+    assertEquals(3, sent.size)
+    assertFalse(GatewayRuntime.maySend(context, sent.last().sentTimeMillis))
+  }
+
+  @Test fun `question requests in a shared lobby respect the source role current generation and command switches`() {
+    val admin = recipients.createRecipient("First source admin")
+    val roomAdmin = recipients.createRecipient("Room admin")
+    val applicant = recipients.createRecipient("Applicant")
+    val room = recipients.createGroup(admin, roomAdmin, applicant)
+    demote(room, admin)
+    demote(room, applicant)
+    val first = recipients.createGroup(admin)
+    val second = recipients.createGroup(roomAdmin)
+    val now = System.currentTimeMillis()
+    fun pending(group: RecipientTestRule.TestGroupInfo, generation: Long) {
+      val state = SignalDatabase.groups.requireGroup(group.groupId).requireV2GroupProperties().decryptedGroup
+      val member = DecryptedRequestingMember(aciBytes = Recipient.resolved(applicant).requireAci().toByteString(), timestamp = generation)
+      SignalDatabase.groups.update(group.groupId, state.copy(requestingMembers = listOf(member)), null)
+    }
+    val one = waitingForResponse(first, room, applicant, now - 20_000)
+    val two = waitingForResponse(second, room, applicant, now - 20_000)
+    pending(first, 1)
+    pending(second, 1)
+    val prefix = "!gateway resend "
+    fun resend(sender: RecipientId, time: Long) {
+      val id = incoming(sender, room.groupId, prefix + "\uFFFC", time, mentions = listOf(Mention(applicant, prefix.length, 1)))
+      assertTrue(GatewayController.handle(context, id))
+    }
+    resend(admin, 100)
+    assertEquals(one.id, store.outgoingRequest(sent.single().sentTimeMillis)?.first)
+    sent.clear()
+    resend(roomAdmin, 101)
+    assertEquals(listOf(one.id, two.id), sent.map { store.outgoingRequest(it.sentTimeMillis)?.first })
+    sent.clear()
+    assertTrue(GatewayController.handle(context, incoming(applicant, first.groupId, "!question", 102)))
+    assertTrue(sent.isEmpty())
+    pending(first, 2)
+    assertTrue(GatewayController.handle(context, incoming(applicant, room.groupId, "!question", 103)))
+    assertEquals(two.id, store.outgoingRequest(sent.single().sentTimeMillis)?.first)
+    assertEquals("", audienceOf(sent.single()))
+    val document = CommandDocument.parse(xml)
+    document.setCommandsActive("!question", false)
+    document.setCommandsActive("!gateway", false)
+    xml = document.toXml()
+    sent.clear()
+    assertTrue(GatewayController.handle(context, incoming(applicant, room.groupId, "!question", 104)))
+    resend(roomAdmin, 105)
+    assertTrue(sent.isEmpty())
+  }
+
+  @Test fun `question read on a continuation suppresses automatic copies and manual repeats keep all pages private`() {
+    val admin = recipients.createRecipient("Admin")
+    val applicant = recipients.createRecipient("Applicant")
+    val peer = recipients.createRecipient("Peer")
+    val room = recipients.createGroup(admin, applicant, peer)
+    demote(room, peer)
+    val request = questionReview(room, applicant, "A long question. ".repeat(600))
+    val prompt = sent.toList()
+    assertTrue(prompt.size > 1)
+    read(applicant, prompt.last().sentTimeMillis)
+    val platform = SignalGatewayPlatform(context, store)
+    val followUp = platform.send(request, "short", "response_too_short")!!
+    GatewayAudience.prepareReceipts(context, followUp)
+    SignalDatabase.messages.markAsSent(followUp)
+    SignalDatabase.groupReceipts.update(applicant, followUp, GroupReceiptTable.STATUS_READ, System.currentTimeMillis())
+    sent.clear()
+    GatewayRuntime.work(context, request.id, "", emptyList(), 0)
+    assertTrue(sent.isEmpty())
+    val invocation = incoming(applicant, room.groupId, "!question", 205)
+    repeat(2) { assertTrue(GatewayController.handle(context, invocation)) }
+    assertEquals(prompt.map { it.body }, sent.map { it.body })
+    sent.forEach {
+      assertEquals(setOf(applicant, admin), GatewayAudience.targets(context, audienceOf(it), it.threadRecipient))
+    }
+  }
+
+  @Test fun `question automatically repeats once when only a later waiting for review message was read by the applicant`() {
+    val admin = recipients.createRecipient("Admin")
+    val applicant = recipients.createRecipient("Applicant")
+    val room = recipients.createGroup(admin, applicant)
+    val request = questionReview(room, applicant)
+    val original = sent.single()
+    val now = System.currentTimeMillis()
+    SignalDatabase.groupReceipts.update(admin, request.data.getLong("promptId"), GroupReceiptTable.STATUS_READ, now)
+    observe(incoming(applicant, room.groupId, "Here is my answer", 301))
+    val review = store.request(request.id)!!
+    assertEquals(GatewayPhase.WAITING_FOR_DECISION, review.phase)
+    val waiting = sent.single { store.outgoingRequest(it.sentTimeMillis)?.second == "waiting_for_review" }
+    val waitingId = store.outgoingMessage(waiting.sentTimeMillis)
+    GatewayAudience.prepareReceipts(context, waitingId)
+    SignalDatabase.messages.markAsSent(waitingId)
+    GatewayRuntime.sent(context, room.recipientId.toLong(), waiting.sentTimeMillis, waitingId)
+    fun reconcile() = GatewayRuntime.work(context, request.id, "", emptyList(), 0)
+    reconcile()
+    sent.clear()
+    jobs.clear()
+    read(admin, waiting.sentTimeMillis)
+    assertTrue(jobs.none { it is GatewayWorkJob })
+    reconcile()
+    assertTrue(sent.isEmpty())
+    jobs.clear()
+    read(applicant, waiting.sentTimeMillis)
+    val timer = jobs.filterIsInstance<GatewayWorkJob>().single()
+    assertTrue(JsonJobData.deserialize(timer.serialize()).getBoolean("timer"))
+    val restored = GatewayWorkJob.Factory().create(timer.parameters, timer.serialize())
+    restored.setContext(context)
+    assertTrue(restored.run().isSuccess)
+    val job = jobs.filterIsInstance<GatewayWorkJob>().last()
+    job.setContext(context)
+    assertTrue(job.run().isSuccess)
+    repeat(2) { reconcile() }
+    val repeated = sent.single()
+    assertEquals(original.body, repeated.body)
+    assertTrue(repeated.sentTimeMillis > waiting.sentTimeMillis)
+    assertEquals(request.id to "spam_auto_resend", store.outgoingRequest(repeated.sentTimeMillis))
+    assertEquals(setOf(applicant, admin), GatewayAudience.targets(context, audienceOf(repeated), repeated.threadRecipient))
+    assertEquals(review.version, store.request(request.id)!!.version)
+    assertTrue(GatewayRuntime.maySend(context, repeated.sentTimeMillis))
+    read(applicant, original.sentTimeMillis)
+    assertFalse(GatewayRuntime.maySend(context, repeated.sentTimeMillis))
+  }
+
+  @Test fun `question recovery checks early reads before an answer and respects reactions read status and manual resends`() {
+    val admin = recipients.createRecipient("Admin")
+    val applicant = recipients.createRecipient("Applicant")
+    val room = recipients.createGroup(admin, applicant)
+    val request = questionReview(room, applicant)
+    val prompt = MessageId(request.data.getLong("promptId"))
+    val platform = SignalGatewayPlatform(context, store)
+    val followUp = platform.send(request, "short", "response_too_short")!!
+    GatewayAudience.prepareReceipts(context, followUp)
+    SignalDatabase.messages.markAsSent(followUp)
+    val now = System.currentTimeMillis()
+    SignalDatabase.groupReceipts.update(applicant, followUp, GroupReceiptTable.STATUS_DELIVERED, now)
+    sent.clear()
+    fun reconcile() = GatewayRuntime.work(context, request.id, "", emptyList(), 0)
+    reconcile()
+    assertTrue(sent.isEmpty())
+    SignalDatabase.groupReceipts.update(applicant, followUp, GroupReceiptTable.STATUS_READ, now)
+    SignalDatabase.reactions.addReaction(prompt, ReactionRecord("👍", applicant, now, now))
+    reconcile()
+    assertTrue(sent.isEmpty())
+    assertTrue(GatewayController.handle(context, incoming(applicant, room.groupId, "!question", 401)))
+    assertEquals("spam_resend", store.outgoingRequest(sent.single().sentTimeMillis)?.second)
+    SignalDatabase.reactions.deleteReaction(prompt, applicant)
+    reconcile()
+    assertEquals(1, sent.size)
+  }
+
+  @Test fun `question recovery repeats while waiting for an answer only with a matching read and open deadline`() {
+    val applicant = recipients.createRecipient("Applicant")
+    val room = recipients.createGroup(applicant)
+    val request = questionReview(room, applicant)
+    val platform = SignalGatewayPlatform(context, store)
+    val followUp = platform.send(request, "short", "response_too_short")!!
+    GatewayAudience.prepareReceipts(context, followUp)
+    SignalDatabase.messages.markAsSent(followUp)
+    SignalDatabase.groupReceipts.update(applicant, followUp, GroupReceiptTable.STATUS_READ, System.currentTimeMillis())
+    sent.clear()
+    every { recipients.signalStore.settings.isReadReceiptsEnabled } returns false
+    GatewayRuntime.work(context, request.id, "", emptyList(), 0)
+    assertTrue(sent.isEmpty())
+    every { recipients.signalStore.settings.isReadReceiptsEnabled } returns true
+    GatewayRuntime.work(context, request.id, "", emptyList(), 0)
+    assertEquals("spam_auto_resend", store.outgoingRequest(sent.single().sentTimeMillis)?.second)
+    assertEquals(request.version, store.request(request.id)!!.version)
+    assertTrue(store.save(request, request.transition { it.put("removalMillis", 1) }))
+    assertFalse(GatewayRuntime.maySend(context, sent.single().sentTimeMillis))
+    assertTrue(GatewayController.handle(context, incoming(applicant, room.groupId, "!question", 501)))
+    assertEquals(1, sent.size)
+  }
+
+  @Test fun `reminders repeat the question once even with legacy XML and no admin mentions`() {
+    val applicant = recipients.createRecipient("Applicant")
+    val room = recipients.createGroup(applicant)
+    val request = waitingForResponse(room, room, applicant, System.currentTimeMillis() - 20000)
+    val platform = SignalGatewayPlatform(context, store)
+    val question = "What brings you here?"
+    for (legacy in listOf(false, true)) {
+      if (legacy) {
+        val document = CommandDocument.parse(xml)
+        val responses = document.document.documentElement.direct("gateway")!!.direct("responses")!!
+        responses.directChildren("message").single { it.getAttribute("id") == "spam_reminder" }
+          .direct("text")!!.textContent = "{applicant}: please answer the question."
+        xml = document.toXml()
+      }
+      platform.send(request, "reminder-$legacy", "spam_reminder", mapOf("spamtext" to question), request.data.getLong("promptId"))
+      if (legacy) assertTrue(sent.last().body.contains("please answer the question."))
+      assertEquals(1, sent.last().body.lines().count { it == question })
+      assertEquals(applicant, sent.last().mentions.single().recipientId)
+    }
+  }
+
   @Test fun `isolation covers every page deduplicates mentions and never widens the original audience`() {
     val first = recipients.createRecipient("First")
     val second = recipients.createRecipient("Second")
     val peer = recipients.createRecipient("Peer")
     val outsider = recipients.createRecipient("Outsider")
-    val room = recipients.createGroup(first, second, peer)
+    val admin = recipients.createRecipient("Admin")
+    val room = recipients.createGroup(first, second, peer, admin)
+    listOf(first, peer).forEach { demote(room, it) }
     configureSource(room)
     val id = room.groupId.toString()
     val platform = SignalGatewayPlatform(context, store)
@@ -2096,30 +2429,60 @@ class GatewayIntegrationTest {
     assertTrue(sent.size > 1)
     assertTrue(sent.last().mentions.isEmpty())
     val caps = sent.map(::audienceOf)
-    caps.forEach { assertEquals(setOf(first, second), GatewayAudience.targets(context, it, chat)) }
+    caps.forEach { assertEquals(setOf(first, second, admin), GatewayAudience.targets(context, it, chat)) }
     update(id, "isolateusers", "0")
+    demote(room, admin)
+    demote(room, second)
+    caps.forEach { assertEquals(setOf(first, second), GatewayAudience.targets(context, it, chat)) }
     val current = SignalDatabase.groups.requireGroup(room.groupId).requireV2GroupProperties().decryptedGroup
     val aci = Recipient.resolved(first).requireAci().toByteString()
     SignalDatabase.groups.update(room.groupId, current.copy(members = current.members.filter { it.aciBytes != aci }), null)
     caps.forEach { assertEquals(setOf(second), GatewayAudience.targets(context, it, chat)) }
   }
 
-  @Test fun `isolated mentions with no eligible viewers cannot fall back to a group broadcast`() {
+  @Test fun `isolated mentions with no eligible viewers create no failed message or group broadcast`() {
     val outsider = recipients.createRecipient("Outsider")
-    val room = recipients.createGroup(recipients.createRecipient("Member"))
+    val member = recipients.createRecipient("Member")
+    val room = recipients.createGroup(member)
+    demote(room, member)
     configureSource(room)
     update(room.groupId.toString(), "isolateusers", "1")
     val platform = SignalGatewayPlatform(context, store)
     val mention = platform.mention(Recipient.resolved(outsider).requireAci().toString())
-    platform.sendOnce("departed", 0, "status", Recipient.resolved(room.recipientId), CommandReply(mention.text, emptyList(), emptyList(), mention.mentions))
-    val message = sent.single()
-    val cap = audienceOf(message)
-    assertTrue(cap.isNotEmpty())
-    assertTrue(GatewayAudience.targets(context, cap, message.threadRecipient).isEmpty())
-    val messageId = SignalDatabase.messages.getMessageFor(message.sentTimeMillis, Recipient.self().id)!!.id
-    GatewayAudience.prepareReceipts(context, messageId)
-    assertTrue(SignalDatabase.groupReceipts.getGroupReceiptInfo(messageId).isEmpty())
+    val ids = platform.sendOnce("departed", 0, "status", Recipient.resolved(room.recipientId), CommandReply(mention.text, emptyList(), emptyList(), mention.mentions))
+    assertTrue(ids.isEmpty())
+    assertTrue(sent.isEmpty())
+    assertTrue(store.pendingOutgoing().isEmpty())
     verify(exactly = 0) { MessageSender.send(any(), any(), any(), any(), any(), any()) }
+
+    val request = waitingForResponse(room, room, outsider, System.currentTimeMillis() - 20000)
+    store.finish(request, "spam_test_failed_departure")
+    val engine = GatewayEngine(store, platform)
+    engine.step(request.id)
+    assertNull(store.request(request.id))
+    assertTrue(sent.isEmpty())
+    assertTrue(store.pendingOutgoing().isEmpty())
+  }
+
+  @Test fun `retrying an older failed isolated notice cannot add admins or fall back to group members`() {
+    val admin = recipients.createRecipient("Admin")
+    val room = recipients.createGroup(admin)
+    configureSource(room)
+    val id = recipients.insertOutgoingMessage(room.recipientId, "Already left", System.currentTimeMillis())
+    val message = SignalDatabase.messages.getMessageRecord(id)
+    val legacy = """audience:{"acis":[],"scopes":["mentioned"],"root":0,"reviews":[]}"""
+    store.setAudience(message.dateSent, legacy)
+    GatewayAudience.prepareReceipts(context, id)
+    SignalDatabase.messages.markAsSentFailed(id)
+    justRun { AppDependencies.jobManager.cancelAllInQueue(any()) }
+    val job = PushGroupSendJob(id, room.recipientId, emptySet(), false, false, GatewayAudience.metadata(context, id))
+    job.setContext(context)
+    job.onAdded()
+    job.onPushSend()
+    val result = SignalDatabase.messages.getMessageRecord(id)
+    assertFalse(result.isPending || result.isFailed)
+    assertTrue(SignalDatabase.groupReceipts.getGroupReceiptInfo(id).isEmpty())
+    assertTrue(GatewayAudience.targets(context, legacy, result.toRecipient).isEmpty())
   }
 
   @Test fun `isolation control requires room administration and preserves source administrators`() {
@@ -2318,6 +2681,28 @@ class GatewayIntegrationTest {
     platform.send(finished, "manual-outcome", "outcome", mapOf("confirmed_result" to "review_expired; source request pending; manual action required"))
     assertTrue(sent.last().body.contains("join request remains pending"))
     assertFalse(sent.last().body.contains("Result: Denied"))
+  }
+
+  private fun questionReview(room: RecipientTestRule.TestGroupInfo, applicant: RecipientId, question: String = "Why would you like to join?"): GatewayRequest {
+    every { recipients.signalStore.settings.isReadReceiptsEnabled } returns true
+    demote(room, applicant)
+    val request = waitingForResponse(room, room, applicant, System.currentTimeMillis() - 20000)
+    update(request.room, "isolateusers", "1")
+    val id = SignalGatewayPlatform(context, store).send(request, "prompt", "spam", mapOf("spamtext" to question))!!
+    store.outgoingEvent(id).forEach { (_, page, _) ->
+      GatewayAudience.prepareReceipts(context, page)
+      SignalDatabase.messages.markAsSent(page)
+      SignalDatabase.groupReceipts.update(applicant, page, GroupReceiptTable.STATUS_DELIVERED, System.currentTimeMillis())
+    }
+    assertTrue(store.save(request, request.transition { it.put("provisional", true).put("promptId", id) }))
+    return store.request(request.id)!!
+  }
+
+  private fun read(sender: RecipientId, timestamp: Long) {
+    val recipient = Recipient.resolved(sender)
+    val metadata = EnvelopeMetadata(recipient.requireServiceId(), null, 1, false, null, Recipient.self().requireServiceId(), CiphertextMessage.WHISPER_TYPE)
+    val content = Content(receiptMessage = ReceiptMessage(type = ReceiptMessage.Type.READ, timestamp = listOf(timestamp)))
+    ReceiptMessageProcessor.process(recipient, Envelope(clientTimestamp = System.currentTimeMillis()), content, metadata, null, OneTimeBatchCache())
   }
 
   private fun waitingForResponse(source: RecipientTestRule.TestGroupInfo, room: RecipientTestRule.TestGroupInfo, applicant: RecipientId, promptAt: Long): GatewayRequest {

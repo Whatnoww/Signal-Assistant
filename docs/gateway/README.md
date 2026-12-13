@@ -117,7 +117,7 @@ reports the person when they join as an ordinary member.
 The `group-aci` help section describes [`!aci @user`](../commands/README.md#looking-up-a-group-members-aci).
 Only current admins of the group where the command was sent receive the result.
 
-The exact command-family triggers `!gateway`, `!groupid`, `!approve`, `!deny`, `!blocklist`, `!aci` and
+The exact command-family triggers `!gateway`, `!question`, `!groupid`, `!approve`, `!deny`, `!blocklist`, `!aci` and
 `!scan` remain XML enable/disable switches. Arguments are handled separately;
 unrelated command matching stays exact. Keep public help wording public: replace
 old static privileged-command listings with the scoped XML help sections.
@@ -255,14 +255,40 @@ applicants in this room until all their reviews here have finished. This rule
 also applies while they wait for a decision and is independent of isolation.
 It leaves other members' public directory replies visible to the room.
 
-With `!gateway isolateusers enable`, Assistant sends directed group replies only
-to the people mentioned. Every page of a long reply has the same restriction.
-The recipient list can shrink if a member leaves. Disabling isolation later
-cannot expand that list. Assistant waits for the private outcome to send or
-fail before removing an applicant it added to a separate lobby.
+With `!gateway isolateusers enable`, Assistant sends screening replies to the
+applicant, room admins and admins of the request's source group who are in
+the room. Every page uses the same recipient list. Leaving the room or losing
+an admin role can remove a recipient. A promotion or a change to isolation
+cannot expand a queued reply's audience. After an applicant leaves, eligible
+admins still receive the outcome. Assistant skips notices with no recipients.
+It waits for an isolated outcome to send or fail before removing an applicant
+it added to a separate lobby.
 
-Review notifications stay restricted to eligible reviewers. When a notice
-tags specific reviewers, only those reviewers receive it. An applicant
+The unanswered reminder repeats the screening question. Put `{spamtext}` in
+`spam_reminder` to choose where it appears. Older templates get the question
+at the end. The waiting-for-review reply quotes the original prompt. If Signal skips the applicant during
+the send, an admin's copy alone cannot start the screening timer.
+
+An applicant can use `!question` in the room to repeat their open questions.
+Copy the `!question` command from the template into existing XML to enable it.
+Room admins can use `!gateway resend @user` with a native Signal mention.
+Source admins in the room can repeat questions for their own sources. This
+uses the `!gateway` switch and leaves decision permissions unchanged.
+
+With read receipts enabled, Assistant checks whether the applicant read a later
+reply for the same request (`waiting_for_review`, `response_too_short` or
+`spam_reminder`). If the original question still appears unread and the applicant
+hasn't reacted to it, Assistant automatically repeats it once. A manual repeat
+also suppresses the automatic one. Other members' receipts never count.
+
+Repeats use fresh timestamps and the room's current isolation settings.
+They preserve the original question when available. If disappearing messages
+have removed it, a manual repeat uses the current configured question.
+Repeats leave both the answer and the original deadlines in place. They stop
+when the review is paused, resolved or expired, or the applicant leaves.
+
+Review notifications go to all eligible reviewers, including those whose
+mentions are disabled. An applicant
 mention inside an approval example gives no access to the review. A blocklist
 warning addresses the other group members. The person it mentions is excluded.
 

@@ -6,11 +6,14 @@ import android.content.Context
 import org.signal.core.models.ServiceId.ACI
 import org.signal.storageservice.storage.protos.groups.Member
 import org.signal.storageservice.storage.protos.groups.local.DecryptedGroup
+import org.thoughtcrime.securesms.database.GroupReceiptTable
 import org.thoughtcrime.securesms.database.GroupTable
 import org.thoughtcrime.securesms.database.SignalDatabase
 import org.thoughtcrime.securesms.database.model.Mention
 import org.thoughtcrime.securesms.dependencies.AppDependencies
 import org.thoughtcrime.securesms.github.CommandReply
+import org.thoughtcrime.securesms.github.CommandStyle
+import org.thoughtcrime.securesms.github.CommandStyleRange
 import org.thoughtcrime.securesms.github.GitHubAutoReply
 import org.thoughtcrime.securesms.github.GroupScanCommand
 import org.thoughtcrime.securesms.groups.BadGroupIdException
@@ -138,10 +141,13 @@ internal class SignalGatewayPlatform(private val context: Context, private val s
     }
     val text = config.messages[id] ?: fallback?.let { CommandReply(it, emptyList(), emptyList()) }
       ?: error("The Gateway response '$id' is not configured.")
-    return gatewayReply(text, values)
+    // Older XML reminders only refer to the first message, which a new member may have missed.
+    val question = if (id == "spam" || id == "spam_reminder") values["spamtext"] else null
+    val complete = if (question != null && "{spamtext}" !in text.text) text.copy(text = text.text + "\n\n{spamtext}") else text
+    return gatewayReply(complete, values)
   }
 
-  override fun send(request: GatewayRequest, key: String, template: String, fields: Map<String, String>, quoteId: Long?): Long {
+  override fun send(request: GatewayRequest, key: String, template: String, fields: Map<String, String>, quoteId: Long?): Long? {
     val reason = fields["confirmed_result"].orEmpty()
     val response = if (template != "outcome") template else when {
       reason.startsWith("ACI-Blocklist") -> "blocklist_rejection"
@@ -193,7 +199,33 @@ internal class SignalGatewayPlatform(private val context: Context, private val s
       GatewayAudience(reviewers, setOf("screening-review"), reviews = setOf(request.id))
     } else null
     val reply = template(response, values)
-    return sendOnce(outgoingKey(request, key), request.id, response, Recipient.externalGroupExact(GroupId.parseOrThrow(request.room)), reply, quoteId, audience = audience).first()
+    return sendOnce(outgoingKey(request, key), request.id, response, Recipient.externalGroupExact(GroupId.parseOrThrow(request.room)), reply, quoteId, audience = audience).firstOrNull()
+  }
+
+  /** Use a new outgoing event, preserving the original wording, inline mentions and formatting. */
+  fun resendQuestion(request: GatewayRequest, ids: List<Long>, commandId: Long?) {
+    val room = Recipient.externalGroupExact(GroupId.parseOrThrow(request.room))
+    val pages = ids.mapNotNull { id ->
+      val original = SignalDatabase.messages.getOutgoingMessageOrNull(id) ?: return@mapNotNull null
+      if (original.threadRecipient.id != room.id || original.body.isBlank()) return@mapNotNull null
+      val styles = original.bodyRanges?.ranges.orEmpty().mapNotNull styleRange@{ range ->
+        val style = CommandStyle.entries.find { it.name == range.style?.name } ?: return@styleRange null
+        CommandStyleRange(style, range.start, range.length)
+      }
+      CommandReply(original.body, styles, emptyList(), original.mentions)
+    }
+    val key = outgoingKey(request, if (commandId == null) "question-auto" else "question:$commandId")
+    val kind = if (commandId == null) "spam_auto_resend" else "spam_resend"
+    if (pages.size != ids.size) {
+      // Disappearing messages can expire before an applicant asks for the question.
+      val config = configuration(false) ?: return
+      val source = config.groups[request.source] ?: return
+      val reply = template("spam", mapOf("applicant" to mention(request.aci), "source_name" to GatewayText(source.name),
+        "spamtext" to GatewayText(source.spamText ?: config.defaults.spamText)))
+      sendOnce(key, request.id, kind, room, reply)
+    } else {
+      sendPagesOnce(key, request.id, kind, room, pages)
+    }
   }
 
   private fun decisionCommands(request: GatewayRequest, source: GatewayGroup, includeName: Boolean): CommandReply {
@@ -250,14 +282,26 @@ internal class SignalGatewayPlatform(private val context: Context, private val s
   }
 
   fun sendOnce(key: String, requestId: Long, kind: String, recipient: Recipient, reply: CommandReply, quoteId: Long? = null, invocation: Long = 0, audience: GatewayAudience? = null, messageToEdit: Long = 0, paginate: Boolean = true, sentAt: Long? = null): List<Long> {
+    val pages = if (paginate) GroupScanCommand.pages(reply) else listOf(reply)
+    return sendPagesOnce(key, requestId, kind, recipient, pages, quoteId, invocation, audience, messageToEdit, sentAt)
+  }
+
+  private fun sendPagesOnce(key: String, requestId: Long, kind: String, recipient: Recipient, pages: List<CommandReply>, quoteId: Long? = null, invocation: Long = 0, audience: GatewayAudience? = null, messageToEdit: Long = 0, sentAt: Long? = null): List<Long> {
     require(!recipient.isBlocked && !recipient.isHidden && !recipient.isSelf)
     val room = if (recipient.isGroup) group(recipient.requireGroupId().toString(), false) else null
     require(room == null || room.canPost)
-    // Select recipients before pagination so even a continuation without a mention stays private.
-    val recipients = if (room != null && reply.mentions.isNotEmpty() && requireNotNull(configuration(false)).groups[room.id]?.isolateUsers == true) {
-      GatewayAudience.isolated(room, reply.mentions, audience)
+    // Keep explicit audiences (reviews, scans, lookups and alerts) independent of mentions.
+    // Select once across all pages so a continuation without a mention stays private.
+    val recipients = if (audience == null && room != null && (requestId != 0L || pages.any { it.mentions.isNotEmpty() }) &&
+      requireNotNull(configuration(false)).groups[room.id]?.isolateUsers == true) {
+      val request = store.request(requestId)
+      val source = request?.source?.takeIf { it != room.id }?.let { activeGroup(it, false) }
+      GatewayAudience.isolated(room, pages.flatMap { it.mentions }, request?.aci, source).also {
+        // An applicant may already have left. Without a human admin there is nobody to notify.
+        if (it.acis.isEmpty()) return emptyList()
+      }
     } else audience
-    return (if (paginate) GroupScanCommand.pages(reply) else listOf(reply)).mapIndexed { index, page ->
+    return pages.mapIndexed { index, page ->
       val pageKey = "$key:$index"
       val existing = store.outgoing(pageKey)
       val timestamp = existing?.second ?: (sentAt?.takeIf { index == 0 } ?: GitHubAutoReplyJob.nextSentTimeMillis()).also { store.reserveOutgoing(pageKey, requestId, kind, it, invocation) }
@@ -295,10 +339,23 @@ internal class SignalGatewayPlatform(private val context: Context, private val s
 
   private fun sendPageState(messageId: Long): GatewaySendState {
     val message = SignalDatabase.messages.getMessageRecordOrNull(messageId) ?: return GatewaySendState(failed = true)
+    if (message.isFailed || message.isRemoteDelete) return GatewaySendState(failed = true)
+    if (message.isPending) return GatewaySendState()
+    // Copies to administrators cannot start an applicant's timeout. Signal records a
+    // successful group send even if it had to skip an individual recipient.
+    val outgoing = store.outgoingRequest(message.dateSent)
+    if (outgoing?.second == "spam") {
+      val request = store.request(outgoing.first) ?: return GatewaySendState(failed = true)
+      val applicant = Recipient.externalPush(ACI.parseOrThrow(request.aci)).id
+      val receipt = SignalDatabase.groupReceipts.getGroupReceiptInfo(messageId).firstOrNull { it.recipientId == applicant }
+      if (receipt == null || receipt.status == GroupReceiptTable.STATUS_SKIPPED || receipt.status == GroupReceiptTable.STATUS_FAILED) {
+        return GatewaySendState(failed = true)
+      }
+    }
     val confirmed = store.confirmedAt(messageId)
     // Recover a crash between Signal's send commit and our separate receipt commit.
-    if (!message.isPending && !message.isFailed && confirmed == null) store.confirmOutgoing(message.dateSent, now())
-    return GatewaySendState(if (!message.isPending && !message.isFailed) confirmed ?: store.confirmedAt(messageId) ?: message.dateSent else null, message.isFailed || message.isRemoteDelete)
+    if (confirmed == null) store.confirmOutgoing(message.dateSent, now())
+    return GatewaySendState(confirmed ?: store.confirmedAt(messageId) ?: message.dateSent)
   }
 
   override fun schedule(id: Long, at: Long) {

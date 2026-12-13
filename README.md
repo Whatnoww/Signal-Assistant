@@ -78,6 +78,17 @@ Source admins can approve or deny a request **before or after the applicant
 answers**. Mode 2 also lets Gateway room admins make either decision for that
 source. Passing screening never automatically approves a source-group request.
 
+If the question is missing, send **`!question`** in the Gateway room. A room
+admin or the relevant source admin can also use **`!gateway resend @user`**
+with Signal's mention picker. Both commands work while the applicant is
+answering or waiting for review. Each repeat is a new message with the same
+visibility rules. It keeps the original answer and deadlines.
+
+Assistant also repeats the question once if the applicant reads a later
+screening reply for that request and the original question still has no read
+receipt or reaction from them. This requires read receipts. A delivery receipt
+alone never triggers a repeat.
+
 While an applicant has an open review, Assistant ignores their `!groups`
 requests in that lobby, including aliases and numbered categories. This applies
 even when isolation is off and lasts until the applicant's last review in that
@@ -229,7 +240,7 @@ the template's explicit values are not automatically supplied to existing groups
 | `mode` | `1` | Choose which admins may approve or deny requests to this source. Accepts only `1` or `2`. |
 | `spamtext` | Inherit universal question when omitted | Source-specific question. The bot prepends a native applicant mention. |
 | `minresponsechars` | Inherit universal value | Minimum non-whitespace Unicode characters in an answer, 0–4096. Zero disables the length check. |
-| `isolateusers` | Off (`0`) | Send directed Assistant replies only to mentioned members. Delete active applicants’ messages from other non-admin members after delivery. |
+| `isolateusers` | Off (`0`) | Send screening replies to the applicant and admins in the lobby. Delete active applicants’ messages from other non-admin members after delivery. |
 | `deletemedia` | Off (`0`) | Delete active applicants' media in **this group's role as a lobby**. The destination room's value governs a shared lobby. |
 | `mentionadmins` | Off when omitted. Source template sets `1`. | Mention eligible reviewers in screening notifications and review reminders. |
 | `throttle` | Off (`0`) | Owner-controlled silent pause of all Gateway functionality for this group. This also pauses sources using a throttled lobby. |
@@ -315,12 +326,13 @@ acknowledgement.
 | --- | --- |
 | `!gateway isolateusers enable` / `!gateway isolateusers disable` | Current **lobby** administrators, in the lobby. Controls directed Assistant replies and deletion of applicants’ messages for all sources using the room. |
 | `!gateway deletemedia enable` / `!gateway deletemedia disable` | Current **lobby** administrators, in the lobby. Applies to active applicants from all sources using that room. Source administration alone does not grant this room permission. |
+| `!gateway resend @user` | Repeat an applicant's open questions in this lobby. Room admins can repeat all of them. Source admins can repeat questions for their own groups. |
 | `!approve @user` / `!approve @user <number>` | Approve the selected request, even before an answer. Available to source admins and, in mode 2, room admins. |
 | `!deny @user` / `!deny @user <number>` | Deny the selected request without banning the applicant. The same review mode applies as for approval. |
 | `!gateway admit <review-id>` | Retry screening from an old room-ban notice. Requires admin rights in both groups. Normal screening resumes automatically. |
 
-Select the applicant with a real Signal mention; typing a display name is not
-enough. Omit the number only when that applicant has one unresolved request in
+Select the applicant with Signal's mention picker. For approval and denial,
+omit the number only when that applicant has one unresolved request in
 this lobby. Use the displayed mapping otherwise. Numbers start at 1 separately
 for each applicant/lobby session, stay stable while reviews remain active, and
 reset for the next session. Assistant checks the mode of the selected source.
@@ -418,7 +430,7 @@ belong in their scoped sections. `owner` covers controls usable in DM or groups;
 `owner-group` is added only to the owner's group help. Uploaded XML controls the
 wording, so app updates alone do not expand an old abbreviated help section.
 
-Keep exact command entries for `!gateway`, `!approve`, `!deny`, `!groupid`, `!scan`, `!aci`, `!blocklist`
+Keep exact command entries for `!gateway`, `!question`, `!approve`, `!deny`, `!groupid`, `!scan`, `!aci`, `!blocklist`
 and the help aliases. Their `<active>1</active>` / `<active>0</active>` values
 control those command families; arguments do not need separate XML triggers.
 These command switches are separate from a source's Gateway `enabled` setting.
@@ -493,11 +505,16 @@ A plain URL without native preview metadata remains text. Deletion is subject
 to current Signal permissions and its deletion window; it is best effort.
 Signal's long-text transport attachment is treated as text rather than media.
 
-With `isolateusers` enabled, Assistant sends prompts, reminders and other
-directed replies in the lobby only to the members it mentions. This applies to
-every page of the reply. Admin status alone does not grant access. Mentions
-that identify someone in an admin lookup, scan or review never give them
-access to those restricted results.
+With `isolateusers` enabled, Assistant sends each screening reply to the
+applicant, lobby admins and admins of that request's source group who are
+in the lobby. This applies to every page. After the applicant leaves, only
+eligible admins receive the outcome. If nobody remains, Assistant skips the
+notice. A retry can lose recipients but cannot add new ones. Admin lookups,
+scans and reviewer notifications keep their own access rules.
+
+The waiting-for-review reply quotes the original question. Unanswered
+reminders repeat the question in their own text. Use `{spamtext}` to place it
+in the `spam_reminder` template. Assistant appends it for older templates.
 
 For messages **from applicants**, Assistant sends an admin delete for
 each active applicant's message only to other non-admin members. The author,

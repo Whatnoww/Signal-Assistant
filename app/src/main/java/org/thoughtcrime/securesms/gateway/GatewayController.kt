@@ -56,6 +56,7 @@ internal object GatewayController {
     }
     val family = when {
       body.startsWith("!gateway") -> "!gateway"
+      trigger == "!question" -> "!question"
       body.startsWith("!approve") -> "!approve"
       body.startsWith("!deny") -> "!deny"
       body == "!groupid" -> "!groupid"
@@ -127,6 +128,11 @@ internal object GatewayController {
     }
     if (groupId == null) return true
     if (command != GatewayCommand.GroupId && config.groups[groupId]?.throttle == true) return true
+    if (command == GatewayCommand.Question || command is GatewayCommand.Resend) {
+      if (message.isOutgoing || message.isRemoteDelete || message.isEditMessage) return true
+      GatewayQuestions(store, platform).request(groupId, aci, message, (command as? GatewayCommand.Resend)?.target?.recipientId)
+      return true
+    }
     if (command is GatewayCommand.Admit) {
       try {
         GatewayEngine(store, platform).admit(groupId, command.reviewId, aci, message.dateReceived)
@@ -338,7 +344,7 @@ internal object GatewayController {
       "admin" -> "Source administrative actions"
       "mode" -> "Gateway review mode"
       "deletemedia" -> "Media deletion"
-      "isolateusers" -> "Applicant message isolation and private replies to mentioned users"
+      "isolateusers" -> "Applicant message isolation and screening replies to applicants and admins"
       "minresponsechars" -> "Minimum screening response"
       "mentionadmins" -> "Administrator mentions"
       "groupid" -> "Gateway destination"

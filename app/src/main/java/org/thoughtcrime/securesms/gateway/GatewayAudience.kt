@@ -22,10 +22,17 @@ internal data class GatewayAudience(
   val scopes: Set<String>,
   val rootTimestamp: Long = 0,
   val reviews: Set<Long> = emptySet(),
-  val blocklistSubject: String? = null
+  val blocklistSubject: String? = null,
+  // Only these recipients depend on an admin role. A mentioned member can also be an admin.
+  val adminCopies: Set<String> = emptySet(),
+  val sourceId: String? = null
 ) {
+  /** Only a verified room snapshot can distinguish a departure from a failed lookup. */
+  data class Delivery(val allowed: Set<RecipientId> = emptySet(), val skipMissing: Boolean = false)
+
   fun encode() = PREFIX + JSONObject().put("acis", JSONArray(acis.toList())).put("scopes", JSONArray(scopes.toList()))
-    .put("root", rootTimestamp).put("reviews", JSONArray(reviews.toList())).put("blocklistSubject", blocklistSubject).toString()
+    .put("root", rootTimestamp).put("reviews", JSONArray(reviews.toList())).put("blocklistSubject", blocklistSubject)
+    .put("adminCopies", JSONArray(adminCopies.toList())).put("sourceId", sourceId).toString()
 
   companion object {
     const val PREFIX = "audience:"
@@ -34,7 +41,9 @@ internal data class GatewayAudience(
       GatewayAudience(
         strings(it, "acis"), strings(it, "scopes"), it.optLong("root"),
         it.optJSONArray("reviews")?.let { a -> (0 until a.length()).map { i -> a.getLong(i) }.toSet() }.orEmpty(),
-        it.optString("blocklistSubject").takeIf(String::isNotEmpty)
+        it.optString("blocklistSubject").takeIf(String::isNotEmpty),
+        if (it.has("adminCopies")) strings(it, "adminCopies") else emptySet(),
+        it.optString("sourceId").takeIf(String::isNotEmpty)
       )
     }
     private fun store(context: Context) = GatewayDatabase.get(context.applicationContext as Application)
@@ -66,29 +75,39 @@ internal data class GatewayAudience(
       store(context).bindMessage(message.dateSent, messageId)
     }
 
-    @JvmStatic fun targets(context: Context, metadata: String, recipient: Recipient): Set<RecipientId> {
+    @JvmStatic fun targets(context: Context, metadata: String, recipient: Recipient): Set<RecipientId> = delivery(context, metadata, recipient).allowed
+
+    @JvmStatic fun delivery(context: Context, metadata: String, recipient: Recipient): Delivery {
       val audience = decode(metadata)
-      val config = GatewayRuntime.configuration(context) ?: return emptySet()
-      if (config.paused) return emptySet()
+      val config = GatewayRuntime.configuration(context) ?: return Delivery()
+      if (config.paused) return Delivery()
       val platform = SignalGatewayPlatform(context, store(context))
+      fun recipients(acis: Collection<String>) = acis.mapTo(mutableSetOf()) { Recipient.externalPush(ACI.parseOrThrow(it)).id }
       fun current(id: String) = try { platform.group(id, true) } catch (e: org.signal.core.util.groups.GroupChangeBusyException) {
         throw org.thoughtcrime.securesms.transport.RetryLaterException(e, 1000)
       }
-      val state = try { current(recipient.requireGroupId().toString()) } catch (_: GatewayGroupUnavailableException) { return emptySet() }
-      if (!state.active || !state.canPost) return emptySet()
+      val state = try { current(recipient.requireGroupId().toString()) } catch (_: GatewayGroupUnavailableException) { return Delivery() }
+      if (!state.active || !state.canPost) return Delivery()
+      val members = audience.acis.intersect(state.members) - Recipient.self().requireAci().toString()
       if (audience.scopes == setOf("blocklist-alert")) {
-        val subject = audience.blocklistSubject ?: return emptySet()
-        if (state.id == GroupTable.blocklistReportGroup() || subject !in state.members) return emptySet()
-        return (audience.acis.intersect(state.members) - subject - Recipient.self().requireAci().toString())
-          .map { Recipient.externalPush(ACI.parseOrThrow(it)).id }.toSet()
+        val subject = audience.blocklistSubject ?: return Delivery()
+        if (state.id == GroupTable.blocklistReportGroup() || subject !in state.members) return Delivery()
+        return Delivery(recipients(members - subject))
       }
       if (audience.scopes == setOf("mentioned")) {
-        // The original recipient cap survives a later change to room isolation.
-        return (audience.acis.intersect(state.members) - Recipient.self().requireAci().toString())
-          .map { Recipient.externalPush(ACI.parseOrThrow(it)).id }.toSet()
+        // Never add a new viewer on retry, even after a promotion or a change to isolation.
+        val direct = members - audience.adminCopies
+        val roomAdmins = members.intersect(state.admins)
+        val source = audience.sourceId?.let(config.groups::get)
+        val needSourceRole = members - direct - roomAdmins
+        val sourceAdmins = if (needSourceRole.isNotEmpty() && source != null && source.destination == state.id && !config.isPaused(source)) {
+          val group = try { current(source.id) } catch (_: GatewayGroupUnavailableException) { null }
+          needSourceRole.intersect(group?.takeIf { it.active }?.admins.orEmpty())
+        } else emptySet()
+        return Delivery(recipients(direct + roomAdmins + sourceAdmins), skipMissing = true)
       }
       if (audience.scopes == setOf("screening-review")) {
-        if (config.groups[state.id]?.throttle == true) return emptySet()
+        if (config.groups[state.id]?.throttle == true) return Delivery()
         val reviews = audience.reviews.mapNotNull { store(context).request(it) }.filter {
           it.room == state.id && it.phase == GatewayPhase.WAITING_FOR_DECISION &&
             config.groups[it.source]?.let { source -> !config.isPaused(source) && source.destination == state.id } == true
@@ -99,37 +118,32 @@ internal data class GatewayAudience(
         // must still be eligible for every request named in the original message.
         val delegated = reviews.isNotEmpty() && reviews.size == audience.reviews.size && sources.all { it.allowsRoomDecisions }
         val admins = if (delegated) sourceAdmins + state.admins else sourceAdmins
-        return (audience.acis.intersect(admins).intersect(state.members) - Recipient.self().requireAci().toString())
-          .map { Recipient.externalPush(ACI.parseOrThrow(it)).id }.toSet()
+        return Delivery(recipients(members.intersect(admins)))
       }
-      val document = GitHubAutoReply.configurationDocument(context) ?: return emptySet()
+      val document = GitHubAutoReply.configurationDocument(context) ?: return Delivery()
       val enabled = GatewayController.adminReferenceScopes(document)
       val reviewers = if (audience.scopes.any { it.startsWith("review-") }) GatewayController.reviewAdmins(config, state, ::current) else emptySet()
       val blocklistAdmins = if ("blocklist-admin" in audience.scopes && "blocklist-admin" in enabled) BlocklistCommands.admins(platform, true) else emptySet()
-      return audience.acis.filter { aci ->
-        aci != Recipient.self().requireAci().toString() && aci in state.members && audience.scopes.isNotEmpty() && when {
+      val viewers = members.filter { aci ->
+        audience.scopes.isNotEmpty() && when {
           "owner" in audience.scopes -> AdminCommands.isAuthorized(BuildConfig.ADMIN_ACI, aci) && ("blocklist-admin" !in audience.scopes || aci in blocklistAdmins)
           audience.scopes == setOf("scan-admin") -> aci in state.admins
           audience.scopes == setOf("aci-admin") -> aci in state.admins && "group-aci" in enabled
           else -> GatewayController.groupHelpScopes(aci, state, config, enabled, reviewers, blocklistAdmins).containsAll(audience.scopes)
         }
-      }.map { Recipient.externalPush(ACI.parseOrThrow(it)).id }.toSet()
+      }
+      return Delivery(recipients(viewers))
     }
 
     @JvmStatic fun editTarget(metadata: String, fallback: Long): Long =
       if (metadata.isEmpty()) fallback else decode(metadata).rootTimestamp.takeIf { it > 0 } ?: fallback
 
-    fun isolated(room: GatewayGroupState, mentions: List<Mention>, existing: GatewayAudience?): GatewayAudience {
-      // Mentions in lookups, scans and blocklist alerts identify subjects. Keep their explicit audience.
-      if (existing != null && existing.scopes != setOf("screening-review")) return existing
+    fun isolated(room: GatewayGroupState, mentions: List<Mention>, applicant: String?, source: GatewayGroupState?): GatewayAudience {
       val mentioned = mentions.mapNotNull { Recipient.resolved(it.recipientId).aci.orElse(null)?.toString() }.toSet()
-      if (existing != null) {
-        // Decision examples reference the applicant. Only explicit reviewer pings narrow a review.
-        val addressed = existing.acis.intersect(mentioned)
-        return if (addressed.isEmpty()) existing else existing.copy(acis = addressed)
-      }
-      val targets = mentioned.intersect(room.members) - Recipient.self().requireAci().toString()
-      return GatewayAudience(targets, setOf("mentioned"))
+      val members = room.members - Recipient.self().requireAci().toString()
+      val direct = (mentioned + listOfNotNull(applicant)).intersect(members)
+      val admins = (room.admins + source?.admins.orEmpty()).intersect(members) - direct
+      return GatewayAudience(direct + admins, setOf("mentioned"), adminCopies = admins, sourceId = source?.id)
     }
 
     fun scan(group: org.thoughtcrime.securesms.database.model.GroupRecord) = GatewayAudience(

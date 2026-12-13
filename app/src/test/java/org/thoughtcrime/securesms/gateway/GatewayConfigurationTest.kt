@@ -18,6 +18,18 @@ class GatewayConfigurationTest {
     </category></groups></response></command></commands>
   """.trimIndent())
 
+  @Test fun `question accepts no arguments and resend requires a single final native mention`() {
+    val prefix = "!gateway resend "
+    val target = Mention(RecipientId.from(42), prefix.length, 1)
+    assertTrue(GatewayCommand.candidate("!question"))
+    assertEquals(GatewayCommand.Question, GatewayCommand.parse("!question", emptyList()))
+    assertEquals(GatewayCommand.Resend(target), GatewayCommand.parse(prefix + "\uFFFC", listOf(target)))
+    assertThrows(IllegalArgumentException::class.java) { GatewayCommand.parse("!question @someone", emptyList()) }
+    assertThrows(IllegalArgumentException::class.java) { GatewayCommand.parse(prefix + "@someone", emptyList()) }
+    assertThrows(IllegalArgumentException::class.java) { GatewayCommand.parse(prefix + "\uFFFC", listOf(target, target)) }
+    assertThrows(IllegalArgumentException::class.java) { GatewayCommand.parse(prefix + "\uFFFC 1", listOf(target)) }
+  }
+
   @Test fun `minimum response and isolation settings validate inherit and reset`() {
     val doc = document("<minresponsechars>40</minresponsechars><isolateusers>1</isolateusers>", "<minresponsechars>20</minresponsechars>")
     var config = GatewayConfiguration.parse(doc)

@@ -35,6 +35,13 @@ internal data class GatewayRequest(
 
 internal data class GroupReplyDelivery(val privately: Boolean, val responseAt: Long)
 
+internal data class GatewayQuestionMessages(
+  val promptPages: List<Long>,
+  val followUps: Map<Long, Long>,
+  val manuallyRepeated: Boolean,
+  val automaticPages: Int
+)
+
 /** Own physical database and migrations; never joins or changes Signal's database schema. */
 internal class GatewayDatabase(application: Application) : SQLiteOpenHelper(
   application, NAME, DatabaseSecretProvider.getOrCreateDatabaseSecret(application).asHex(), null, 4, 0,
@@ -316,6 +323,26 @@ internal class GatewayStore(private val db: SupportSQLiteDatabase) {
   fun pendingOutgoing(): List<Triple<String, Long, Long>> = db.query("SELECT key,message_id,sent_at FROM outgoing").use { cursor ->
     buildList { while (cursor.moveToNext()) add(Triple(cursor.getString(0), cursor.getLong(1), cursor.getLong(2))) }
   }
+
+  /** Only replies to this applicant, never an administrator notification or another review in the room. */
+  fun questionMessages(request: GatewayRequest): GatewayQuestionMessages {
+    val pages = mutableListOf<Long>()
+    val followUps = mutableMapOf<Long, Long>()
+    var manual = false
+    var automatic = 0
+    db.query("SELECT kind,sent_at,message_id FROM outgoing WHERE request_id=? AND message_id>0 ORDER BY sent_at", arrayOf(request.id)).use { cursor ->
+      while (cursor.moveToNext()) {
+        when (cursor.getString(0)) {
+          "spam" -> pages += cursor.getLong(2)
+          "waiting_for_review", "response_too_short", "spam_reminder" -> followUps[cursor.getLong(1)] = cursor.getLong(2)
+          "spam_resend" -> manual = true
+          "spam_auto_resend" -> automatic++
+        }
+      }
+    }
+    return GatewayQuestionMessages(pages.ifEmpty { listOf(request.data.getLong("promptId")) }, followUps, manual, automatic)
+  }
+
   fun compactFinished(request: GatewayRequest) = transaction {
     if (request.active || request(request.id)?.active != false) return@transaction
     requests().firstOrNull { it.active && it.room == request.room && it.aci == request.aci }?.let {
@@ -324,7 +351,7 @@ internal class GatewayStore(private val db: SupportSQLiteDatabase) {
     db.delete("outgoing", "request_id=? AND confirmed_at>0", arrayOf(request.id))
     // Pending native sends can outlive this review. Preserve a cancellation
     // marker until transport consumes it, even after the request is pruned.
-    db.execSQL("UPDATE outgoing SET request_id=0,kind='cancelled-review' WHERE request_id=? AND kind IN ('spam','spam_reminder','administrator_notification','administrator_reminder','waiting_for_review','response_too_short')", arrayOf(request.id))
+    db.execSQL("UPDATE outgoing SET request_id=0,kind='cancelled-review' WHERE request_id=? AND kind IN ('spam','spam_reminder','spam_resend','spam_auto_resend','administrator_notification','administrator_reminder','waiting_for_review','response_too_short')", arrayOf(request.id))
   }
   fun forgetOutgoing(key: String) { db.delete("outgoing", "key=?", arrayOf(key)) }
   fun outgoingRequest(sentAt: Long): Pair<Long, String>? = db.query("SELECT request_id,kind FROM outgoing WHERE sent_at=?", arrayOf(sentAt)).use {

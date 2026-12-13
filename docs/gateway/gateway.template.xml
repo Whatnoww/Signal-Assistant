@@ -24,7 +24,7 @@
       <message id="gateway_status"><text>{gateway_status}</text></message>
       <message id="error"><text>Gateway: {safe_reason}</text></message>
       <message id="permission_error"><text>{applicant}: the required current administrator permission is unavailable. The request remains open for manual action or a later authorized attempt.</text></message>
-      <message id="spam_reminder"><text>{applicant}: please answer the question for {source_name} before the screening period ends.</text></message>
+      <message id="spam_reminder"><text>{applicant}: please answer the question for {source_name} before the screening period ends.<br/><br/>{spamtext}</text></message>
       <message id="waiting_for_review"><text>{applicant}: thank you for answering the question for {source_name}. Please wait while the group administrators evaluate your request.</text></message>
       <message id="response_too_short"><text>{applicant}: please answer the spam question for {source_name} using at least {min_response_chars} non-whitespace characters. A yes or no answer is not enough.<br/><br/>{spamtext}</text></message>
       <message id="timeout"><text>{applicant}<br/>Group: {source_name}<br/>Screening expired.<br/>Result: {confirmed_action}</text></message>
@@ -46,6 +46,7 @@
     </responses>
     <help>
       <section scope="public">
+        <text>!question - repeat your screening question in the Gateway room.<br/></text>
         <text>!groups - browse groups. 📩 means the directory was sent by DM.</text>
       </section>
       <section scope="group-admin">
@@ -76,8 +77,9 @@
       <section scope="gateway-admin">
         <text><b>Gateway room controls - in the room</b><br/></text>
         <text>!gateway help - get status and commands by DM.<br/></text>
+        <text>!gateway resend @user - repeat an applicant’s question using a Signal mention.<br/></text>
         <text>!gateway deletemedia enable / disable - remove applicant media.<br/></text>
-        <text>!gateway isolateusers enable / disable - send Assistant replies only to the people addressed and delete applicant messages for other non-admins after delivery.<br/></text>
+        <text>!gateway isolateusers enable / disable - show screening replies to the applicant and admins in the room. Delete applicant messages for other non-admins after delivery.<br/></text>
         <text>!gateway admit &lt;review-id&gt; - retry screening from an old ban notice. Requires admin in both groups.</text>
       </section>
       <section scope="review-admin">
@@ -187,6 +189,7 @@
   </command>
   <!-- Argument parsing uses these exact family triggers as enable/disable switches. -->
   <command><active>1</active><triggers><trigger>!gateway</trigger></triggers><response><text>Gateway controls</text></response></command>
+  <command><active>1</active><triggers><trigger>!question</trigger></triggers><response><text>Repeat your Gateway question</text></response></command>
   <command><active>1</active><triggers><trigger>!approve</trigger></triggers><response><text>Approve a Gateway request</text></response></command>
   <command><active>1</active><triggers><trigger>!deny</trigger></triggers><response><text>Deny a Gateway request</text></response></command>
   <command><active>1</active><triggers><trigger>!blocklist</trigger></triggers><response><text><b>Blocklist group</b><br/>{operation_status}</text></response></command>
