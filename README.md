@@ -7,10 +7,60 @@ DO NOT USE THIS AS YOUR PERSONAL CLIENT YOUR SECURITY IS EXPLICITLY REDUCED.
 
 - Basically all from Signal-JW including the most important websocket force options and preventing arbitrary group adds.
 - Spam reporting based off of a blocklist: https://github.com/Whatnoww/ACI-Blocklist
-- Automatic blocklist updates when adding to an admin exclusive spam reporting group.
+- Automatic spam reports for ordinary members joining the blocklist group.
 - Will now not notify for messages that don't contain ! so there's less overhead.
 - Gateway screening for group join requests, with shared review rooms, configurable questions, reminders and administrator decisions.
 - ACI-Blocklist scans in groups and DM, with native mentions and background refreshes.
+
+## ACI reporting groups
+
+When someone joins either configured group, the bot posts their name and ACI
+in that group. A group administrator can send `!groupid` to get its full
+Signal Group V2 ID. Set either or both IDs in the project's untracked
+`local.properties`, then rebuild the app.
+
+```properties
+ACI_ANNOUNCEMENT_GROUP=
+ACI_BLOCKLIST_REPORT_GROUP=
+```
+
+- `ACI_ANNOUNCEMENT_GROUP` receives join announcements only.
+- `ACI_BLOCKLIST_REPORT_GROUP` also adds each new **ordinary member's** ACI
+  to the GitHub blocklist using `GITHUB_TOKEN`. People who join as admins are
+  announced without a spam report.
+
+Leave a setting blank or omit it to disable that role. Neither configured group
+can be selected as a Gateway destination.
+
+### Adding people to the blocklist group
+
+Give Assistant admin rights in the blocklist group. A current admin of that
+group can use either command in any shared Signal V2 group, including an
+unlisted group. Select the person with Signal's mention picker. Assistant
+confirms the result by DM.
+
+| Command | Result in the configured blocklist group |
+| --- | --- |
+| `!blocklist add admin @user` | Adds the person as an admin without reporting them. Promotes an existing member without changing past blocklist entries. |
+| `!blocklist add @user` | Adds an ordinary member. The spam report runs when they become a full member, including after accepting an invitation. Existing admins keep their role. |
+
+When GitHub confirms a **new** entry from `!blocklist add @user`, Assistant
+posts `!!! User @user has been added to the blocklist!!!` in each active
+Signal V2 group it shares with that person where it can post, except the
+blocklist group. The message uses a Signal mention. Only the other members
+receive it, even in an isolated Gateway room. Manual joins, admin additions,
+duplicate entries and failed reports produce no cross-group warning.
+
+Use the admin form **before** adding a new admin. Adding someone as an ordinary
+member first triggers a spam report that a later promotion cannot undo.
+Assistant tries the person's profile key and keys from shared groups. If it
+cannot add an admin directly, it sends no ordinary invitation. Ask the person
+to share their profile and retry, or have them request to join and use the
+admin command to approve the request.
+
+Copy the `!blocklist` command and the `blocklist-admin` help section from
+[`gateway.template.xml`](docs/gateway/gateway.template.xml) into the deployed
+commands XML. Both forms share the `!blocklist` switch.
 
 ## Gateway
 
@@ -27,6 +77,11 @@ their request. The answer is not automatically judged for correctness.
 Source admins can approve or deny a request **before or after the applicant
 answers**. Mode 2 also lets Gateway room admins make either decision for that
 source. Passing screening never automatically approves a source-group request.
+
+While an applicant has an open review, Assistant ignores their `!groups`
+requests in that lobby, including aliases and numbered categories. This applies
+even when isolation is off and lasts until the applicant's last review in that
+lobby ends. Other groups and direct chats keep their usual access rules.
 
 Each group chat can receive two public `!groups` / `!group` directory replies
 within a rolling window, shared by all senders in that group. Configure its length
@@ -94,6 +149,11 @@ Existing reviews stopped by a room ban resume automatically while their original
 source join request remains pending.
 
 ### Initial setup
+
+**Moving to a new device?** Keep `GITHUB_TOKEN_COMMANDS` and `RESPONSE_XML`
+configured. Gateway waits for Signal registration and skips groups that are
+missing on the device. Once Signal restores the groups, Gateway can pick them
+up on the next group update, poll or app restart.
 
 1. Configure the private commands XML and its GitHub read/write access using the
    [auto-reply setup instructions](docs/commands/README.md). `RESPONSE_XML` points
@@ -169,7 +229,7 @@ the template's explicit values are not automatically supplied to existing groups
 | `mode` | `1` | Choose which admins may approve or deny requests to this source. Accepts only `1` or `2`. |
 | `spamtext` | Inherit universal question when omitted | Source-specific question. The bot prepends a native applicant mention. |
 | `minresponsechars` | Inherit universal value | Minimum non-whitespace Unicode characters in an answer, 0–4096. Zero disables the length check. |
-| `isolateusers` | Off (`0`) | Room policy: delete active applicants’ messages from other non-admin members after delivery, retaining the author’s, Assistant’s and administrators’ copies. |
+| `isolateusers` | Off (`0`) | Send directed Assistant replies only to mentioned members. Delete active applicants’ messages from other non-admin members after delivery. |
 | `deletemedia` | Off (`0`) | Delete active applicants' media in **this group's role as a lobby**. The destination room's value governs a shared lobby. |
 | `mentionadmins` | Off when omitted. Source template sets `1`. | Mention eligible reviewers in screening notifications and review reminders. |
 | `throttle` | Off (`0`) | Owner-controlled silent pause of all Gateway functionality for this group. This also pauses sources using a throttled lobby. |
@@ -253,7 +313,7 @@ acknowledgement.
 
 | Lobby command | Who may use it / effect |
 | --- | --- |
-| `!gateway isolateusers enable` / `!gateway isolateusers disable` | Current **lobby** administrators, in the lobby. Applies to active applicants from all sources using that room; preserves room and corresponding source administrators’ copies. |
+| `!gateway isolateusers enable` / `!gateway isolateusers disable` | Current **lobby** administrators, in the lobby. Controls directed Assistant replies and deletion of applicants’ messages for all sources using the room. |
 | `!gateway deletemedia enable` / `!gateway deletemedia disable` | Current **lobby** administrators, in the lobby. Applies to active applicants from all sources using that room. Source administration alone does not grant this room permission. |
 | `!approve @user` / `!approve @user <number>` | Approve the selected request, even before an answer. Available to source admins and, in mode 2, room admins. |
 | `!deny @user` / `!deny @user <number>` | Deny the selected request without banning the applicant. The same review mode applies as for approval. |
@@ -268,6 +328,7 @@ reset for the next session. Assistant checks the mode of the selected source.
 | Related command | Availability / effect |
 | --- | --- |
 | `!groupid` | Current group administrator, in a group; sends that Group V2 ID by DM. |
+| `!aci @user` | A group admin selects one current member with Signal’s mention picker. Only that group’s admins receive the username and ACI in the group chat. If the username is unavailable, Assistant uses the profile name or a native mention. |
 | `!scan` in a group | Current group administrator; cached ACI-Blocklist results followed by one forced refresh and edits if changed. Results go only to current eligible group administrators within the original recipient audience. |
 | `!scan` in DM | Scans locally known groups the caller currently administers, grouped by name. Noncontacts can use it. One shared blocklist refresh covers the invocation; the per-ACI cooldown is reported privately. |
 | `!help`, `!list`, `!command`, `!commands` | Public help first in groups, followed by restricted administrator/owner edits. DM help shows applicable caller controls. |
@@ -350,14 +411,14 @@ confirmed denial from a manual-action result. Keep placeholders when customizing
 - Scans: `scan`, `scan_cooldown`, `scan_wait`, `scan_ready`, `scan_no_groups`.
 
 `<help>` contains `<section scope="..."><text>...</text></section>` entries.
-Scopes are `public`, `group-admin`, `group-scan`, `source-admin`, `gateway-admin`,
+Scopes are `public`, `group-admin`, `group-scan`, `group-aci`, `blocklist-admin`, `source-admin`, `gateway-admin`,
 `review-admin`, `review-approve`, `review-deny`, `dm-group-admin`, `owner` and
 `owner-group`. Keep public wording suitable for everyone; privileged commands
 belong in their scoped sections. `owner` covers controls usable in DM or groups;
 `owner-group` is added only to the owner's group help. Uploaded XML controls the
 wording, so app updates alone do not expand an old abbreviated help section.
 
-Keep exact command entries for `!gateway`, `!approve`, `!deny`, `!groupid`, `!scan`
+Keep exact command entries for `!gateway`, `!approve`, `!deny`, `!groupid`, `!scan`, `!aci`, `!blocklist`
 and the help aliases. Their `<active>1</active>` / `<active>0</active>` values
 control those command families; arguments do not need separate XML triggers.
 These command switches are separate from a source's Gateway `enabled` setting.
@@ -432,7 +493,13 @@ A plain URL without native preview metadata remains text. Deletion is subject
 to current Signal permissions and its deletion window; it is best effort.
 Signal's long-text transport attachment is treated as text rather than media.
 
-With `isolateusers` enabled in the lobby, Assistant sends an admin delete for
+With `isolateusers` enabled, Assistant sends prompts, reminders and other
+directed replies in the lobby only to the members it mentions. This applies to
+every page of the reply. Admin status alone does not grant access. Mentions
+that identify someone in an admin lookup, scan or review never give them
+access to those restricted results.
+
+For messages **from applicants**, Assistant sends an admin delete for
 each active applicant's message only to other non-admin members. The author,
 Assistant (including linked devices), room admins and source admins retain their
 copies. The queued recipient list cannot grow, and current admin roles and policy
@@ -470,7 +537,6 @@ Have something you want to say about Open Whisper Systems projects or want to be
 ### What we need
 Group rebuild protection.
 Automatic spam removal.
-Built in auto-reply feature.
 
 
 ## Documentation

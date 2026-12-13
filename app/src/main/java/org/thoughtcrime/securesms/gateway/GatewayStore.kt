@@ -37,7 +37,7 @@ internal data class GroupReplyDelivery(val privately: Boolean, val responseAt: L
 
 /** Own physical database and migrations; never joins or changes Signal's database schema. */
 internal class GatewayDatabase(application: Application) : SQLiteOpenHelper(
-  application, NAME, DatabaseSecretProvider.getOrCreateDatabaseSecret(application).asHex(), null, 3, 0,
+  application, NAME, DatabaseSecretProvider.getOrCreateDatabaseSecret(application).asHex(), null, 4, 0,
   SqlCipherErrorHandler(application, NAME), SqlCipherDatabaseHook(), true
 ) {
   override fun onCreate(db: SQLiteDatabase) = GatewayStore.createSchema(db)
@@ -80,6 +80,21 @@ internal class GatewayStore(private val db: SupportSQLiteDatabase) {
   fun request(id: Long): GatewayRequest? = db.query("SELECT * FROM request WHERE id=?", arrayOf(id)).use {
     if (it.moveToFirst()) readRequest(it) else null
   }
+
+  /** Match GatewayRequest.active across every source using this applicant's screening room. */
+  fun hasActiveReview(room: String, aci: String): Boolean = db.query(
+    "SELECT 1 FROM request WHERE room=? AND aci=? AND phase<>? LIMIT 1",
+    arrayOf(room, aci, GatewayPhase.FINISHED.name)
+  ).use { it.moveToFirst() }
+
+  /** A queued directory response or edit can target a DM. Its original invocation identifies the room. */
+  fun isDirectoryReplyBlocked(sentAt: Long): Boolean = db.query(
+    """SELECT 1 FROM outgoing o
+       JOIN group_reply g ON g.invocation=o.invocation
+       JOIN request r ON r.room=g.room AND r.aci=g.aci
+       WHERE o.sent_at=? AND r.phase<>? LIMIT 1""",
+    arrayOf(sentAt, GatewayPhase.FINISHED.name)
+  ).use { it.moveToFirst() }
 
   fun intake(source: GatewayGroup, aci: String, generation: Long, defaults: GatewayDefaults, now: Long): GatewayRequest = transaction {
     requests().firstOrNull { it.source == source.id && it.aci == aci && it.generation == generation } ?: run {
@@ -225,8 +240,18 @@ internal class GatewayStore(private val db: SupportSQLiteDatabase) {
     if (requests().none { it.room == room && it.aci == aci && it.active }) db.delete("session", "room=? AND aci=?", arrayOf(room, aci))
   }
 
+  /** Only invitations created by !blocklist add may trigger cross-group alerts when accepted. */
+  fun rememberBlocklistInvite(group: String, aci: String) {
+    db.insert("blocklist_invite", 4, ContentValues().apply { put("group_id", group); put("aci", aci) })
+  }
+
+  fun takeBlocklistInvite(group: String, aci: String): Boolean =
+    db.delete("blocklist_invite", "group_id=? AND aci=?", arrayOf(group, aci)) == 1
+
   /** Two public directory invocations shared by all senders in a room within the global rolling window. */
-  fun reserveGroupReply(room: String, aci: String, invocation: Long, now: Long, cooldownMillis: Long, nextTimestamp: () -> Long): GroupReplyDelivery = transaction {
+  fun reserveGroupReply(room: String, aci: String, invocation: Long, now: Long, cooldownMillis: Long, nextTimestamp: () -> Long): GroupReplyDelivery? = transaction {
+    // Admission may have started while fetching links. Check before allocating either a public reply or a DM.
+    if (hasActiveReview(room, aci)) return@transaction null
     clearExpired(now)
     val existing = db.query("SELECT room,aci,private_reply,response_at FROM group_reply WHERE invocation=?", arrayOf(invocation)).use {
       if (it.moveToFirst()) {
@@ -365,9 +390,13 @@ internal class GatewayStore(private val db: SupportSQLiteDatabase) {
 
   companion object {
     fun upgradeSchema(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) {
-      require(oldVersion in 1..2 && newVersion in (oldVersion + 1)..3) { "Unsupported Gateway schema upgrade: $oldVersion -> $newVersion" }
+      require(oldVersion in 1..3 && newVersion in (oldVersion + 1)..4) { "Unsupported Gateway schema upgrade: $oldVersion -> $newVersion" }
       if (oldVersion < 2) createAudienceSchema(db)
-      if (newVersion >= 3) createGroupReplySchema(db)
+      if (oldVersion < 3 && newVersion >= 3) createGroupReplySchema(db)
+      if (newVersion >= 4) createBlocklistInviteSchema(db)
+    }
+    private fun createBlocklistInviteSchema(db: SupportSQLiteDatabase) {
+      db.execSQL("CREATE TABLE blocklist_invite(group_id TEXT NOT NULL, aci TEXT NOT NULL, PRIMARY KEY(group_id,aci))")
     }
     private fun createGroupReplySchema(db: SupportSQLiteDatabase) {
       db.execSQL("CREATE TABLE group_reply(invocation INTEGER PRIMARY KEY, room TEXT NOT NULL, aci TEXT NOT NULL, created_at INTEGER NOT NULL, private_reply INTEGER NOT NULL, response_at INTEGER NOT NULL, notice_at INTEGER NOT NULL)")
@@ -387,6 +416,7 @@ internal class GatewayStore(private val db: SupportSQLiteDatabase) {
       db.execSQL("CREATE TABLE scan_refresh(invocation INTEGER PRIMARY KEY)")
       createAudienceSchema(db)
       createGroupReplySchema(db)
+      createBlocklistInviteSchema(db)
     }
   }
 }

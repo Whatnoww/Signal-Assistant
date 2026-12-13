@@ -7,6 +7,7 @@ import org.thoughtcrime.securesms.BuildConfig
 import org.thoughtcrime.securesms.database.SignalDatabase
 import org.thoughtcrime.securesms.database.model.GroupRecord
 import org.thoughtcrime.securesms.database.model.Mention
+import org.thoughtcrime.securesms.database.model.MessageRecord
 import org.thoughtcrime.securesms.dependencies.AppDependencies
 import org.thoughtcrime.securesms.github.AdminCommands
 import org.thoughtcrime.securesms.github.CommandLinkState
@@ -35,13 +36,24 @@ internal object GatewayController {
     if (sender.isBlocked || sender.isSelf || sender.isHidden || recipient.isBlocked || recipient.isHidden) return true
     val config = GatewayRuntime.configuration(context) ?: GatewayRuntime.configuration(context, true) ?: return GatewayCommand.candidate(body)
     if (config.paused) return true
-    if (!config.configured) return GatewayCommand.candidate(body)
+    val trigger = body.substringBefore(' ')
+    if (!config.configured && trigger != BlocklistCommands.TRIGGER && trigger != "!aci") return GatewayCommand.candidate(body)
     if (!SignalStore.account.isPrimaryDevice) return true
     val aci = sender.aci.orElse(null)?.toString() ?: return true
     val store = GatewayDatabase.get(context.applicationContext as Application)
     val platform = SignalGatewayPlatform(context, store)
     val document = GitHubAutoReply.configurationDocument(context) ?: return true
     fun available(trigger: String) = document.render(trigger) { CommandLinkState() } != null
+    if (trigger == "!aci") {
+      val template = document.render(trigger) { CommandLinkState() } ?: return true
+      replyWithAci(context, platform, message, aci, recipient, template)
+      return true
+    }
+    if (trigger == BlocklistCommands.TRIGGER) {
+      val template = document.render(BlocklistCommands.TRIGGER) { CommandLinkState() } ?: return true
+      BlocklistCommands.handle(context, platform, message, sender, recipient, template)
+      return true
+    }
     val family = when {
       body.startsWith("!gateway") -> "!gateway"
       body.startsWith("!approve") -> "!approve"
@@ -82,6 +94,7 @@ internal object GatewayController {
       val scopes = linkedSetOf("public")
       if (AdminCommands.isAuthorized(BuildConfig.ADMIN_ACI, aci)) scopes += "owner"
       if (available("!scan") && knownAdminGroups(sender).isNotEmpty()) scopes += "dm-group-admin"
+      if (available(BlocklistCommands.TRIGGER) && aci in BlocklistCommands.admins(platform, false)) scopes += "blocklist-admin"
       val combined = concatenate(listOf(ordinary) + scopes.mapNotNull(config.help::get))
       if (combined.text.isNotBlank()) platform.sendOnce("help:$messageId", 0, "help", recipient, combined)
       return true
@@ -147,7 +160,9 @@ internal object GatewayController {
         }
         GatewayCommand.Status -> {
           val status = gatewayStatus(config, groupId)
-          val controls = adminReferenceScopes(document).mapNotNull(config.help::get)
+          val controls = adminReferenceScopes(document)
+            .filter { it != "blocklist-admin" || aci in BlocklistCommands.admins(platform, false) }
+            .mapNotNull(config.help::get)
           val details = concatenate(listOf(platform.template("gateway_status", mapOf("gateway_status" to GatewayText(status)))) + controls)
           platform.sendOnce("command:$messageId", 0, "gateway_status", sender, details)
         }
@@ -202,6 +217,33 @@ internal object GatewayController {
     return true
   }
 
+  private fun replyWithAci(context: Context, platform: SignalGatewayPlatform, message: MessageRecord, sender: String, chat: Recipient, template: CommandReply) {
+    if (!chat.isPushV2Group || message.isOutgoing || message.isRemoteDelete) return
+    val mentions = SignalDatabase.mentions.getMentionsForMessage(message.id)
+    val command = try {
+      GatewayCommand.parse(message.body, mentions) as? GatewayCommand.Aci ?: return
+    } catch (_: IllegalArgumentException) {
+      return
+    }
+    val groupId = chat.requireGroupId().toString()
+    val local = platform.activeGroup(groupId, false) ?: return
+    if (sender !in local.admins) return
+    val group = platform.activeGroup(groupId, true) ?: return
+    if (!group.canPost || sender !in group.admins) return
+    val target = Recipient.resolved(command.target.recipientId)
+    val aci = target.aci.orElse(null)?.toString() ?: return
+    if (aci !in group.members) return
+    val latest = SignalDatabase.messages.getMessageRecordOrNull(message.id) ?: return
+    if (latest.isRemoteDelete || latest.body != message.body || SignalDatabase.mentions.getMentionsForMessage(message.id) != mentions || GatewayRuntime.paused(context)) return
+
+    // Local contact names and phone numbers must not be disclosed to the group's admins.
+    val name = target.username.orElse(target.profileName.toString())
+    val username = if (name.isBlank()) platform.mention(aci) else GatewayText(name)
+    val reply = gatewayReply(template, mapOf("username" to username, "aci" to GatewayText(aci)))
+    val admins = group.admins.intersect(local.admins) - Recipient.self().requireAci().toString()
+    platform.sendOnce("aci:${message.id}", 0, "aci", chat, reply, invocation = message.id, audience = GatewayAudience(admins, setOf("aci-admin")))
+  }
+
   private fun gatewayStatus(config: GatewayConfiguration, groupId: String): String {
     val policy = config.groups[groupId]
     val isRoom = config.groups.values.any { it.destination == groupId }
@@ -238,6 +280,8 @@ internal object GatewayController {
     return buildSet {
       if (available("!groupid")) add("group-admin")
       if (available("!scan")) add("group-scan")
+      if (available("!aci")) add("group-aci")
+      if (available(BlocklistCommands.TRIGGER)) add("blocklist-admin")
       if (available("!gateway")) addAll(listOf("source-admin", "gateway-admin"))
       val approve = available("!approve")
       val deny = available("!deny")
@@ -254,12 +298,13 @@ internal object GatewayController {
       source.reviewers(state.admins, room)
     }.toSet()
 
-  internal fun groupHelpScopes(aci: String, state: GatewayGroupState, config: GatewayConfiguration, enabled: Set<String>, reviewers: Set<String>): Set<String> {
+  internal fun groupHelpScopes(aci: String, state: GatewayGroupState, config: GatewayConfiguration, enabled: Set<String>, reviewers: Set<String>, blocklistAdmins: Set<String>): Set<String> {
     if (!state.active || !state.canPost) return emptySet()
     val scopes = linkedSetOf<String>()
     if (aci in state.admins) {
       scopes += "group-admin"
       scopes += "group-scan"
+      scopes += "group-aci"
       val policy = config.groups[state.id]
       if (policy?.throttle != true) {
         if (policy != null && !config.isRoomOnly(policy)) scopes += "source-admin"
@@ -267,6 +312,7 @@ internal object GatewayController {
       }
     }
     if (aci in reviewers) scopes += listOf("review-admin", "review-approve", "review-deny")
+    if (aci in blocklistAdmins) scopes += "blocklist-admin"
     return scopes.intersect(enabled)
   }
 
@@ -292,7 +338,7 @@ internal object GatewayController {
       "admin" -> "Source administrative actions"
       "mode" -> "Gateway review mode"
       "deletemedia" -> "Media deletion"
-      "isolateusers" -> "Applicant message isolation (deletion after delivery)"
+      "isolateusers" -> "Applicant message isolation and private replies to mentioned users"
       "minresponsechars" -> "Minimum screening response"
       "mentionadmins" -> "Administrator mentions"
       "groupid" -> "Gateway destination"

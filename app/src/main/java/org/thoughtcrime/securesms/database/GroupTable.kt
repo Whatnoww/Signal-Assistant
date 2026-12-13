@@ -60,6 +60,7 @@ import org.signal.storageservice.storage.protos.groups.local.DecryptedGroup
 import org.signal.storageservice.storage.protos.groups.local.DecryptedGroupChange
 import org.signal.storageservice.storage.protos.groups.local.DecryptedMember
 import org.signal.storageservice.storage.protos.groups.local.DecryptedPendingMember
+import org.thoughtcrime.securesms.BuildConfig
 import org.thoughtcrime.securesms.contacts.paged.ContactSearchSortOrder
 import org.thoughtcrime.securesms.contacts.paged.collections.ContactSearchIterator
 import org.thoughtcrime.securesms.crypto.SenderKeyUtil
@@ -67,7 +68,9 @@ import org.thoughtcrime.securesms.database.SignalDatabase.Companion.recipients
 import org.thoughtcrime.securesms.database.model.GroupRecord
 import org.thoughtcrime.securesms.database.model.GroupSendEndorsementRecords
 import org.thoughtcrime.securesms.dependencies.AppDependencies
+import org.thoughtcrime.securesms.gateway.BlocklistAlerts
 import org.thoughtcrime.securesms.github.GitHubBlocklistUpdater
+import org.thoughtcrime.securesms.github.blocklistEntries
 import org.thoughtcrime.securesms.groups.BadGroupIdException
 import org.thoughtcrime.securesms.groups.GroupId
 import org.thoughtcrime.securesms.groups.GroupId.Push
@@ -109,6 +112,10 @@ class GroupTable(context: Context?, databaseHelper: SignalDatabase?) :
   DatabaseTable(context, databaseHelper),
   RecipientIdDatabaseReference {
 
+  internal class AciReportingGroups(announcementGroup: String, val blocklistGroup: String) {
+    val ids = setOf(announcementGroup, blocklistGroup) - ""
+  }
+
   companion object {
     private val TAG = Log.tag(GroupTable::class.java)
 
@@ -120,24 +127,14 @@ class GroupTable(context: Context?, databaseHelper: SignalDatabase?) :
     private val blocklistClient = OkHttpClient()
     private val blocklistExecutor = SerialExecutor(SignalExecutors.BOUNDED_IO)
 
-    // Whatnoww added - Preserve the original admin groups and automatic ACI reporting group.
-    private const val ACI_BLOCKLIST_REPORT_GROUP = "__signal_group__v2__!ec3eec474383dfb32495497353a3fe4450325a46824075e58c872ca327774162"
-    private val ACI_REPORTING_GROUPS = setOf(
-      "__signal_group__v2__!ad56ed63e15f7b71285b3e96efef739d3ca78797150b3e0f7141f9fe130bf2e4",
-      ACI_BLOCKLIST_REPORT_GROUP
-    )
+    private val ACI_REPORTING_GROUPS = AciReportingGroups(BuildConfig.ACI_ANNOUNCEMENT_GROUP, BuildConfig.ACI_BLOCKLIST_REPORT_GROUP)
 
-    internal fun aciReportingGroups(): Set<String> = ACI_REPORTING_GROUPS.toSet()
+    internal fun aciReportingGroups(): Set<String> = ACI_REPORTING_GROUPS.ids
+    internal fun blocklistReportGroup(): String = ACI_REPORTING_GROUPS.blocklistGroup
 
     // Whatnoww added - The blocklist separates ACIs with commas and line breaks.
     @VisibleForTesting(otherwise = VisibleForTesting.PRIVATE)
-    internal fun parseBlocklist(body: String): Set<String> {
-      return Regex("[,\\r\\n]+")
-        .splitToSequence(body)
-        .map { it.trim().lowercase() }
-        .filter(String::isNotEmpty)
-        .toSet()
-    }
+    internal fun parseBlocklist(body: String): Set<String> = blocklistEntries(body).toSet()
 
     /** Read the last downloaded snapshot without refreshing it, even when its TTL has expired. */
     internal fun getCachedBlocklist(): Set<String>? = cachedBlocklist
@@ -961,7 +958,8 @@ class GroupTable(context: Context?, databaseHelper: SignalDatabase?) :
     receivedGroupSendEndorsements: ReceivedGroupSendEndorsements?,
     terminatorRecipientId: RecipientId? = null,
     selfAuthoredTitle: Boolean = false,
-    gatewayManualRemovals: Set<String> = emptySet()
+    gatewayManualRemovals: Set<String> = emptySet(),
+    blocklistCommandTarget: ACI? = null
   ) {
     val groupRecipientId: RecipientId = recipients.getOrInsertFromGroupId(groupId)
     val existingGroup: Optional<GroupRecord> = getGroup(groupId)
@@ -1014,11 +1012,13 @@ class GroupTable(context: Context?, databaseHelper: SignalDatabase?) :
       val removed: List<ServiceId> = DecryptedGroupUtil.removedMembersServiceIdList(change)
       gatewayDepartures = (change.deleteMembers + change.deletePendingMembers.map { it.serviceIdBytes })
         .mapNotNull { ACI.parseOrNull(it)?.toString() }
-      gatewayJoins = change.addedMemberAcis().map { it.toString() }
+      gatewayJoins = change.addedMembersWithRoles().keys.map { it.toString() }
 
       // Whatnoww - Capture join requests and new members for reporting after the group update commits.
       Log.i(JOIN_TAG, "Group $groupId revision ${decryptedGroup.revision}: newPending=${change.newPendingMembers.size}, newRequest=${change.newRequestingMembers.size}, newMembers=${change.newMembers.size}")
-      if (change.newRequestingMembers.isNotEmpty() || change.addedMemberAcis().isNotEmpty()) {
+      val blocklistInvitesChanged = groupId.toString() == blocklistReportGroup() &&
+        (change.newPendingMembers.isNotEmpty() || change.deletePendingMembers.isNotEmpty())
+      if (change.newRequestingMembers.isNotEmpty() || gatewayJoins.isNotEmpty() || blocklistInvitesChanged) {
         blocklistChange = change
       }
 
@@ -1084,7 +1084,7 @@ class GroupTable(context: Context?, databaseHelper: SignalDatabase?) :
       writableDatabase.runPostSuccessfulTransaction {
         blocklistExecutor.execute {
           try {
-            reportAciBlocklistChange(groupId, change)
+            reportAciBlocklistChange(groupId, change, commandTarget = blocklistCommandTarget)
           } catch (e: Exception) {
             Log.w(JOIN_TAG, "Failed to process ACI reports for $groupId", e)
           }
@@ -1093,28 +1093,41 @@ class GroupTable(context: Context?, databaseHelper: SignalDatabase?) :
     }
   }
 
-  // Whatnoww added - Restore both admin-group reporting and blocklisted join-request warnings.
   @VisibleForTesting(otherwise = VisibleForTesting.PRIVATE)
-  internal fun reportAciBlocklistChange(groupId: GroupId.V2, change: DecryptedGroupChange) {
-    if (groupId.toString() in ACI_REPORTING_GROUPS) {
-      for (aci in change.addedMemberAcis()) {
+  internal fun reportAciBlocklistChange(
+    groupId: GroupId.V2,
+    change: DecryptedGroupChange,
+    reportingGroups: AciReportingGroups = ACI_REPORTING_GROUPS,
+    commandTarget: ACI? = null
+  ) {
+    if (groupId.toString() in reportingGroups.ids) {
+      val isBlocklist = groupId.toString() == reportingGroups.blocklistGroup
+      val acceptedInvites = if (isBlocklist) BlocklistAlerts.acceptedInvites(context, groupId, change, commandTarget) else emptySet()
+      for ((aci, role) in change.addedMembersWithRoles()) {
         try {
           onJoinAnnounceAciGrab(context, groupId, RecipientIds.from(aci), aci)
         } catch (e: Exception) {
           Log.w(JOIN_TAG, "Failed to announce added ACI $aci in $groupId", e)
         }
 
-        // Whatnoww added - New ACI reporting to ACI-Blocklist, only from the original reporting group.
-        if (groupId.toString() == ACI_BLOCKLIST_REPORT_GROUP) {
-          try {
-            if (GitHubBlocklistUpdater.appendAci(aci.toString())) {
-              cachedBlocklist = null
-              Log.i(JOIN_TAG, "Reported ACI $aci to ACI-Blocklist")
-            } else {
-              Log.w(JOIN_TAG, "Could not report ACI $aci to ACI-Blocklist")
-            }
+        if (isBlocklist && role != Member.Role.ADMINISTRATOR) {
+          val added = try {
+            GitHubBlocklistUpdater.appendAci(aci.toString())
           } catch (e: Exception) {
             Log.w(JOIN_TAG, "Failed to append ACI $aci to GitHub", e)
+            false
+          }
+          if (added) {
+            cachedBlocklist = null
+            Log.i(JOIN_TAG, "Reported ACI $aci to ACI-Blocklist")
+            if (aci == commandTarget || aci in acceptedInvites) {
+              try {
+                BlocklistAlerts.notifySharedGroups(context, groupId, aci, change.revision)
+              } catch (e: Exception) {
+                // Continue reporting other admissions in the same change.
+                Log.w(JOIN_TAG, "Unable to prepare shared group alerts (${e.javaClass.simpleName}).")
+              }
+            }
           }
         }
       }
@@ -1135,16 +1148,14 @@ class GroupTable(context: Context?, databaseHelper: SignalDatabase?) :
     }
   }
 
-  // Whatnoww added - Accepted invitations and approved join requests also add full members.
-  private fun DecryptedGroupChange.addedMemberAcis(): Set<ACI> {
-    return (
-      newMembers.map { it.aciBytes } +
-        promotePendingMembers.map { it.aciBytes } +
-        promotePendingPniAciMembers.map { it.aciBytes } +
-        promoteRequestingMembers.map { it.aciBytes }
-      )
-      .mapNotNull { ACI.parseOrNull(it) }
-      .toSet()
+  // Capture the role at admission. A later role change must not affect a queued report.
+  private fun DecryptedGroupChange.addedMembersWithRoles(): Map<ACI, Member.Role> = buildMap {
+    for (member in newMembers + promotePendingMembers + promotePendingPniAciMembers) {
+      ACI.parseOrNull(member.aciBytes)?.let { put(it, member.role) }
+    }
+    for (member in promoteRequestingMembers) {
+      ACI.parseOrNull(member.aciBytes)?.let { put(it, member.role) }
+    }
   }
 
   /**

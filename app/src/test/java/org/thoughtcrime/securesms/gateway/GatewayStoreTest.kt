@@ -21,10 +21,22 @@ class GatewayStoreTest {
   @After fun cleanup() = db.close()
   private fun intake(generation: Long = 1) = store.intake(source, "applicant", generation, GatewayDefaults(), 1000)
 
+  @Test fun `directory requests remain blocked until the last review in that room finishes`() {
+    val first = intake()
+    val second = store.intake(source.copy(id = "another"), "applicant", 2, GatewayDefaults(), 1000)
+    fun reserve() = GatewayStore(db).reserveGroupReply("room", "applicant", 1, 2000, 0) { 3000L }
+    assertNull(reserve())
+    store.finish(first, "approved")
+    store.save(second, second.transition(GatewayPhase.WAITING_FOR_DECISION))
+    assertNull(reserve())
+    store.finish(store.request(second.id)!!, "denied")
+    assertEquals(GroupReplyDelivery(false, 3000L), reserve())
+  }
+
   @Test fun `directory allowance is shared by all senders in a room and survives restart without private requests extending it`() {
     var stamp = 1000L
     fun reserve(room: String, aci: String, id: Long, now: Long) =
-      GatewayStore(db).reserveGroupReply(room, aci, id, now, 300_000L) { ++stamp }
+      requireNotNull(GatewayStore(db).reserveGroupReply(room, aci, id, now, 300_000L) { ++stamp })
     val first = reserve("room", "alice", 1, 1000)
     assertFalse(first.privately)
     assertFalse(reserve("room", "bob", 2, 61000).privately)
@@ -50,7 +62,7 @@ class GatewayStoreTest {
     var timestamp = 1000L
     listOf(60_000L, 600_000L, 86_400_000L).forEach { window ->
       fun reserve(aci: String, now: Long) =
-        GatewayStore(db).reserveGroupReply("room-$window", aci, ++invocation, now, window) { ++timestamp }
+        requireNotNull(GatewayStore(db).reserveGroupReply("room-$window", aci, ++invocation, now, window) { ++timestamp })
       assertFalse(reserve("alice", 1000).privately)
       assertFalse(reserve("bob", 2000).privately)
       assertTrue(reserve("charlie", 1000 + window - 1).privately)
@@ -63,7 +75,7 @@ class GatewayStoreTest {
   @Test fun `zero disables the directory limit without rerouting existing invocations`() {
     var timestamp = 1000L
     fun reserve(aci: String, id: Long, window: Long) =
-      store.reserveGroupReply("room", aci, id, 1000, window) { ++timestamp }
+      requireNotNull(store.reserveGroupReply("room", aci, id, 1000, window) { ++timestamp })
     assertFalse(reserve("alice", 1, 300_000).privately)
     assertFalse(reserve("bob", 2, 300_000).privately)
     val privateDelivery = reserve("charlie", 3, 300_000)
@@ -81,18 +93,33 @@ class GatewayStoreTest {
     GatewayStore.upgradeSchema(db, 2, 3)
     assertEquals(request.id, store.requests().single().id)
     assertEquals("metadata", store.audience(100))
-    assertFalse(store.reserveGroupReply("room", "alice", 1, 1000, 300_000L) { 100L }.privately)
+    assertEquals(GroupReplyDelivery(false, 100L), store.reserveGroupReply("room", "alice", 1, 1000, 300_000L) { 100L })
   }
 
   @Test fun `version one can upgrade directly to the current schema`() {
     val request = intake()
+    db.execSQL("DROP TABLE blocklist_invite")
     db.execSQL("DROP TABLE group_reply")
     db.execSQL("DROP TABLE audience")
-    GatewayStore.upgradeSchema(db, 1, 3)
+    GatewayStore.upgradeSchema(db, 1, 4)
     assertEquals(request.id, store.requests().single().id)
+    store.rememberBlocklistInvite("report", "alice")
+    assertTrue(store.takeBlocklistInvite("report", "alice"))
     store.setAudience(100, "metadata")
     assertEquals("metadata", store.audience(100))
-    assertFalse(store.reserveGroupReply("room", "alice", 1, 1000, 300_000L) { 100L }.privately)
+    assertEquals(GroupReplyDelivery(false, 100L), store.reserveGroupReply("room", "alice", 1, 1000, 300_000L) { 100L })
+  }
+
+  @Test fun `version three upgrade preserves routing and command invites survive reopening until consumed once`() {
+    val route = store.reserveGroupReply("room", "alice", 1, 1000, 300_000L) { 100L }
+    db.execSQL("DROP TABLE blocklist_invite")
+    GatewayStore.upgradeSchema(db, 3, 4)
+    assertEquals(route, store.reserveGroupReply("room", "alice", 1, 2000, 300_000L) { 200L })
+    store.rememberBlocklistInvite("report", "alice")
+    val reopened = GatewayStore(db)
+    assertFalse(reopened.takeBlocklistInvite("other", "alice"))
+    assertTrue(reopened.takeBlocklistInvite("report", "alice"))
+    assertFalse(reopened.takeBlocklistInvite("report", "alice"))
   }
 
   @Test fun `approval and denial claims have only one winner`() {

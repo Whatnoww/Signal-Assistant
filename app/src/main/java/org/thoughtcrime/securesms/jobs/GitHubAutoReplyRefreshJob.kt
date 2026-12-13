@@ -51,6 +51,7 @@ class GitHubAutoReplyRefreshJob private constructor(
     if (!GitHubAutoReplyJob.canReply(recipient, request.threadId)) return
     val isScan = request.body == GroupScanCommand.TRIGGER
     if (isScan && GroupScanCommand.authorizedGroup(recipient, request.fromRecipient) == null) return
+    if (!isScan && GitHubAutoReplyJob.screeningBlocksDirectory(context, recipient, request)) return
     if (privateReply && (!recipient.isGroup || isScan || !canReceivePrivateReply(Recipient.resolved(request.fromRecipient.id)))) return
     val replyRecipient = if (privateReply) Recipient.resolved(request.fromRecipient.id) else recipient
     val replyThread = if (privateReply) SignalDatabase.threads.getOrCreateThreadIdFor(replyRecipient) else request.threadId
@@ -81,10 +82,11 @@ class GitHubAutoReplyRefreshJob private constructor(
       return
     }
     if (updated.contentHash() == previousHash) return
+    if (GitHubAutoReplyJob.screeningBlocksDirectory(context, latestRecipient, latestRequest)) return
     val target = if (privateReply) Recipient.resolved(request.fromRecipient.id).takeIf(::canReceivePrivateReply) ?: return else latestRecipient
     val latestReply = editableReply(replyThread) ?: return
     if (latestReply.isPending || !MessageConstraintsUtil.isValidEditMessageSend(latestReply, System.currentTimeMillis())) return
-    GitHubAutoReplyJob.sendReply(context, updated, target, replyThread, messageToEdit = replyId)
+    GitHubAutoReplyJob.sendReply(context, updated, target, replyThread, messageToEdit = replyId, invocation = requestId)
   }
 
   private fun canReceivePrivateReply(recipient: Recipient) = recipient.isIndividual && recipient.isRegistered && !recipient.isBlocked && !recipient.isHidden && !recipient.isSelf

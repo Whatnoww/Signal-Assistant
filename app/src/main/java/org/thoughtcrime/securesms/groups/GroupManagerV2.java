@@ -311,6 +311,9 @@ final class GroupManagerV2 {
     // Gateway preconditions must be checked again after every conflict rebase.
     Runnable gatewayPrecondition;
 
+    // Only the successful local patch carries this marker. Conflict refreshes and manual edits do not.
+    @Nullable ACI blocklistCommandTarget;
+
     private final GroupId.V2                   groupId;
     private final GroupTable.V2GroupProperties v2GroupProperties;
     private final GroupMasterKey               groupMasterKey;
@@ -342,6 +345,18 @@ final class GroupManagerV2 {
       }
 
       return commitChangeWithConflictResolution(selfAci, groupOperations.createModifyGroupMembershipChange(groupCandidates, v2GroupProperties.getBannedMembers(), selfAci));
+    }
+
+    /** Admin admission must be a single change. An ordinary invite would join as a reportable member. */
+    @WorkerThread
+    @NonNull GroupManager.GroupActionResult addBlocklistMember(@NonNull GroupCandidate candidate, @NonNull Member.Role role)
+        throws GroupChangeFailedException, GroupInsufficientRightsException, IOException, GroupNotAMemberException
+    {
+      if (role == Member.Role.ADMINISTRATOR) {
+        return commitChangeWithConflictResolution(selfAci, groupOperations.createAddMemberChange(candidate.requireExpiringProfileKeyCredential(), role));
+      }
+
+      return commitChangeWithConflictResolution(selfAci, groupOperations.createModifyGroupMembershipChange(Collections.singleton(candidate), v2GroupProperties.getBannedMembers(), selfAci));
     }
 
     @WorkerThread
@@ -446,11 +461,18 @@ final class GroupManagerV2 {
     @NonNull GroupManager.GroupActionResult approveRequests(@NonNull Collection<RecipientId> recipientIds)
         throws GroupChangeFailedException, GroupInsufficientRightsException, IOException, GroupNotAMemberException
     {
+      return approveRequests(recipientIds, Member.Role.DEFAULT);
+    }
+
+    @WorkerThread
+    @NonNull GroupManager.GroupActionResult approveRequests(@NonNull Collection<RecipientId> recipientIds, @NonNull Member.Role role)
+        throws GroupChangeFailedException, GroupInsufficientRightsException, IOException, GroupNotAMemberException
+    {
       Set<UUID> uuids = recipientIds.stream()
                                     .map(r -> Recipient.resolved(r).requireServiceId().getRawUuid())
                                     .collect(Collectors.toSet());
 
-      return commitChangeWithConflictResolution(selfAci, groupOperations.createApproveGroupJoinRequest(uuids));
+      return commitChangeWithConflictResolution(selfAci, groupOperations.createApproveGroupJoinRequest(uuids, role));
     }
 
     @WorkerThread
@@ -831,7 +853,7 @@ final class GroupManagerV2 {
       RecipientId terminatorRecipientId = (decryptedGroupState.terminated && !previousGroupState.terminated) ? Recipient.self().getId() : null;
       boolean     selfAuthoredTitle     = changeActions.modifyTitle != null;
       // Local edits are not manual removals observed from another administrator.
-      groupDatabase.update(groupId, decryptedGroupState, groupsV2Operations.forGroup(groupSecretParams).receiveGroupSendEndorsements(selfAci, decryptedGroupState, changeResponse.group_send_endorsements_response), terminatorRecipientId, selfAuthoredTitle, Collections.emptySet());
+      groupDatabase.update(groupId, decryptedGroupState, groupsV2Operations.forGroup(groupSecretParams).receiveGroupSendEndorsements(selfAci, decryptedGroupState, changeResponse.group_send_endorsements_response), terminatorRecipientId, selfAuthoredTitle, Collections.emptySet(), blocklistCommandTarget);
 
       if (selfAuthoredTitle) {
         RecipientId groupRecipientId = SignalDatabase.recipients().getOrInsertFromGroupId(groupId);

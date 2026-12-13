@@ -135,17 +135,16 @@ public final class GroupsV2Operations_decrypt_change_Test {
 
   @Test
   public void can_decrypt_member_additions_direct_to_admin_field3() {
-    ACI            self           = ACI.from(UUID.randomUUID());
     ACI            newMember      = ACI.from(UUID.randomUUID());
     ProfileKey     profileKey     = newProfileKey();
     GroupCandidate groupCandidate = groupCandidate(newMember, profileKey);
 
-    assertDecryption(groupOperations.createModifyGroupMembershipChange(Collections.singleton(groupCandidate), Collections.emptySet(), self)
+    assertDecryption(groupOperations.createAddMemberChange(groupCandidate.requireExpiringProfileKeyCredential(), Member.Role.ADMINISTRATOR)
                                     .version(10),
                      new DecryptedGroupChange.Builder()
                          .revision(10)
                          .newMembers(List.of(new DecryptedMember.Builder()
-                                                 .role(Member.Role.DEFAULT)
+                                                 .role(Member.Role.ADMINISTRATOR)
                                                  .profileKey(ByteString.of(profileKey.serialize()))
                                                  .joinedAtRevision(10)
                                                  .aciBytes(newMember.toByteString())
@@ -375,6 +374,17 @@ public final class GroupsV2Operations_decrypt_change_Test {
                          .promoteRequestingMembers(List.of(new DecryptedApproveMember.Builder()
                                                                .role(Member.Role.DEFAULT)
                                                                .aciBytes(UuidUtil.toByteString(newRequestingMember))
+                                                               .build())));
+  }
+
+  @Test
+  public void approval_can_admit_an_administrator_in_one_change() {
+    UUID requester = UUID.randomUUID();
+    assertDecryption(groupOperations.createApproveGroupJoinRequest(Collections.singleton(requester), Member.Role.ADMINISTRATOR),
+                     new DecryptedGroupChange.Builder()
+                         .promoteRequestingMembers(List.of(new DecryptedApproveMember.Builder()
+                                                               .role(Member.Role.ADMINISTRATOR)
+                                                               .aciBytes(UuidUtil.toByteString(requester))
                                                                .build())));
   }
 

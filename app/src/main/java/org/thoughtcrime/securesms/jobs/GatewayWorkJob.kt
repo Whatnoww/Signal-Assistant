@@ -7,6 +7,7 @@ import org.thoughtcrime.securesms.gateway.GatewayRuntime
 import org.thoughtcrime.securesms.jobmanager.Job
 import org.thoughtcrime.securesms.jobmanager.JsonJobData
 import org.thoughtcrime.securesms.jobmanager.impl.NetworkConstraint
+import org.thoughtcrime.securesms.jobmanager.impl.RegisteredConstraint
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
@@ -62,7 +63,8 @@ class GatewayWorkJob private constructor(
     const val KEY = "GatewayWorkJob"
     private fun parameters(queue: String, delay: Long = 0, urgent: Boolean = false): Parameters = Parameters.Builder().setQueue("$KEY:$queue")
       .setQueuePriority(if (urgent) Parameters.PRIORITY_HIGH else Parameters.PRIORITY_DEFAULT)
-      .addConstraint(NetworkConstraint.KEY).setInitialDelay(delay).setLifespan(TimeUnit.DAYS.toMillis(3651)).setMaxAttempts(Parameters.UNLIMITED)
+      .addConstraint(NetworkConstraint.KEY).addConstraint(RegisteredConstraint.KEY)
+      .setInitialDelay(delay).setLifespan(TimeUnit.DAYS.toMillis(3651)).setMaxAttempts(Parameters.UNLIMITED)
       .apply {
         if (queue.startsWith("timer:")) setMaxInstancesForQueue(1)
         if (queue.startsWith("intake:")) setMaxInstancesForQueue(2) // One running plus one fresh snapshot after a burst.

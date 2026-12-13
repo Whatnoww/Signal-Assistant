@@ -20,11 +20,46 @@ Use a token with Contents read and write access to that repository. `GITHUB_TOKE
 
 ## Directory replies and cooldown
 
+Assistant ignores an applicant's directory requests in their Gateway room while
+any review there remains open, including while they wait for an admin decision.
+This covers `!groups`, configured aliases and numbered categories. Ignored
+requests use no public allowance and trigger no DM or reaction. Other members,
+other groups and direct chats keep their usual access rules.
+
 Send `!groups` to request the directory. All senders in a group share two public replies per rolling window, including configured aliases and numbered requests. Further requests receive the directory by DM. Assistant reacts with 📩 on the original command when it queues the DM. Refreshes edit the private reply, and the sender’s contact and profile-sharing settings stay unchanged.
 
 Set `<groupreplycooldownminutes>5</groupreplycooldownminutes>` under `<commands><gateway><defaults>` to change the window for every group. The default is five minutes. Use whole minutes from 1 to 1440, or `0` to keep all replies public. Private replies do not extend the window. Each group has its own counter.
 
 With the category browser configured below, `!groups 1`, `!groups 2`, and so on show individual categories. For 1:1 chats, the recipient must be a registered phone contact or an accepted Signal-only contact (profile sharing enabled), and Signal must consider the message request accepted. Having a group in common or a previous outgoing message alone does not qualify someone as a contact. Hidden/removed contacts, blocked chats, unaccepted groups, inactive groups and announcement groups where self cannot post are skipped. Eligibility is checked before downloading commands and again immediately before sending. The existing automatic group-leaving behavior is unchanged. Case, extra words, leading/trailing spaces and newlines do not match. Attachments, quotes, stories, reactions, edits, duplicates and messages from self do not trigger replies. A missing commands token or URL disables this feature. The XML is fetched on demand with ETags; a validated atomic disk cache provides a fallback when GitHub is unavailable. The message uses the chat's disappearing-message timer and Signal's ordinary sending pipeline, including long-text attachments when necessary.
+
+## Blocklist group membership
+
+Set [`ACI_BLOCKLIST_REPORT_GROUP`](../../README.md#aci-reporting-groups) and include
+the `!blocklist` trigger from the template. Its `{operation_status}` placeholder
+shows the result privately. Current admins of that group can use
+`!blocklist add admin @user` to add an admin without a spam report or
+`!blocklist add @user` to add and report an ordinary member. Both require one
+native Signal mention in a shared group. The `!admin disable !blocklist` switch
+disables both commands. Automatic reports for ordinary joins continue.
+
+After GitHub confirms a new entry from `!blocklist add @user`, Assistant
+warns the other members of each shared group where it can post. It skips
+the blocklist group and excludes the mentioned person from delivery. If
+Signal sends an invitation, the report and warning wait for acceptance.
+The [owner guide](../../README.md#adding-people-to-the-blocklist-group)
+describes the exact message and when Assistant sends it.
+
+## Looking up a group member's ACI
+
+A current group admin can send `!aci @user` with one native Signal mention.
+The group can see the admin's command. Only current admins in that group
+receive Assistant's reply, including the person being looked up if they are
+an admin. Assistant uses the Signal username if known, then the profile name
+or a native mention. It ignores DMs, typed names and mentions of people
+outside the group.
+
+The `!aci` entry in `commands.template.xml` uses `{username} {aci}`. Its
+`<active>` switch also controls the `group-aci` help section.
 
 ## Scanning group members
 

@@ -8,6 +8,7 @@ import org.thoughtcrime.securesms.database.SignalDatabase
 import org.thoughtcrime.securesms.database.withAttachments
 import org.thoughtcrime.securesms.dependencies.AppDependencies
 import org.thoughtcrime.securesms.github.GitHubAutoReply
+import org.thoughtcrime.securesms.jobmanager.impl.RegisteredConstraint
 import org.thoughtcrime.securesms.jobs.AdminDeleteSendJob
 import org.thoughtcrime.securesms.jobs.GatewayWorkJob
 import org.thoughtcrime.securesms.jobs.GatewayRequestPollJob
@@ -97,7 +98,8 @@ object GatewayRuntime {
     val config = configuration(context)
     val request = store.request(outgoing.first)
     val source = request?.let { config?.groups?.get(it.source) }
-    val stopped = outgoing.second == "cancelled-review" || paused(context) || request != null && (source == null || config?.isPaused(source) == true || source.destination != request.room ||
+    val blockedDirectory = (outgoing.second == "groups" || outgoing.second == "command") && store.isDirectoryReplyBlocked(timestamp)
+    val stopped = blockedDirectory || outgoing.second == "cancelled-review" || paused(context) || request != null && (source == null || config?.isPaused(source) == true || source.destination != request.room ||
       outgoing.second == "administrator_reminder" && request.phase != GatewayPhase.WAITING_FOR_DECISION ||
       (!request.active || request.data.optBoolean("departed")) && outgoing.second in setOf("spam", "spam_reminder", "administrator_notification", "administrator_reminder", "waiting_for_review", "response_too_short"))
     if (!stopped) return true
@@ -184,8 +186,8 @@ object GatewayRuntime {
     val aci = message.fromRecipient.aci.orElse(null)?.toString() ?: return false
     if (config.paused || config.groups[room]?.throttle == true || config.groups[room]?.deleteMedia != true) return false
     if (store.requests().none { it.active && it.room == room && it.aci == aci && config.groups[it.source]?.let { source -> !config.isPaused(source) } == true }) return false
-    val state = SignalGatewayPlatform(context, store).group(room, true)
-    return state.botAdmin && state.active && MessageConstraintsUtil.isValidAdminDeleteSend(listOf(message), System.currentTimeMillis(), true)
+    val state = SignalGatewayPlatform(context, store).activeGroup(room, true) ?: return false
+    return state.botAdmin && MessageConstraintsUtil.isValidAdminDeleteSend(listOf(message), System.currentTimeMillis(), true)
   }
 
   internal fun deleteFinished(context: Context, messageId: Long) {
@@ -204,7 +206,8 @@ object GatewayRuntime {
   }
 
   fun work(context: Context, requestId: Long, groupId: String, removed: List<String>, messageId: Long, intake: Boolean = false, manual: List<String> = emptyList(), eventAt: Long = System.currentTimeMillis()) {
-    if (!SignalStore.account.isPrimaryDevice) return
+    // Older persisted jobs can run without the registration constraint.
+    if (!SignalStore.account.isPrimaryDevice || !RegisteredConstraint.isMet()) return
     val config = configuration(context, requestId == 0L && groupId.isBlank() && messageId == 0L)
     if (config?.configured != true && !context.getDatabasePath(GatewayDatabase.NAME).exists()) return
     val store = GatewayDatabase.get(context.applicationContext as Application)
@@ -246,7 +249,8 @@ object GatewayRuntime {
       val aci = message.fromRecipient.aci.orElse(null)?.toString() ?: return
       val active = store.requests().filter { it.room == room && it.aci == aci && it.active && config.groups[it.source]?.let { source -> !config.isPaused(source) } == true }
       if (config.paused || config.groups[room]?.throttle == true || active.isEmpty()) return
-      if (store.session(room, aci).optBoolean("present") && aci !in platform.group(room, false).members) {
+      val roomState = platform.activeGroup(room, false) ?: return
+      if (store.session(room, aci).optBoolean("present") && aci !in roomState.members) {
         engine.departed(room, aci, manualDeparture(room, aci), departureAt(room, aci))
         active.forEach { platform.schedule(it.id, platform.now()) }
         return
@@ -258,7 +262,7 @@ object GatewayRuntime {
         org.thoughtcrime.securesms.jobs.GatewayIsolationDeleteJob.create(context, message.id)?.let(AppDependencies.jobManager::add)
       }
       if (media) {
-        if (config.groups[room]?.deleteMedia == true && platform.group(room, true).botAdmin && MessageConstraintsUtil.isValidAdminDeleteSend(listOf(message), platform.now(), true)) {
+        if (config.groups[room]?.deleteMedia == true && platform.activeGroup(room, true)?.botAdmin == true && MessageConstraintsUtil.isValidAdminDeleteSend(listOf(message), platform.now(), true)) {
           AdminDeleteSendJob.create(message.id, emptyList())?.let { store.trackMediaDelete(message.id); AppDependencies.jobManager.add(it) }
         }
       } else if (!message.isEditMessage && message.body.isNotBlank() && message.body.trimStart().first() !in "!#" && mms?.hasSharedContact() != true && mms?.hasPoll() != true &&
@@ -276,7 +280,7 @@ object GatewayRuntime {
       if (!config.paused) config.groups[groupId]?.takeIf { !config.isPaused(it) }?.let { AppDependencies.jobManager.add(GatewayWorkJob.intake(it.id)) }
       val affected = store.requests().filter { it.source == groupId || it.room == groupId }
       if (affected.isEmpty()) return
-      val changed = platform.group(groupId, false)
+      val changed = platform.activeGroup(groupId, false) ?: return
       affected.forEach { request ->
         val waiting = request.phase == GatewayPhase.WAITING_FOR_RESPONSE || request.phase == GatewayPhase.WAITING_FOR_DECISION && request.data.optBoolean("notified")
         val sourceResolved = request.source == groupId && changed.requests[request.aci] != request.generation &&

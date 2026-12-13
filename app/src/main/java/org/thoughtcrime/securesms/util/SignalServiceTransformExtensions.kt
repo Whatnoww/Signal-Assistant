@@ -26,6 +26,7 @@ import org.thoughtcrime.securesms.contactshare.Contact
 import org.thoughtcrime.securesms.crypto.ProfileKeyUtil
 import org.thoughtcrime.securesms.database.MessageTable
 import org.thoughtcrime.securesms.database.SignalDatabase
+import org.thoughtcrime.securesms.database.model.Mention
 import org.thoughtcrime.securesms.database.model.databaseprotos.BodyRangeList
 import org.thoughtcrime.securesms.database.model.databaseprotos.GiftBadge
 import org.thoughtcrime.securesms.database.model.databaseprotos.PinnedMessage
@@ -64,7 +65,7 @@ fun OutgoingMessage.toDataMessage(): Either<DataMessageError, DataMessage> = eit
   builder.contact = sharedContacts.map { it.toProto().bind() }
   builder.preview = linkPreviews.map { it.toProto().bind() }
   builder.giftBadge = giftBadge?.toProto()?.bind()
-  builder.bodyRanges = bodyRanges?.toProto()?.bind() ?: emptyList()
+  builder.bodyRanges = bodyRangesToProto(mentions, bodyRanges).bind()
   builder.pollCreate = poll?.toProto()
   builder.pollTerminate = messageExtras?.pollTerminate?.toProto()
   builder.pinMessage = messageExtras?.pinnedMessage?.toProto()?.bind()
@@ -121,6 +122,10 @@ private fun DataMessage.Builder.getRequiredProtocolVersion(isViewOnce: Boolean):
     version = maxOf(version, DataMessage.ProtocolVersion.REACTIONS.value)
   }
 
+  if (bodyRanges.any { it.mentionAciBinary != null }) {
+    version = maxOf(version, DataMessage.ProtocolVersion.MENTIONS.value)
+  }
+
   if (payment != null) {
     version = maxOf(version, DataMessage.ProtocolVersion.PAYMENTS.value)
   }
@@ -145,16 +150,6 @@ private fun QuoteModel.toProto(isMessageEdit: Boolean): Either<DataMessageError,
   val quoteAuthor = Recipient.resolved(author)
   ensure(quoteAuthor.hasServiceId) { DataMessageError.MissingQuoteAuthorServiceId }
 
-  val mentionBodyRanges: List<BodyRange> = mentions.map { mention ->
-    BodyRange(
-      start = mention.start,
-      length = mention.length,
-      mentionAciBinary = Recipient.resolved(mention.recipientId).requireAci().toByteString()
-    )
-  }
-
-  val combinedBodyRanges: List<BodyRange> = mentionBodyRanges + (bodyRanges?.toProto()?.bind() ?: emptyList())
-
   val quoteAttachments = attachment
     ?.takeUnless { MediaUtil.isViewOnceType(attachment.contentType) }
     ?.toQuoteAttachmentProto()
@@ -166,7 +161,7 @@ private fun QuoteModel.toProto(isMessageEdit: Boolean): Either<DataMessageError,
     authorAciBinary = quoteAuthor.requireAci().toByteString(),
     text = text,
     attachments = quoteAttachments ?: emptyList(),
-    bodyRanges = combinedBodyRanges,
+    bodyRanges = bodyRangesToProto(mentions, bodyRanges).bind(),
     type = type.dataMessageType.protoType,
     groupId = groupRecipientId?.let { Recipient.resolved(it).requireGroupId().decodedId.toByteString() }
   )
@@ -309,12 +304,19 @@ private fun GiftBadge.toProto(): Either<DataMessageError, DataMessage.GiftBadge>
   }
 }
 
-private fun BodyRangeList.toProto(): Either<DataMessageError, List<BodyRange>> = either {
-  if (ranges.isEmpty()) {
+// The outbox stores mentions separately from styles. Both use offsets in the placeholder body.
+private fun bodyRangesToProto(mentions: List<Mention>, bodyRanges: BodyRangeList?): Either<DataMessageError, List<BodyRange>> = either {
+  val ranges = bodyRanges?.ranges.orEmpty()
+  if (mentions.isEmpty() && ranges.isEmpty()) {
     return@either emptyList()
   }
 
-  ranges.map { range ->
+  val result = ArrayList<BodyRange>(mentions.size + ranges.size)
+  for (mention in mentions) {
+    val aci = ensureNotNull(Recipient.resolved(mention.recipientId).aci.orElse(null)?.takeIf { it.isValid }) { DataMessageError.InvalidBodyRange }
+    result.add(BodyRange(start = mention.start, length = mention.length, mentionAciBinary = aci.toByteString()))
+  }
+  for (range in ranges) {
     val style = when (range.style) {
       BodyRangeList.BodyRange.Style.BOLD -> BodyRange.Style.BOLD
       BodyRangeList.BodyRange.Style.ITALIC -> BodyRange.Style.ITALIC
@@ -323,8 +325,9 @@ private fun BodyRangeList.toProto(): Either<DataMessageError, List<BodyRange>> =
       BodyRangeList.BodyRange.Style.MONOSPACE -> BodyRange.Style.MONOSPACE
       null -> raise(DataMessageError.InvalidBodyRange)
     }
-    BodyRange.Builder().start(range.start).length(range.length).style(style).build()
+    result.add(BodyRange(start = range.start, length = range.length, style = style))
   }
+  result
 }
 
 private fun Poll.toProto(): DataMessage.PollCreate {

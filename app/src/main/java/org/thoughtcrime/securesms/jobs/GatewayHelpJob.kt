@@ -5,6 +5,7 @@ import android.app.Application
 import org.signal.core.util.logging.Log
 import org.thoughtcrime.securesms.BuildConfig
 import org.thoughtcrime.securesms.database.SignalDatabase
+import org.thoughtcrime.securesms.gateway.BlocklistCommands
 import org.thoughtcrime.securesms.gateway.GatewayAudience
 import org.thoughtcrime.securesms.gateway.GatewayController
 import org.thoughtcrime.securesms.gateway.GatewayDatabase
@@ -42,18 +43,19 @@ class GatewayHelpJob private constructor(parameters: Parameters, private val req
     val self = org.thoughtcrime.securesms.recipients.Recipient.self().requireAci().toString()
     val enabled = GatewayController.adminReferenceScopes(document)
     val reviewers = if ("review-admin" in enabled) GatewayController.reviewAdmins(config, state) { platform.group(it, false) } else emptySet()
-    val viewers = ((state.admins + reviewers).intersect(state.members)).filter { it != self && !AdminCommands.isAuthorized(BuildConfig.ADMIN_ACI, it) }
-      .groupBy { GatewayController.groupHelpScopes(it, state, config, enabled, reviewers) }
+    val blocklistAdmins = if ("blocklist-admin" in enabled) BlocklistCommands.admins(platform, false) else emptySet()
+    val viewers = ((state.admins + reviewers + blocklistAdmins).intersect(state.members)).filter { it != self && !AdminCommands.isAuthorized(BuildConfig.ADMIN_ACI, it) }
+      .groupBy { GatewayController.groupHelpScopes(it, state, config, enabled, reviewers, blocklistAdmins) }
     viewers.filterKeys { it.isNotEmpty() }.forEach { (scopes, acis) ->
       val reply = GatewayController.concatenate(listOf(ordinary) + (setOf("public") + scopes).mapNotNull(config.help::get))
       platform.sendOnce("help-admin:$requestId:${scopes.sorted().joinToString(",")}", 0, "help", recipient, reply,
         audience = GatewayAudience(acis.toSet(), scopes, root.dateSent), messageToEdit = rootId)
     }
     val owner = state.members.firstOrNull { AdminCommands.isAuthorized(BuildConfig.ADMIN_ACI, it) } ?: return
-    val scopes = enabled + setOf("owner", "owner-group")
+    val scopes = enabled.filter { it != "blocklist-admin" || owner in blocklistAdmins } + setOf("owner", "owner-group")
     val reply = GatewayController.concatenate(listOf(ordinary) + (setOf("public") + scopes).mapNotNull(config.help::get))
     platform.sendOnce("help-owner:$requestId", 0, "help", recipient, reply,
-      audience = GatewayAudience(setOf(owner), setOf("owner"), root.dateSent), messageToEdit = rootId)
+      audience = GatewayAudience(setOf(owner), scopes.intersect(setOf("owner", "blocklist-admin")), root.dateSent), messageToEdit = rootId)
   }
   override fun onShouldRetry(e: Exception) = e is RetryLaterException || e is java.io.IOException
   override fun getNextRunAttemptBackoff(pastAttemptCount: Int, exception: Exception) = 5000L

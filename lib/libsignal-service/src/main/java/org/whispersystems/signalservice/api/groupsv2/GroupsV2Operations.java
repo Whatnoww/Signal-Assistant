@@ -218,12 +218,12 @@ public final class GroupsV2Operations {
     }
 
     public GroupChange.Actions.Builder createGroupJoinDirect(ExpiringProfileKeyCredential expiringProfileKeyCredential) {
-      GroupOperations             groupOperations = forGroup(groupSecretParams);
-      GroupChange.Actions.Builder actions         = new GroupChange.Actions.Builder();
+      return createAddMemberChange(expiringProfileKeyCredential, Member.Role.DEFAULT);
+    }
 
-      actions.addMembers = Collections.singletonList(new GroupChange.Actions.AddMemberAction.Builder().added(groupOperations.member(expiringProfileKeyCredential, Member.Role.DEFAULT).build()).build());
-
-      return actions;
+    public GroupChange.Actions.Builder createAddMemberChange(ExpiringProfileKeyCredential credential, Member.Role role) {
+      Member added = member(credential, role).build();
+      return new GroupChange.Actions.Builder().addMembers(Collections.singletonList(new GroupChange.Actions.AddMemberAction.Builder().added(added).build()));
     }
 
     public GroupChange.Actions.Builder createRefuseGroupJoinRequest(Set<? extends ServiceId> requestsToRemove, boolean alsoBan, List<DecryptedBannedMember> bannedMembers) {
@@ -240,10 +240,14 @@ public final class GroupsV2Operations {
     }
 
     public GroupChange.Actions.Builder createApproveGroupJoinRequest(Set<UUID> requestsToApprove) {
+      return createApproveGroupJoinRequest(requestsToApprove, Member.Role.DEFAULT);
+    }
+
+    public GroupChange.Actions.Builder createApproveGroupJoinRequest(Set<UUID> requestsToApprove, Member.Role role) {
       GroupChange.Actions.Builder actions = new GroupChange.Actions.Builder();
 
       actions.promoteMembersPendingAdminApproval = requestsToApprove.stream()
-                                                          .map(uuid -> new GroupChange.Actions.PromoteMemberPendingAdminApprovalAction.Builder().role(Member.Role.DEFAULT)
+                                                          .map(uuid -> new GroupChange.Actions.PromoteMemberPendingAdminApprovalAction.Builder().role(role)
                                                                                                                                       .userId(encryptServiceId(ACI.from(uuid)))
                                                                                                                                       .build())
                                                           .collect(Collectors.toList());

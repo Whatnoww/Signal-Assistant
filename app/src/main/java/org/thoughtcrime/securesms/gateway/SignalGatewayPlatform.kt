@@ -13,6 +13,7 @@ import org.thoughtcrime.securesms.dependencies.AppDependencies
 import org.thoughtcrime.securesms.github.CommandReply
 import org.thoughtcrime.securesms.github.GitHubAutoReply
 import org.thoughtcrime.securesms.github.GroupScanCommand
+import org.thoughtcrime.securesms.groups.BadGroupIdException
 import org.thoughtcrime.securesms.groups.GatewayGroupActions
 import org.thoughtcrime.securesms.groups.GroupAccessControl
 import org.thoughtcrime.securesms.groups.GroupId
@@ -31,15 +32,17 @@ internal class SignalGatewayPlatform(private val context: Context, private val s
     if (online && it.groups.values.any { source -> !it.isPaused(source) }) it.requireWorkflowTemplates()
   }
 
-  override fun group(id: String, fresh: Boolean): GatewayGroupState {
-    val groupId = GroupId.parseOrThrow(id).requireV2()
-    var record = SignalDatabase.groups.requireGroup(groupId)
+  override fun groupOrNull(id: String, fresh: Boolean): GatewayGroupState? {
+    val me = SignalStore.account.aci?.toString() ?: return null
+    val groupId = try { GroupId.parse(id).v2OrNull() } catch (_: BadGroupIdException) { null } ?: return null
+    // XML can arrive before a restore, and a group can disappear during a refresh.
+    fun localGroup() = SignalDatabase.groups.getGroup(groupId).filter { it.hasV2GroupProperties }.orElse(null)
+    var record = localGroup() ?: return null
     if (fresh) {
       org.thoughtcrime.securesms.groups.GroupManager.forceSanityUpdateFromServer(context, record.requireV2GroupProperties().groupMasterKey, now())
-      record = SignalDatabase.groups.requireGroup(groupId)
+      record = localGroup() ?: return null
     }
     val group = record.requireV2GroupProperties().decryptedGroup
-    val me = Recipient.self().requireAci().toString()
     val name = record.title ?: id
     // Reuse only conversion of an unchanged local snapshot, never a permission TTL.
     // A fresh read above always contacts Signal; conflict rebases change the snapshot.
@@ -248,7 +251,12 @@ internal class SignalGatewayPlatform(private val context: Context, private val s
 
   fun sendOnce(key: String, requestId: Long, kind: String, recipient: Recipient, reply: CommandReply, quoteId: Long? = null, invocation: Long = 0, audience: GatewayAudience? = null, messageToEdit: Long = 0, paginate: Boolean = true, sentAt: Long? = null): List<Long> {
     require(!recipient.isBlocked && !recipient.isHidden && !recipient.isSelf)
-    if (recipient.isGroup) require(group(recipient.requireGroupId().toString(), false).canPost)
+    val room = if (recipient.isGroup) group(recipient.requireGroupId().toString(), false) else null
+    require(room == null || room.canPost)
+    // Select recipients before pagination so even a continuation without a mention stays private.
+    val recipients = if (room != null && reply.mentions.isNotEmpty() && requireNotNull(configuration(false)).groups[room.id]?.isolateUsers == true) {
+      GatewayAudience.isolated(room, reply.mentions, audience)
+    } else audience
     return (if (paginate) GroupScanCommand.pages(reply) else listOf(reply)).mapIndexed { index, page ->
       val pageKey = "$key:$index"
       val existing = store.outgoing(pageKey)
@@ -269,7 +277,7 @@ internal class SignalGatewayPlatform(private val context: Context, private val s
       // retain the same restricted recipients without replacing that edit.
       val continuation = index > 0 && messageToEdit != 0L
       requireNotNull(GitHubAutoReplyJob.sendReply(context, page, recipient, threadId, timestamp = timestamp, quote = quote,
-        audience = if (continuation) audience?.copy(rootTimestamp = 0) else audience, messageToEdit = if (continuation) 0 else messageToEdit))
+        audience = if (continuation) recipients?.copy(rootTimestamp = 0) else recipients, messageToEdit = if (continuation) 0 else messageToEdit))
       val inserted = requireNotNull(SignalDatabase.messages.getMessageFor(timestamp, Recipient.self().id))
       store.outgoingInserted(pageKey, inserted.id)
       inserted.id

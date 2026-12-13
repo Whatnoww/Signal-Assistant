@@ -10,6 +10,7 @@ import android.content.Context
 import org.signal.core.util.logging.Log
 import org.thoughtcrime.securesms.database.SignalDatabase
 import org.thoughtcrime.securesms.database.model.MessageId
+import org.thoughtcrime.securesms.database.model.MessageRecord
 import org.thoughtcrime.securesms.database.model.addStyle
 import org.thoughtcrime.securesms.database.model.databaseprotos.BodyRangeList
 import org.thoughtcrime.securesms.dependencies.AppDependencies
@@ -67,6 +68,7 @@ class GitHubAutoReplyJob private constructor(parameters: Parameters, private val
     val isScan = request.body == GroupScanCommand.TRIGGER
     if (isScan && GroupScanCommand.authorizedGroup(recipient, request.fromRecipient) == null) return
     val isAdmin = GitHubAutoReply.isAdminCommand(request.body)
+    if (!isScan && !isAdmin && screeningBlocksDirectory(context, recipient, request)) return
     val cached = if (isAdmin) null else GitHubAutoReply.getCachedReplyFor(context, request.body)
     val reply = if (isAdmin) {
       GitHubAutoReply.getAdminReply(
@@ -119,7 +121,7 @@ class GitHubAutoReplyJob private constructor(parameters: Parameters, private val
     val store = GatewayDatabase.get(context.applicationContext as Application)
     val platform = SignalGatewayPlatform(context, store)
     val cooldownMinutes = platform.configuration(false)?.defaults?.groupReplyCooldownMinutes ?: return
-    val delivery = store.reserveGroupReply(group.requireGroupId().toString(), aci, requestId, System.currentTimeMillis(), TimeUnit.MINUTES.toMillis(cooldownMinutes), ::nextSentTimeMillis)
+    val delivery = store.reserveGroupReply(group.requireGroupId().toString(), aci, requestId, System.currentTimeMillis(), TimeUnit.MINUTES.toMillis(cooldownMinutes), ::nextSentTimeMillis) ?: return
     val target = if (delivery.privately) sender else group
     // The scoped private-send path preserves contact/profile-sharing state, including
     // noncontacts. Stable timestamps keep retries on the same destination and message.
@@ -154,6 +156,15 @@ class GitHubAutoReplyJob private constructor(parameters: Parameters, private val
     const val KEY = "GitHubAutoReplyJob"
     private val TAG = Log.tag(GitHubAutoReplyJob::class)
     private val lastSentTimeMillis = AtomicLong()
+
+    /** Check the original group even when the directory would be sent or edited by DM. */
+    internal fun screeningBlocksDirectory(context: Context, group: Recipient, request: MessageRecord): Boolean {
+      if (!group.isPushV2Group || !context.getDatabasePath(GatewayDatabase.NAME).exists()) return false
+      val aci = Recipient.resolved(request.fromRecipient.id).aci.orElse(null)?.toString() ?: return false
+      val store = GatewayDatabase.get(context.applicationContext as Application)
+      return store.hasActiveReview(group.requireGroupId().toString(), aci) &&
+        GitHubAutoReply.configurationDocument(context)?.isGroupDirectoryCommand(request.body) == true
+    }
 
     internal fun canReply(recipient: Recipient, threadId: Long): Boolean {
       if (recipient.isBlocked || recipient.isSelf || recipient.isHidden) return false

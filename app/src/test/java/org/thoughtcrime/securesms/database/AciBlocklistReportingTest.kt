@@ -14,6 +14,7 @@ import io.mockk.unmockkStatic
 import io.mockk.verify
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -21,6 +22,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.signal.core.models.ServiceId.ACI
+import org.signal.storageservice.storage.protos.groups.Member
 import org.signal.storageservice.storage.protos.groups.local.DecryptedGroup
 import org.signal.storageservice.storage.protos.groups.local.DecryptedMember
 import org.signal.storageservice.storage.protos.groups.local.DecryptedPendingMember
@@ -40,9 +42,10 @@ class AciBlocklistReportingTest {
   @get:Rule
   val recipients = RecipientTestRule()
 
-  private val reportingGroup = GroupId.parseOrThrow("__signal_group__v2__!ec3eec474383dfb32495497353a3fe4450325a46824075e58c872ca327774162").requireV2()
-  private val adminGroup = GroupId.parseOrThrow("__signal_group__v2__!ad56ed63e15f7b71285b3e96efef739d3ca78797150b3e0f7141f9fe130bf2e4").requireV2()
-  private val otherGroup = GroupId.parseOrThrow("__signal_group__v2__!1111111111111111111111111111111111111111111111111111111111111111").requireV2()
+  private val reportingGroup = GroupId.v2orThrow(ByteArray(32) { 1 })
+  private val adminGroup = GroupId.v2orThrow(ByteArray(32) { 2 })
+  private val otherGroup = GroupId.v2orThrow(ByteArray(32) { 3 })
+  private var reportingGroups = GroupTable.AciReportingGroups(announcementGroup = adminGroup.toString(), blocklistGroup = reportingGroup.toString())
   private val sentMessages = mutableListOf<OutgoingMessage>()
   private lateinit var aci: ACI
 
@@ -72,6 +75,15 @@ class AciBlocklistReportingTest {
   }
 
   @Test
+  fun `only new blocklist entries can trigger a successful write`() {
+    val otherAci = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+    assertNull(GitHubBlocklistUpdater.withNewEntry("\r\n ${aci.toString().uppercase()}, $otherAci, \r\n", aci.toString()))
+    assertEquals("$aci\n", GitHubBlocklistUpdater.withNewEntry("", aci.toString()))
+    assertEquals("$otherAci,\n$aci\n", GitHubBlocklistUpdater.withNewEntry("$otherAci,\r\n", aci.toString()))
+    assertEquals("$otherAci,\n$aci\n", GitHubBlocklistUpdater.withNewEntry("$otherAci\n", aci.toString()))
+  }
+
+  @Test
   fun `added member in reporting group sends ACI and appends blocklist without needing a match`() {
     reportChange(reportingGroup, DecryptedGroup(members = listOf(DecryptedMember(aciBytes = aci.toByteString()))))
 
@@ -79,6 +91,39 @@ class AciBlocklistReportingTest {
     assertEquals(reportingGroup, sentMessages.single().threadRecipient.groupId.orElseThrow())
     verify(exactly = 1) { GitHubBlocklistUpdater.appendAci(aci.toString()) }
     verify(exactly = 0) { GroupTable.getBlocklist() }
+  }
+
+  @Test
+  fun `admins are announced but never reported on direct admission invitation acceptance or approval`() {
+    val after = DecryptedGroup(members = listOf(DecryptedMember(aciBytes = aci.toByteString(), role = Member.Role.ADMINISTRATOR)))
+    reportChange(reportingGroup, after)
+    reportChange(reportingGroup, after, DecryptedGroup(pendingMembers = listOf(DecryptedPendingMember(serviceIdBytes = aci.toByteString()))))
+    reportChange(reportingGroup, after, DecryptedGroup(requestingMembers = listOf(DecryptedRequestingMember(aciBytes = aci.toByteString()))))
+
+    assertEquals(List(3) { "Reported Account $aci" }, sentMessages.map { it.body })
+    verify(exactly = 0) { GitHubBlocklistUpdater.appendAci(any()) }
+  }
+
+  @Test
+  fun `a regular member joining alongside an admin is still reported exactly once`() {
+    val admin = Recipient.resolved(recipients.createRecipient("Admin")).requireAci()
+    reportChange(reportingGroup, DecryptedGroup(members = listOf(
+      DecryptedMember(aciBytes = aci.toByteString(), role = Member.Role.DEFAULT),
+      DecryptedMember(aciBytes = admin.toByteString(), role = Member.Role.ADMINISTRATOR)
+    )))
+
+    assertEquals(2, sentMessages.size)
+    verify(exactly = 1) { GitHubBlocklistUpdater.appendAci(aci.toString()) }
+    verify(exactly = 0) { GitHubBlocklistUpdater.appendAci(admin.toString()) }
+  }
+
+  @Test
+  fun `ordinary blocklist invitation reports only when accepted`() {
+    val pending = DecryptedGroup(pendingMembers = listOf(DecryptedPendingMember(serviceIdBytes = aci.toByteString())))
+    reportChange(reportingGroup, pending)
+    verify(exactly = 0) { GitHubBlocklistUpdater.appendAci(any()) }
+    reportChange(reportingGroup, DecryptedGroup(members = listOf(DecryptedMember(aciBytes = aci.toByteString(), role = Member.Role.DEFAULT))), pending)
+    verify(exactly = 1) { GitHubBlocklistUpdater.appendAci(aci.toString()) }
   }
 
   @Test
@@ -120,6 +165,36 @@ class AciBlocklistReportingTest {
   }
 
   @Test
+  fun `empty settings disable join reports and reserve no Gateway destinations`() {
+    reportingGroups = GroupTable.AciReportingGroups(announcementGroup = "", blocklistGroup = "")
+    reportChange(reportingGroup, DecryptedGroup(members = listOf(DecryptedMember(aciBytes = aci.toByteString()))))
+
+    assertEquals(emptySet<String>(), reportingGroups.ids)
+    assertEquals(emptyList<OutgoingMessage>(), sentMessages)
+    verify(exactly = 0) { GitHubBlocklistUpdater.appendAci(any()) }
+  }
+
+  @Test
+  fun `moving the reporting group to announcement only stops blocklist updates`() {
+    reportingGroups = GroupTable.AciReportingGroups(announcementGroup = reportingGroup.toString(), blocklistGroup = "")
+    reportChange(reportingGroup, DecryptedGroup(members = listOf(DecryptedMember(aciBytes = aci.toByteString()))))
+
+    assertEquals(setOf(reportingGroup.toString()), reportingGroups.ids)
+    assertEquals("Reported Account $aci", sentMessages.single().body)
+    verify(exactly = 0) { GitHubBlocklistUpdater.appendAci(any()) }
+  }
+
+  @Test
+  fun `blocklist group works without an announcement only group`() {
+    reportingGroups = GroupTable.AciReportingGroups(announcementGroup = "", blocklistGroup = otherGroup.toString())
+    reportChange(otherGroup, DecryptedGroup(members = listOf(DecryptedMember(aciBytes = aci.toByteString()))))
+
+    assertEquals(setOf(otherGroup.toString()), reportingGroups.ids)
+    assertEquals("Reported Account $aci", sentMessages.single().body)
+    verify(exactly = 1) { GitHubBlocklistUpdater.appendAci(aci.toString()) }
+  }
+
+  @Test
   fun `blocklisted join request sends warning to the requesting group`() {
     every { GroupTable.getBlocklist() } returns GroupTable.parseBlocklist("$aci,\r\n")
 
@@ -153,6 +228,6 @@ class AciBlocklistReportingTest {
 
   private fun reportChange(groupId: GroupId.V2, after: DecryptedGroup, before: DecryptedGroup = DecryptedGroup()) {
     val change = GroupChangeReconstruct.reconstructGroupChange(before, after)
-    SignalDatabase.groups.reportAciBlocklistChange(groupId, change)
+    SignalDatabase.groups.reportAciBlocklistChange(groupId, change, reportingGroups)
   }
 }

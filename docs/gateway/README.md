@@ -108,7 +108,16 @@ Room status summarizes linked sources by mode. The `!gateway` trigger covers
 both commands. Copy the updated `<help>` sections from the template to an
 existing deployment to include the descriptions.
 
-The exact command-family triggers `!gateway`, `!groupid`, `!approve`, `!deny` and
+The `blocklist-admin` help section is restricted to current administrators of
+the [configured blocklist group](../../README.md#adding-people-to-the-blocklist-group).
+They can use `!blocklist add admin @user` or `!blocklist add @user` in any shared
+Signal V2 group. The first adds an admin without a spam report. The second
+reports the person when they join as an ordinary member.
+
+The `group-aci` help section describes [`!aci @user`](../commands/README.md#looking-up-a-group-members-aci).
+Only current admins of the group where the command was sent receive the result.
+
+The exact command-family triggers `!gateway`, `!groupid`, `!approve`, `!deny`, `!blocklist`, `!aci` and
 `!scan` remain XML enable/disable switches. Arguments are handled separately;
 unrelated command matching stays exact. Keep public help wording public: replace
 old static privileged-command listings with the scoped XML help sections.
@@ -241,9 +250,25 @@ XML without a value keeps the previous behavior (0). Short replies repeat the
 question at most once every 30 seconds without extending the original deadline.
 They never count toward another short reply's length.
 
-Room administrators can enable `!gateway isolateusers enable` to send targeted
-admin deletes to other non-admin members for active applicants' messages. The
-author, Assistant and room/source admins retain their copies. Recipients are
+Assistant ignores `!groups`, directory aliases and numbered categories from
+applicants in this room until all their reviews here have finished. This rule
+also applies while they wait for a decision and is independent of isolation.
+It leaves other members' public directory replies visible to the room.
+
+With `!gateway isolateusers enable`, Assistant sends directed group replies only
+to the people mentioned. Every page of a long reply has the same restriction.
+The recipient list can shrink if a member leaves. Disabling isolation later
+cannot expand that list. Assistant waits for the private outcome to send or
+fail before removing an applicant it added to a separate lobby.
+
+Review notifications stay restricted to eligible reviewers. When a notice
+tags specific reviewers, only those reviewers receive it. An applicant
+mention inside an approval example gives no access to the review. A blocklist
+warning addresses the other group members. The person it mentions is excluded.
+
+For active applicants' messages, isolation sends targeted admin deletes to
+other non-admin members. The author, Assistant and room/source admins retain
+their copies. Recipients are
 capped when queued and rechecked before each attempt. Deletes are not synced to
 Assistant's linked devices and cannot be replayed through the native resend log.
 The existing `deletemedia` policy takes precedence for media. This is best effort
@@ -282,7 +307,7 @@ place. The poller releases each group's cached decrypted data and membership
 sets before refreshing the next group. Request-ID
 lookups query a single row rather than loading all active tracking.
 
-The separate SQLCipher file is `signal-assistant-gateway.db`, schema version 3.
+The separate SQLCipher file is `signal-assistant-gateway.db`, schema version 4.
 The version 1 migration adds a durable audience table without changing reviews.
 Schema version 3 also stores directory-command routing and the per-room public
 reply allowance shared by all senders. Set its rolling window globally with
@@ -294,6 +319,9 @@ Once the public allowance runs out, Assistant queues the directory by DM and
 reacts with 📩 on the original command. A retry preserves an existing reaction.
 The old group acknowledgement template is unused. Link refreshes edit the DM.
 Routing metadata expires after one day; no message bodies are stored there.
+Version 4 records the reporting group and ACI for pending invitations from
+`!blocklist add @user` so that later acceptance can trigger the warning.
+Acceptance or cancellation clears the record.
 Upgrades preserve existing reviews and audiences.
 There are no Gateway tables or migrations in Signal's primary database. Tracking
 holds active work, session ownership, pending transport metadata, cooldowns and

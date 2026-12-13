@@ -19,15 +19,27 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.signal.core.models.recipients.RecipientId
+import org.signal.core.models.storage.KeepMessagesDuration
+import org.signal.libsignal.zkgroup.groups.GroupMasterKey
+import org.signal.libsignal.zkgroup.profiles.ProfileKey
+import org.signal.remoteconfig.RemoteConfig
 import org.signal.storageservice.storage.protos.groups.Member
+import org.signal.storageservice.storage.protos.groups.local.DecryptedApproveMember
 import org.signal.storageservice.storage.protos.groups.local.DecryptedBannedMember
+import org.signal.storageservice.storage.protos.groups.local.DecryptedGroupChange
+import org.signal.storageservice.storage.protos.groups.local.DecryptedMember
+import org.signal.storageservice.storage.protos.groups.local.DecryptedPendingMember
+import org.signal.storageservice.storage.protos.groups.local.DecryptedPendingMemberRemoval
 import org.signal.storageservice.storage.protos.groups.local.DecryptedRequestingMember
+import org.signal.storageservice.storage.protos.groups.local.EnabledState
 import org.signal.network.exceptions.NonSuccessfulResponseCodeException
 import org.thoughtcrime.securesms.attachments.Attachment
 import org.thoughtcrime.securesms.attachments.Cdn
 import org.thoughtcrime.securesms.attachments.PointerAttachment
+import org.thoughtcrime.securesms.crypto.ProfileKeyUtil
 import org.thoughtcrime.securesms.database.AttachmentTable
 import org.thoughtcrime.securesms.database.GroupTable
+import org.thoughtcrime.securesms.database.MentionUtil
 import org.thoughtcrime.securesms.database.MessageType
 import org.thoughtcrime.securesms.database.SignalDatabase
 import org.thoughtcrime.securesms.database.model.MmsMessageRecord
@@ -35,8 +47,11 @@ import org.thoughtcrime.securesms.database.model.Mention
 import org.thoughtcrime.securesms.database.withAttachments
 import org.thoughtcrime.securesms.dependencies.AppDependencies
 import org.thoughtcrime.securesms.github.CommandDocument
+import org.thoughtcrime.securesms.github.CommandReply
 import org.thoughtcrime.securesms.github.CommandsSnapshot
 import org.thoughtcrime.securesms.github.GitHubAutoReply
+import org.thoughtcrime.securesms.github.GitHubBlocklistUpdater
+import org.thoughtcrime.securesms.groups.BlocklistGroupActions
 import org.thoughtcrime.securesms.groups.GroupId
 import org.thoughtcrime.securesms.groups.GroupManager
 import org.thoughtcrime.securesms.groups.GatewayGroupActions
@@ -49,6 +64,7 @@ import org.thoughtcrime.securesms.jobs.GatewayCommandJob
 import org.thoughtcrime.securesms.jobs.GatewayHelpJob
 import org.thoughtcrime.securesms.jobmanager.JsonJobData
 import org.thoughtcrime.securesms.linkpreview.LinkPreview
+import org.thoughtcrime.securesms.messages.DataMessageProcessor
 import org.thoughtcrime.securesms.mms.IncomingMessage
 import org.thoughtcrime.securesms.mms.OutgoingMessage
 import org.thoughtcrime.securesms.mms.QuoteMissingState
@@ -57,7 +73,9 @@ import org.thoughtcrime.securesms.recipients.Recipient
 import org.thoughtcrime.securesms.sms.MessageSender
 import org.thoughtcrime.securesms.testing.JdbcSqliteDatabase
 import org.thoughtcrime.securesms.testutil.RecipientTestRule
-import org.signal.remoteconfig.RemoteConfig
+import org.thoughtcrime.securesms.util.toDataMessage
+import org.whispersystems.signalservice.internal.push.BodyRange
+import org.whispersystems.signalservice.internal.push.DataMessage
 import java.io.File
 import java.util.Optional
 
@@ -75,6 +93,8 @@ class GatewayIntegrationTest {
   private var onlineBlocklist: Set<String> = emptySet()
 
   @Before fun setup() {
+    // Keep asynchronous thread trimming out of the captured Gateway job queue.
+    every { recipients.signalStore.settings.keepMessagesDuration } returns KeepMessagesDuration.FOREVER
     db = JdbcSqliteDatabase.createInMemory()
     GatewayStore.createSchema(db)
     store = GatewayStore(db)
@@ -87,6 +107,7 @@ class GatewayIntegrationTest {
     every { GitHubAutoReply.configurationSnapshot(any(), any()) } answers { CommandsSnapshot(xml, xml, null) }
     every { GitHubAutoReply.refreshConfigurationIfDue(any()) } returns false
     mockkObject(GroupTable.Companion)
+    every { GroupTable.blocklistReportGroup() } returns ""
     every { GroupTable.getCachedBlocklist() } answers { cachedBlocklist }
     every { GroupTable.getBlocklist(any()) } answers { cachedBlocklist = onlineBlocklist; onlineBlocklist }
     mockkStatic(GroupManager::class)
@@ -109,6 +130,8 @@ class GatewayIntegrationTest {
   }
 
   @After fun cleanup() {
+    unmockkObject(GitHubBlocklistUpdater)
+    unmockkObject(BlocklistGroupActions)
     unmockkStatic(MessageSender::class)
     unmockkStatic(GroupManager::class)
     unmockkStatic(GatewayGroupActions::class)
@@ -117,6 +140,330 @@ class GatewayIntegrationTest {
     unmockkObject(GatewayDatabase.Companion)
     context.getDatabasePath(GatewayDatabase.NAME).delete()
     db.close()
+  }
+
+  @Test fun `aci replies only to the current admins in the original group and never pings the subject`() {
+    xml = templateFile("commands/commands.template.xml").readText()
+    val admin = recipients.createRecipient("Admin")
+    val second = recipients.createRecipient("Second")
+    val target = recipients.createRecipient("Member Name")
+    val group = recipients.createGroup(admin, second, target)
+    demote(group, target)
+    val aci = Recipient.resolved(target).requireAci()
+    val mention = listOf(Mention(target, 5, 1))
+    val request = incoming(admin, group.groupId, "!aci \uFFFC", mentions = mention)
+    assertTrue(GatewayController.handle(context, request))
+    val response = sent.single()
+    assertEquals(group.recipientId, response.threadRecipient.id)
+    assertEquals("Member Name $aci", response.body)
+    assertTrue(response.mentions.isEmpty())
+    val metadata = audienceOf(response)
+    assertEquals(setOf(admin, second), GatewayAudience.targets(context, metadata, response.threadRecipient))
+    verify(exactly = 1) { MessageSender.sendAssistantGroupReply(any(), any(), any(), metadata) }
+    verify(exactly = 0) { MessageSender.send(any(), any(), any(), any(), any(), any()) }
+    demote(group, second)
+    assertEquals(setOf(admin), GatewayAudience.targets(context, metadata, response.threadRecipient))
+    demote(group, admin)
+    assertTrue(GatewayAudience.targets(context, metadata, response.threadRecipient).isEmpty())
+  }
+
+  @Test fun `aci prefers a known username and stays admin only in an isolated room`() {
+    val admin = recipients.createRecipient("Admin")
+    val member = recipients.createRecipient("Member Name")
+    val room = recipients.createGroup(admin, member)
+    demote(room, member)
+    configureSource(room)
+    update(room.groupId.toString(), "isolateusers", "1")
+    SignalDatabase.recipients.setUsername(member, "member.42")
+    Recipient.live(member).refresh()
+    val request = incoming(admin, room.groupId, "!aci \uFFFC", mentions = listOf(Mention(member, 5, 1)))
+    GatewayController.handle(context, request)
+    val response = sent.single()
+    assertEquals("member.42 ${Recipient.resolved(member).requireAci()}", response.body)
+    assertEquals(setOf(admin), GatewayAudience.targets(context, audienceOf(response), response.threadRecipient))
+  }
+
+  @Test fun `aci fallback mention stays admin only in isolation and respects disabling before delivery`() {
+    val admin = recipients.createRecipient("Admin")
+    val member = recipients.createRecipient("")
+    val room = recipients.createGroup(admin, member)
+    demote(room, member)
+    configureSource(room)
+    update(room.groupId.toString(), "isolateusers", "1")
+    val request = incoming(admin, room.groupId, "!aci \uFFFC", mentions = listOf(Mention(member, 5, 1)))
+    assertTrue(GatewayCommandJob(request).also { it.setContext(context) }.run().isSuccess)
+    val response = sent.single()
+    assertEquals(member, response.mentions.single().recipientId)
+    assertEquals("\uFFFC ${Recipient.resolved(member).requireAci()}", response.body)
+    val metadata = audienceOf(response)
+    assertEquals(setOf(admin), GatewayAudience.targets(context, metadata, response.threadRecipient))
+    val document = CommandDocument.parse(xml)
+    document.setCommandsActive("!aci", false)
+    xml = document.toXml()
+    assertTrue(GatewayAudience.targets(context, metadata, response.threadRecipient).isEmpty())
+  }
+
+  @Test fun `aci ignores unprivileged senders DMs fabricated mentions outsiders and disabled commands`() {
+    val admin = recipients.createRecipient("Admin")
+    val member = recipients.createRecipient("Member")
+    val outsider = recipients.createRecipient("Outsider")
+    val group = recipients.createGroup(admin, member)
+    demote(group, member)
+    val mention = listOf(Mention(member, 5, 1))
+    GatewayController.handle(context, incoming(member, group.groupId, "!aci \uFFFC", mentions = mention))
+    GatewayController.handle(context, incoming(admin, null, "!aci \uFFFC", 101, mentions = mention))
+    GatewayController.handle(context, incoming(admin, group.groupId, "!aci @Member", 102))
+    GatewayController.handle(context, incoming(admin, group.groupId, "!aci \uFFFC", 103, mentions = listOf(Mention(outsider, 5, 1))))
+    val doc = CommandDocument.parse(xml)
+    doc.setCommandsActive("!aci", false)
+    xml = doc.toXml()
+    GatewayController.handle(context, incoming(admin, group.groupId, "!aci \uFFFC", 104, mentions = mention))
+    assertTrue(sent.isEmpty())
+  }
+
+  @Test fun `blocklist admins in an unrelated group can add admins and regular members and get private confirmation`() {
+    val admin = recipients.createRecipient("Reporting admin", profileSharing = false)
+    val target = recipients.createRecipient("New admin")
+    val other = recipients.createRecipient("New member")
+    val source = recipients.createGroup(admin, target, other)
+    demote(source, admin)
+    val report = recipients.createGroup(admin)
+    every { GroupTable.blocklistReportGroup() } returns report.groupId.toString()
+    mockkObject(BlocklistGroupActions)
+    every { BlocklistGroupActions.apply(any(), report.groupId, any(), BlocklistGroupActions.Action.ADD, any(), any()) } answers {
+      arg<Runnable>(5).run()
+      val member = arg<Recipient>(2)
+      val role = if (arg<Boolean>(4)) Member.Role.ADMINISTRATOR else Member.Role.DEFAULT
+      val current = SignalDatabase.groups.requireGroup(report.groupId).requireV2GroupProperties().decryptedGroup
+      SignalDatabase.groups.update(report.groupId, current.copy(members = current.members + DecryptedMember(aciBytes = member.requireAci().toByteString(), role = role)), null)
+    }
+
+    val request = blocklistInput(admin, source.groupId, target, admin = true)
+    assertTrue(GatewayController.handle(context, request))
+    assertTrue(sent.single().body.contains("No spam report"))
+    assertTrue(SignalDatabase.groups.requireGroup(report.groupId).isAdmin(Recipient.resolved(target)))
+    assertTrue(GatewayController.handle(context, blocklistInput(admin, source.groupId, other, timestamp = 101)))
+    assertTrue(sent.last().body.contains("Added as a member"))
+    assertFalse(SignalDatabase.groups.requireGroup(report.groupId).isAdmin(Recipient.resolved(other)))
+    assertTrue(sent.all { it.threadRecipient.id == admin })
+    assertFalse(Recipient.resolved(admin).fresh().isProfileSharing)
+    GatewayController.handle(context, blocklistInput(admin, source.groupId, target, timestamp = 102))
+    verify(exactly = 2) { BlocklistGroupActions.apply(any(), report.groupId, any(), any(), any(), any()) }
+  }
+
+  @Test fun `blocklist command alerts all shared groups except the report group and excludes the mentioned member even in isolation`() {
+    val target = recipients.createRecipient("Reported Member")
+    val aci = Recipient.resolved(target).requireAci()
+    val admin = recipients.createRecipient("Admin")
+    val peer = recipients.createRecipient("Member")
+    val other = recipients.createRecipient("Other")
+    val report = recipients.createGroup(target, admin)
+    val first = recipients.createGroup(target, admin, peer)
+    val second = recipients.createGroup(target, other)
+    demote(first, peer)
+    demote(second, target)
+    recipients.createGroup(admin, peer)
+    recipients.createGroup(target) // No eligible viewers.
+    SignalDatabase.groups.setMember(recipients.createGroup(target, admin, other).groupId, false)
+    val readOnly = recipients.createGroup(target, admin)
+    demote(readOnly, recipients.self)
+    val readOnlyState = SignalDatabase.groups.requireGroup(readOnly.groupId).requireV2GroupProperties().decryptedGroup
+    SignalDatabase.groups.update(readOnly.groupId, readOnlyState.copy(isAnnouncementGroup = EnabledState.ENABLED), null)
+    configureSource(first)
+    update(first.groupId.toString(), "isolateusers", "1")
+    every { RemoteConfig.maxIncrementalMacsPerEnvelope } returns 10
+    mockkObject(GitHubBlocklistUpdater)
+    every { GitHubBlocklistUpdater.appendAci(aci.toString()) } returns true
+    every { GroupTable.blocklistReportGroup() } returns report.groupId.toString()
+    val change = DecryptedGroupChange(revision = 42, newMembers = listOf(DecryptedMember(aciBytes = aci.toByteString(), role = Member.Role.DEFAULT)))
+    SignalDatabase.groups.reportAciBlocklistChange(report.groupId, change, GroupTable.AciReportingGroups("", report.groupId.toString()), aci)
+
+    val alerts = sent.filter { it.threadRecipient.id != report.recipientId }
+    val viewers = mapOf(first.recipientId to setOf(admin, peer), second.recipientId to setOf(other))
+    assertEquals(2, alerts.size)
+    assertEquals(viewers.keys, alerts.map { it.threadRecipient.id }.toSet())
+    verify(exactly = 2) { MessageSender.sendAssistantGroupReply(any(), any(), any(), any()) }
+    for (alert in alerts) {
+      val metadata = audienceOf(alert)
+      val expected = viewers.getValue(alert.threadRecipient.id)
+      assertEquals(expected, GatewayAudience.targets(context, metadata, alert.threadRecipient))
+      val id = SignalDatabase.messages.getMessageFor(alert.sentTimeMillis, recipients.self)!!.id
+      GatewayAudience.prepareReceipts(context, id)
+      assertEquals(expected, SignalDatabase.groupReceipts.getGroupReceiptInfo(id).map { it.recipientId }.toSet())
+      mockkStatic(ProfileKeyUtil::class) {
+        every { ProfileKeyUtil.getSelfProfileKey() } returns ProfileKey(ByteArray(32) { 1 })
+        val data = SignalDatabase.messages.getOutgoingMessage(id).toDataMessage().getOrNull()!!
+        val mentions = DataMessageProcessor.getMentions(data.bodyRanges)
+        assertEquals(listOf(Mention(target, 9, 1)), mentions)
+        val displayed = MentionUtil.updateBodyAndMentionsWithDisplayNames(context, data.body!!, mentions).body.toString()
+        assertEquals("!!! User @Reported Member has been added to the blocklist!!!", displayed)
+      }
+      GatewayRuntime.sent(context, alert.threadRecipient.id.toLong(), alert.sentTimeMillis, id)
+      assertEquals(metadata, GatewayAudience.metadata(context, id))
+    }
+
+    val firstAlert = alerts.single { it.threadRecipient.id == first.recipientId }
+    val original = audienceOf(firstAlert)
+    val state = SignalDatabase.groups.requireGroup(first.groupId).requireV2GroupProperties().decryptedGroup
+    val changed = state.members.filter { it.aciBytes != Recipient.resolved(peer).requireAci().toByteString() } +
+      DecryptedMember(aciBytes = Recipient.resolved(other).requireAci().toByteString())
+    SignalDatabase.groups.update(first.groupId, state.copy(members = changed), null)
+    assertEquals(setOf(admin), GatewayAudience.targets(context, original, firstAlert.threadRecipient))
+    SignalDatabase.groups.update(first.groupId, state.copy(members = changed.filter { it.aciBytes != aci.toByteString() }), null)
+    assertTrue(GatewayAudience.targets(context, original, firstAlert.threadRecipient).isEmpty())
+  }
+
+  @Test fun `blocklist alerts require both a regular command admission and a successful new report`() {
+    val target = recipients.createRecipient("Member")
+    val aci = Recipient.resolved(target).requireAci()
+    val admin = recipients.createRecipient("Admin")
+    val report = recipients.createGroup(admin)
+    val shared = recipients.createGroup(target, admin)
+    val groups = GroupTable.AciReportingGroups("", report.groupId.toString())
+    val member = DecryptedMember(aciBytes = aci.toByteString(), role = Member.Role.DEFAULT)
+    val admission = DecryptedGroupChange(newMembers = listOf(member))
+    mockkObject(GitHubBlocklistUpdater)
+    every { GitHubBlocklistUpdater.appendAci(aci.toString()) } returns false
+    SignalDatabase.groups.reportAciBlocklistChange(report.groupId, admission, groups, aci)
+    every { GitHubBlocklistUpdater.appendAci(aci.toString()) } returns true
+    SignalDatabase.groups.reportAciBlocklistChange(report.groupId, admission, groups)
+    SignalDatabase.groups.reportAciBlocklistChange(report.groupId, admission.copy(newMembers = listOf(member.copy(role = Member.Role.ADMINISTRATOR))), groups, aci)
+    verify(exactly = 2) { GitHubBlocklistUpdater.appendAci(aci.toString()) }
+    assertTrue(sent.none { it.threadRecipient.id == shared.recipientId })
+    verify(exactly = 0) { MessageSender.sendAssistantGroupReply(any(), any(), any(), any()) }
+  }
+
+  @Test fun `blocklist command approval warns only about the person selected even in a mixed update`() {
+    val target = recipients.createRecipient("Applicant")
+    val other = recipients.createRecipient("Other")
+    val aci = Recipient.resolved(target).requireAci()
+    val report = recipients.createGroup(target, other)
+    val shared = recipients.createGroup(target, other)
+    mockkObject(GitHubBlocklistUpdater)
+    every { GitHubBlocklistUpdater.appendAci(any()) } returns true
+    val change = DecryptedGroupChange(
+      newMembers = listOf(DecryptedMember(aciBytes = Recipient.resolved(other).requireAci().toByteString())),
+      promoteRequestingMembers = listOf(DecryptedApproveMember(aciBytes = aci.toByteString(), role = Member.Role.DEFAULT))
+    )
+    SignalDatabase.groups.reportAciBlocklistChange(report.groupId, change, GroupTable.AciReportingGroups("", report.groupId.toString()), aci)
+    verify(exactly = 2) { GitHubBlocklistUpdater.appendAci(any()) }
+    val warning = sent.single { it.threadRecipient.id == shared.recipientId }
+    assertEquals(target, warning.mentions.single().recipientId)
+    assertEquals(setOf(other), GatewayAudience.targets(context, audienceOf(warning), warning.threadRecipient))
+  }
+
+  @Test fun `blocklist invitation alerts wait for acceptance and a cancelled invitation never authorizes a later manual invite`() {
+    val admin = recipients.createRecipient("Admin")
+    val target = recipients.createRecipient("Member")
+    val aci = Recipient.resolved(target).requireAci()
+    val report = recipients.createGroup(admin)
+    val shared = recipients.createGroup(target, admin)
+    val groups = GroupTable.AciReportingGroups("", report.groupId.toString())
+    val invite = DecryptedGroupChange(newPendingMembers = listOf(DecryptedPendingMember(serviceIdBytes = aci.toByteString())))
+    val cancel = DecryptedGroupChange(deletePendingMembers = listOf(DecryptedPendingMemberRemoval(serviceIdBytes = aci.toByteString())))
+    val join = DecryptedGroupChange(promotePendingMembers = listOf(DecryptedMember(aciBytes = aci.toByteString(), role = Member.Role.DEFAULT)))
+    mockkObject(GitHubBlocklistUpdater)
+    every { GitHubBlocklistUpdater.appendAci(aci.toString()) } returns true
+    SignalDatabase.groups.reportAciBlocklistChange(report.groupId, invite, groups, aci)
+    assertTrue(sent.isEmpty())
+    verify(exactly = 0) { GitHubBlocklistUpdater.appendAci(any()) }
+    SignalDatabase.groups.reportAciBlocklistChange(report.groupId, cancel, groups)
+    SignalDatabase.groups.reportAciBlocklistChange(report.groupId, invite, groups)
+    SignalDatabase.groups.reportAciBlocklistChange(report.groupId, join, groups)
+    assertTrue(sent.none { it.threadRecipient.id == shared.recipientId })
+
+    SignalDatabase.groups.reportAciBlocklistChange(report.groupId, invite, groups, aci)
+    every { GatewayDatabase.get(any()) } returns GatewayStore(db)
+    SignalDatabase.groups.reportAciBlocklistChange(report.groupId, join.copy(revision = 2), groups)
+    val alert = sent.single { it.threadRecipient.id == shared.recipientId }
+    assertEquals(setOf(admin), GatewayAudience.targets(context, audienceOf(alert), alert.threadRecipient))
+    assertFalse(store.takeBlocklistInvite(report.groupId.toString(), aci.toString()))
+  }
+
+  @Test fun `blocklist commands ignore DMs missing groups unrelated admins fake mentions and disabled XML`() {
+    val admin = recipients.createRecipient("Local admin")
+    val target = recipients.createRecipient("Target")
+    val source = recipients.createGroup(admin, target)
+    val report = recipients.createGroup(admin)
+    mockkObject(BlocklistGroupActions)
+    justRun { BlocklistGroupActions.apply(any(), any(), any(), any(), any(), any()) }
+    GatewayController.handle(context, blocklistInput(admin, source.groupId, target))
+    every { GroupTable.blocklistReportGroup() } returns GroupId.v2orThrow(ByteArray(32) { 4 }).toString()
+    GatewayController.handle(context, blocklistInput(admin, source.groupId, target, timestamp = 101))
+    every { GroupTable.blocklistReportGroup() } returns report.groupId.toString()
+    GatewayController.handle(context, blocklistInput(admin, null, target, timestamp = 102))
+    assertTrue(sent.isEmpty())
+    GatewayController.handle(context, incoming(admin, source.groupId, "!blocklist add admin @Target", 103))
+    assertTrue(sent.single().body.contains("Signal mention"))
+    val active = xml
+    val document = CommandDocument.parse(xml)
+    document.setCommandsActive("!blocklist", false)
+    xml = document.toXml()
+    GatewayController.handle(context, blocklistInput(admin, source.groupId, target, admin = true, timestamp = 104))
+    xml = active
+    demote(report, admin)
+    GatewayController.handle(context, blocklistInput(admin, source.groupId, target, timestamp = 105))
+    assertEquals(1, sent.size)
+    verify(exactly = 0) { BlocklistGroupActions.apply(any(), any(), any(), any(), any(), any()) }
+  }
+
+  @Test fun `blocklist command checks the reporting admin again under the membership lock`() {
+    val admin = recipients.createRecipient("Admin")
+    val target = recipients.createRecipient("Target")
+    val source = recipients.createGroup(admin, target)
+    val report = recipients.createGroup(admin)
+    every { GroupTable.blocklistReportGroup() } returns report.groupId.toString()
+    mockkObject(BlocklistGroupActions)
+    var changed = false
+    every { BlocklistGroupActions.apply(any(), report.groupId, any(), any(), true, any()) } answers {
+      val guard = arg<Runnable>(5)
+      guard.run()
+      demote(report, admin)
+      guard.run()
+      changed = true
+    }
+    GatewayController.handle(context, blocklistInput(admin, source.groupId, target, admin = true))
+    verify(exactly = 1) { BlocklistGroupActions.apply(any(), report.groupId, any(), any(), true, any()) }
+    assertFalse(changed)
+    assertTrue(sent.isEmpty())
+  }
+
+  @Test fun `blocklist admin command promotes members and approves requests without an ordinary add`() {
+    val admin = recipients.createRecipient("Admin")
+    val member = recipients.createRecipient("Member")
+    val applicant = recipients.createRecipient("Applicant")
+    val source = recipients.createGroup(admin, applicant)
+    val report = recipients.createGroup(admin, member)
+    demote(report, member)
+    val current = SignalDatabase.groups.requireGroup(report.groupId).requireV2GroupProperties().decryptedGroup
+    val request = DecryptedRequestingMember(aciBytes = Recipient.resolved(applicant).requireAci().toByteString(), timestamp = 42)
+    SignalDatabase.groups.update(report.groupId, current.copy(requestingMembers = listOf(request)), null)
+    every { GroupTable.blocklistReportGroup() } returns report.groupId.toString()
+    mockkObject(BlocklistGroupActions)
+    every { BlocklistGroupActions.apply(any(), any(), any(), any(), any(), any()) } answers { arg<Runnable>(5).run() }
+    GatewayController.handle(context, blocklistInput(admin, report.groupId, member, admin = true))
+    GatewayController.handle(context, blocklistInput(admin, source.groupId, applicant, admin = true, timestamp = 101))
+    verify(exactly = 1) { BlocklistGroupActions.apply(any(), report.groupId, match { it.id == member }, BlocklistGroupActions.Action.PROMOTE, true, any()) }
+    verify(exactly = 1) { BlocklistGroupActions.apply(any(), report.groupId, match { it.id == applicant }, BlocklistGroupActions.Action.APPROVE, true, any()) }
+    verify(exactly = 0) { BlocklistGroupActions.apply(any(), any(), any(), BlocklistGroupActions.Action.ADD, any(), any()) }
+  }
+
+  @Test fun `blocklist help is restricted to current reporting admins even outside the reporting group`() {
+    val admin = recipients.createRecipient("Reporting admin")
+    val other = recipients.createRecipient("Source admin")
+    val source = recipients.createGroup(admin, other)
+    demote(source, admin)
+    val report = recipients.createGroup(admin)
+    every { GroupTable.blocklistReportGroup() } returns report.groupId.toString()
+    GatewayController.handle(context, incoming(other, source.groupId, "!help"))
+    runHelpEdits()
+    val edit = sent.single { "!blocklist add admin @user" in it.body }
+    assertTrue("!blocklist add @user" in edit.body)
+    val id = SignalDatabase.messages.getMessageFor(edit.sentTimeMillis, Recipient.self().id)!!.id
+    val audience = GatewayAudience.metadata(context, id)
+    assertEquals(setOf(admin), GatewayAudience.targets(context, audience, edit.threadRecipient))
+    demote(report, admin)
+    assertTrue(GatewayAudience.targets(context, audience, edit.threadRecipient).isEmpty())
   }
 
   @Test fun `noncontact DM scan is cached first then refreshes all groups exactly once`() {
@@ -149,6 +496,39 @@ class GatewayIntegrationTest {
     GatewayController.handle(context, incoming(admin, body = "!scan", timestamp = 101))
     assertTrue(sent.last().body.contains("scan again in"))
     assertEquals(1, jobs.filterIsInstance<GatewayDmScanRefreshJob>().size)
+  }
+
+  @Test fun `DM scan names survive transmission in both the cached reply and the refreshed edit`() {
+    every { RemoteConfig.maxIncrementalMacsPerEnvelope } returns 10
+    val admin = recipients.createRecipient("Admin", profileSharing = false)
+    val first = recipients.createRecipient("First Member")
+    val second = recipients.createRecipient("Second Member")
+    rename(recipients.createGroup(admin, first, second), "Room 🔎")
+    cachedBlocklist = setOf(Recipient.resolved(first).requireAci().toString())
+    onlineBlocklist = cachedBlocklist!! + Recipient.resolved(second).requireAci().toString()
+
+    fun checkReceived(message: OutgoingMessage): Long {
+      val id = SignalDatabase.messages.getMessageFor(message.sentTimeMillis, recipients.self)!!.id
+      val outgoing = SignalDatabase.messages.getOutgoingMessage(id)
+      val data = DataMessage.ADAPTER.decode(outgoing.toDataMessage().getOrNull()!!.encode())
+      val mentions = DataMessageProcessor.getMentions(data.bodyRanges)
+      val display = MentionUtil.updateBodyAndMentionsWithDisplayNames(context, data.body!!, mentions).body.toString()
+      assertFalse(display.contains('\uFFFC'))
+      assertTrue(display.contains("@First Member"))
+      if (message.isMessageEdit) assertTrue(display.contains("@Second Member"))
+      assertEquals(message.mentions, mentions)
+      assertTrue(data.bodyRanges.any { it.style == BodyRange.Style.BOLD })
+      assertEquals(DataMessage.ProtocolVersion.MENTIONS.value, data.requiredProtocolVersion)
+      return id
+    }
+
+    assertTrue(GatewayController.handle(context, incoming(admin, body = "!scan")))
+    val original = checkReceived(sent.single())
+    SignalDatabase.messages.markAsSent(original)
+    val refresh = jobs.filterIsInstance<GatewayDmScanRefreshJob>().single().also { it.setContext(context) }
+    assertTrue(refresh.run().isSuccess)
+    assertEquals(original, sent.last().messageToEdit)
+    checkReceived(sent.last())
   }
 
   @Test fun `groupid DM preserves existing and noncontact states without group acknowledgement`() {
@@ -223,9 +603,7 @@ class GatewayIntegrationTest {
       secondArg<(CommandDocument) -> Boolean>().invoke(latest)
       xml = latest.toXml()
     }
-    assertTrue(GatewayController.handle(context, incoming(admin, group.groupId, "!gateway")))
-    assertTrue(sent.single().body.contains("[silent]"))
-    assertEquals(admin, sent.single().threadRecipient.id)
+    assertTrue(privateGatewayStatus(admin, group.groupId, 100).contains("[silent]"))
     assertTrue(GatewayController.handle(context, incoming(admin, group.groupId, "!gateway mentionadmins disable", 101)))
     val configuration = GatewayConfiguration.parse(CommandDocument.parse(xml))
     assertFalse(configuration.groups.getValue(group.groupId.toString()).publiclyListed)
@@ -243,10 +621,12 @@ class GatewayIntegrationTest {
     GatewayController.handle(context, incoming(member, group.groupId, "!help"))
     assertFalse(sent.last().body.contains("Gateway source controls"))
     assertFalse(sent.last().body.contains("!scan"))
+    assertFalse(sent.last().body.contains("!aci"))
     GatewayController.handle(context, incoming(admin, group.groupId, "!help", 101))
     runHelpEdits()
     assertTrue(sent.last().body.contains("Gateway source controls"))
     assertTrue(sent.last().body.contains("!scan"))
+    assertTrue(sent.last().body.contains("!aci @user"))
     update(group.groupId.toString(), "throttle", "1")
     GatewayController.handle(context, incoming(admin, group.groupId, "!help", 102))
     runHelpEdits()
@@ -361,7 +741,12 @@ class GatewayIntegrationTest {
     assertTrue(metadata.isNotEmpty())
     assertEquals(rows.first().id to "administrator_notification", store.outgoingRequest(notification.sentTimeMillis))
     assertEquals(setOf(firstAdmin, secondAdmin), GatewayAudience.targets(context, metadata, notification.threadRecipient))
+    update(room.groupId.toString(), "isolateusers", "1")
+    SignalGatewayPlatform(context, store).notify(rows, incoming(applicant, room.groupId, "Another answer", 151))
+    val isolated = sent.last()
+    assertEquals(setOf(firstAdmin), GatewayAudience.targets(context, audienceOf(isolated), isolated.threadRecipient))
     demote(first, firstAdmin)
+    assertTrue(GatewayAudience.targets(context, audienceOf(isolated), isolated.threadRecipient).isEmpty())
     assertEquals(setOf(secondAdmin), GatewayAudience.targets(context, metadata, notification.threadRecipient))
     update(second.groupId.toString(), "enabled", "0")
     assertTrue(GatewayAudience.targets(context, metadata, notification.threadRecipient).isEmpty())
@@ -950,6 +1335,66 @@ class GatewayIntegrationTest {
     assertEquals(2, sent.size)
   }
 
+  @Test fun `startup and previously queued intake leave Gateway idle until registration and account identity are ready`() {
+    val source = configureMissingSource()
+    every { recipients.signalStore.account.isRegistered } returns false
+
+    // Run directly to cover jobs persisted by versions without a registration constraint.
+    assertTrue(GatewayWorkJob(0).also { it.setContext(context) }.run().isSuccess)
+    every { recipients.signalStore.account.aci } returns null
+    assertTrue(GatewayWorkJob.intake(source).also { it.setContext(context) }.run().isSuccess)
+    every { recipients.signalStore.account.isRegistered } returns true
+    assertTrue(GatewayWorkJob(0).also { it.setContext(context) }.run().isSuccess)
+    assertTrue(GatewayRequestPollJob().also { it.setContext(context) }.run().isSuccess)
+    verify(exactly = 0) { GitHubAutoReply.configurationSnapshot(any(), any()) }
+    verify(exactly = 0) { GatewayDatabase.get(any()) }
+    assertTrue(jobs.isEmpty())
+  }
+
+  @Test fun `startup and polling skip a missing source until Signal restores it`() {
+    val key = GroupMasterKey(ByteArray(GroupMasterKey.SIZE))
+    val source = configureMissingSource(key)
+    assertTrue(GatewayWorkJob(0).also { it.setContext(context) }.run().isSuccess)
+    val intake = jobs.filterIsInstance<GatewayWorkJob>().single()
+    val poll = jobs.filterIsInstance<GatewayRequestPollJob>().single()
+    val other = recipients.createGroup()
+    jobs.clear()
+    assertTrue(intake.also { it.setContext(context) }.run().isSuccess)
+    assertTrue(poll.also { it.setContext(context) }.run().isRetry)
+    verify(exactly = 0) { GroupManager.forceSanityUpdateFromServer(any(), key, any()) }
+    verify(exactly = 1) { GroupManager.forceSanityUpdateFromServer(any(), other.masterKey, any()) }
+    assertTrue(store.requests().isEmpty())
+    assertTrue("Unexpected jobs during recovery: ${jobs.map { it.factoryKey }}", jobs.isEmpty())
+
+    val applicant = recipients.createRecipient("Applicant")
+    val state = SignalDatabase.groups.requireGroup(other.groupId).requireV2GroupProperties().decryptedGroup
+    val pending = DecryptedRequestingMember(aciBytes = Recipient.resolved(applicant).requireAci().toByteString(), timestamp = 55)
+    assertEquals(source, SignalDatabase.groups.create(key, state.copy(requestingMembers = listOf(pending)), null).toString())
+    assertTrue(poll.run().isRetry)
+    assertEquals(source, store.requests().single().source)
+    assertEquals(55L, store.requests().single().generation)
+  }
+
+  @Test fun `startup recovery leaves an existing review alone when the room loses its V2 data during refresh`() {
+    val source = recipients.createGroup()
+    val room = recipients.createGroup()
+    val applicant = recipients.createRecipient("Applicant")
+    val request = waitingForResponse(source, room, applicant, 1)
+    every { GroupManager.forceSanityUpdateFromServer(any(), room.masterKey, any()) } answers {
+      recipients.signalDatabase.writeableDatabase.execSQL(
+        "UPDATE ${GroupTable.TABLE_NAME} SET ${GroupTable.V2_DECRYPTED_GROUP} = NULL WHERE ${GroupTable.GROUP_ID} = ?",
+        arrayOf(room.groupId.toString())
+      )
+    }
+
+    val job = GatewayWorkJob(request.id).also { it.setContext(context) }
+    assertTrue(job.run().isSuccess)
+    assertTrue(job.run().isSuccess)
+    verify(exactly = 1) { GroupManager.forceSanityUpdateFromServer(any(), room.masterKey, any()) }
+    assertEquals(GatewayPhase.WAITING_FOR_RESPONSE, store.request(request.id)!!.phase)
+    assertTrue(sent.isEmpty())
+  }
+
   @Test fun `request polling covers sources and other bot-admin groups without forced XML or blocklist checks`() {
     val applicant = recipients.createRecipient("Applicant")
     val source = recipients.createGroup()
@@ -1168,7 +1613,7 @@ class GatewayIntegrationTest {
     val reference = sent.joinToString("\n") { it.body }
     assertTrue(reference.contains("Mode 1"))
     assertFalse(reference.contains('\u2014'))
-    listOf("!groupid", "!scan", "!approve @user", "!deny @user", "!gateway -", "!gateway help", "!gateway enable", "!gateway group",
+    listOf("!groupid", "!scan", "!aci @user", "!approve @user", "!deny @user", "!gateway -", "!gateway help", "!gateway enable", "!gateway group",
       "!gateway admin ", "!gateway mode 1", "!gateway mode 2", "!gateway spamtext", "!gateway mentionadmins", "!gateway minresponsechars",
       "!gateway reminder", "!gateway removal", "!gateway adminreminder", "!gateway autodeny", "!gateway deletemedia",
       "!gateway isolateusers", "!gateway admit").forEach { command ->
@@ -1178,11 +1623,12 @@ class GatewayIntegrationTest {
     val document = CommandDocument.parse(xml)
     document.setCommandsActive("!deny", false)
     document.setCommandsActive("!scan", false)
+    document.setCommandsActive("!aci", false)
     xml = document.toXml()
     sent.clear()
     GatewayController.handle(context, incoming(admin, source.groupId, "!gateway", 101))
     assertTrue(sent.any { it.body.contains("!approve") })
-    assertFalse(sent.any { it.body.contains("!deny") || it.body.contains("!scan") })
+    assertFalse(sent.any { it.body.contains("!deny") || it.body.contains("!scan") || it.body.contains("!aci") })
   }
 
   @Test fun `review help works without pending requests and grants room admins both commands in mode two`() {
@@ -1571,6 +2017,84 @@ class GatewayIntegrationTest {
     assertNull(GatewayConfiguration.parse(CommandDocument.parse(xml)).groups.getValue(room.groupId.toString()).minResponseChars)
   }
 
+  @Test fun `isolation sends all applicant mentions only to that member and keeps review details with admins`() {
+    val admin = recipients.createRecipient("Admin")
+    val applicant = recipients.createRecipient("Applicant")
+    val peer = recipients.createRecipient("Peer")
+    val room = recipients.createGroup(admin, applicant, peer)
+    listOf(applicant, peer).forEach { demote(room, it) }
+    val request = waitingForResponse(room, room, applicant, System.currentTimeMillis() - 20000)
+    update(room.groupId.toString(), "isolateusers", "1")
+    val platform = SignalGatewayPlatform(context, store)
+    val prompt = platform.send(request, "prompt", "spam", mapOf("spamtext" to "Why join?"))
+    platform.send(request, "reminder", "spam_reminder", quoteId = prompt)
+    platform.send(request, "short", "response_too_short")
+    platform.send(request, "waiting", "waiting_for_review")
+    platform.send(request, "outcome", "outcome", mapOf("confirmed_result" to "approved"))
+    assertEquals(5, sent.size)
+    sent.forEach {
+      assertEquals(room.recipientId, it.threadRecipient.id)
+      assertEquals(setOf(applicant), GatewayAudience.targets(context, audienceOf(it), it.threadRecipient))
+    }
+    assertEquals(request.id to "spam", store.outgoingRequest(sent.first().sentTimeMillis))
+    val answer = incoming(applicant, room.groupId, "I would like to join", 100)
+    store.satisfy(request.room, request.aci, answer, System.currentTimeMillis())
+    platform.notify(listOf(store.request(request.id)!!), answer)
+    val notice = sent.last()
+    assertTrue(notice.mentions.any { it.recipientId == applicant })
+    assertEquals(setOf(admin), GatewayAudience.targets(context, audienceOf(notice), notice.threadRecipient))
+  }
+
+  @Test fun `isolation covers every page deduplicates mentions and never widens the original audience`() {
+    val first = recipients.createRecipient("First")
+    val second = recipients.createRecipient("Second")
+    val peer = recipients.createRecipient("Peer")
+    val outsider = recipients.createRecipient("Outsider")
+    val room = recipients.createGroup(first, second, peer)
+    configureSource(room)
+    val id = room.groupId.toString()
+    val platform = SignalGatewayPlatform(context, store)
+    val chat = Recipient.resolved(room.recipientId)
+    val reply = GatewayController.concatenate(listOf(first, first, second, outsider).map {
+      val mention = platform.mention(Recipient.resolved(it).requireAci().toString())
+      CommandReply(mention.text, emptyList(), emptyList(), mention.mentions)
+    })
+    platform.sendOnce("ordinary", 0, "test", chat, reply)
+    assertTrue(audienceOf(sent.single()).isEmpty())
+    update(id, "isolateusers", "1")
+    platform.sendOnce("plain", 0, "test", chat, CommandReply("No mentions", emptyList(), emptyList()))
+    assertTrue(audienceOf(sent.last()).isEmpty())
+    sent.clear()
+    platform.sendOnce("isolated", 0, "test", chat, reply.copy(text = reply.text + "\n" + "long reply ".repeat(1200)))
+    assertTrue(sent.size > 1)
+    assertTrue(sent.last().mentions.isEmpty())
+    val caps = sent.map(::audienceOf)
+    caps.forEach { assertEquals(setOf(first, second), GatewayAudience.targets(context, it, chat)) }
+    update(id, "isolateusers", "0")
+    val current = SignalDatabase.groups.requireGroup(room.groupId).requireV2GroupProperties().decryptedGroup
+    val aci = Recipient.resolved(first).requireAci().toByteString()
+    SignalDatabase.groups.update(room.groupId, current.copy(members = current.members.filter { it.aciBytes != aci }), null)
+    caps.forEach { assertEquals(setOf(second), GatewayAudience.targets(context, it, chat)) }
+  }
+
+  @Test fun `isolated mentions with no eligible viewers cannot fall back to a group broadcast`() {
+    val outsider = recipients.createRecipient("Outsider")
+    val room = recipients.createGroup(recipients.createRecipient("Member"))
+    configureSource(room)
+    update(room.groupId.toString(), "isolateusers", "1")
+    val platform = SignalGatewayPlatform(context, store)
+    val mention = platform.mention(Recipient.resolved(outsider).requireAci().toString())
+    platform.sendOnce("departed", 0, "status", Recipient.resolved(room.recipientId), CommandReply(mention.text, emptyList(), emptyList(), mention.mentions))
+    val message = sent.single()
+    val cap = audienceOf(message)
+    assertTrue(cap.isNotEmpty())
+    assertTrue(GatewayAudience.targets(context, cap, message.threadRecipient).isEmpty())
+    val messageId = SignalDatabase.messages.getMessageFor(message.sentTimeMillis, Recipient.self().id)!!.id
+    GatewayAudience.prepareReceipts(context, messageId)
+    assertTrue(SignalDatabase.groupReceipts.getGroupReceiptInfo(messageId).isEmpty())
+    verify(exactly = 0) { MessageSender.send(any(), any(), any(), any(), any(), any()) }
+  }
+
   @Test fun `isolation control requires room administration and preserves source administrators`() {
     val sourceAdmin = recipients.createRecipient("Source admin")
     val roomAdmin = recipients.createRecipient("Room admin")
@@ -1672,10 +2196,10 @@ class GatewayIntegrationTest {
     assertEquals(48L, policy.autoDenyHours)
     assertTrue(sent.all { it.threadRecipient.id == admin })
     assertTrue(sent.last().body.contains("Automatic denial period after screening"))
-    GatewayController.handle(context, incoming(admin, room.groupId, "!gateway", 103))
-    assertTrue(sent.last().body.contains("after 6 hours"))
-    assertTrue(sent.last().body.contains("after 48 hours"))
-    assertTrue(sent.last().body.contains("!gateway adminreminder"))
+    val status = privateGatewayStatus(admin, room.groupId, 103)
+    assertTrue(status.contains("after 6 hours"))
+    assertTrue(status.contains("after 48 hours"))
+    assertTrue(status.contains("!gateway adminreminder"))
     GatewayController.handle(context, incoming(admin, room.groupId, "!gateway autodeny 6", 104))
     assertTrue(sent.last().body.contains("Administrator reminder must precede automatic denial"))
     assertEquals(48L, GatewayConfiguration.parse(CommandDocument.parse(xml)).groups.getValue(room.groupId.toString()).autoDenyHours)
@@ -1684,9 +2208,9 @@ class GatewayIntegrationTest {
     policy = GatewayConfiguration.parse(CommandDocument.parse(xml)).groups.getValue(room.groupId.toString())
     assertNull(policy.adminReminderHours)
     assertNull(policy.autoDenyHours)
-    GatewayController.handle(context, incoming(admin, room.groupId, "!gateway", 107))
-    assertTrue(sent.last().body.contains("after 12 hours"))
-    assertTrue(sent.last().body.contains("after 72 hours"))
+    val defaults = privateGatewayStatus(admin, room.groupId, 107)
+    assertTrue(defaults.contains("after 12 hours"))
+    assertTrue(defaults.contains("after 72 hours"))
   }
 
   @Test fun `elapsed review reminders quote the answer and target only that sources current admins`() {
@@ -1805,6 +2329,24 @@ class GatewayIntegrationTest {
     width = 100, height = 100, uploadTimestamp = 0, caption = null, stickerLocator = null, blurHash = null, uuid = null, quote = quoted
   )
 
+  private fun privateGatewayStatus(admin: RecipientId, group: GroupId, timestamp: Long): String {
+    val before = sent.size
+    assertTrue(GatewayController.handle(context, incoming(admin, group, "!gateway", timestamp)))
+    val pages = sent.drop(before)
+    assertTrue(pages.isNotEmpty() && pages.all { it.threadRecipient.id == admin })
+    return pages.joinToString("\n") { it.body }
+  }
+
+  private fun audienceOf(message: OutgoingMessage): String {
+    val id = SignalDatabase.messages.getMessageFor(message.sentTimeMillis, Recipient.self().id)!!.id
+    return GatewayAudience.metadata(context, id)
+  }
+
+  private fun blocklistInput(sender: RecipientId, group: GroupId?, target: RecipientId, admin: Boolean = false, timestamp: Long = 100): Long {
+    val prefix = if (admin) "!blocklist add admin " else "!blocklist add "
+    return incoming(sender, group, "${prefix}\uFFFC", timestamp, mentions = listOf(Mention(target, prefix.length, 1)))
+  }
+
   private fun incoming(sender: RecipientId, group: GroupId? = null, body: String, timestamp: Long = 100,
                        quote: QuoteModel? = null, attachments: List<Attachment> = emptyList(), receivedTime: Long = System.currentTimeMillis(), mentions: List<Mention> = emptyList(), previews: List<LinkPreview> = emptyList()): Long = SignalDatabase.messages.insertMessageInbox(
     IncomingMessage(type = MessageType.NORMAL, from = sender, sentTimeMillis = timestamp, serverTimeMillis = timestamp,
@@ -1822,6 +2364,14 @@ class GatewayIntegrationTest {
   private fun configureSource(group: RecipientTestRule.TestGroupInfo) {
     xml = xml.replace("__signal_group__v2__!REPLACE_WITH_SOURCE_ID_HEX", group.groupId.toString())
   }
+  private fun configureMissingSource(key: GroupMasterKey = GroupMasterKey(ByteArray(GroupMasterKey.SIZE))): String {
+    val source = GroupId.v2(key).toString()
+    xml = xml.replace("__signal_group__v2__!REPLACE_WITH_SOURCE_ID_HEX", source)
+    update(source, "groupid", source)
+    update(source, "admin", "1")
+    update(source, "enabled", "1")
+    return source
+  }
   private fun update(id: String, field: String, value: String) {
     val document = CommandDocument.parse(xml)
     GatewayConfiguration.set(document, id, field, value)
@@ -1836,5 +2386,5 @@ class GatewayIntegrationTest {
     val aci = Recipient.resolved(member).requireAci().toByteString()
     SignalDatabase.groups.update(group.groupId, current.copy(members = current.members.map { if (it.aciBytes == aci) it.copy(role = Member.Role.DEFAULT) else it }), null)
   }
-  private fun templateFile(): File = listOf(File("docs/gateway/gateway.template.xml"), File("../docs/gateway/gateway.template.xml")).first { it.exists() }
+  private fun templateFile(path: String = "gateway/gateway.template.xml"): File = listOf(File("docs/$path"), File("../docs/$path")).first { it.exists() }
 }

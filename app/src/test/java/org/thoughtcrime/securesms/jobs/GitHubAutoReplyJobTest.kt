@@ -33,6 +33,12 @@ import org.thoughtcrime.securesms.database.RecipientTable.RegisteredState
 import org.thoughtcrime.securesms.database.SignalDatabase
 import org.thoughtcrime.securesms.database.model.MessageId
 import org.thoughtcrime.securesms.dependencies.AppDependencies
+import org.thoughtcrime.securesms.gateway.GatewayDefaults
+import org.thoughtcrime.securesms.gateway.GatewayGroup
+import org.thoughtcrime.securesms.gateway.GatewayPhase
+import org.thoughtcrime.securesms.gateway.GatewayRequest
+import org.thoughtcrime.securesms.gateway.GatewayRuntime
+import org.thoughtcrime.securesms.gateway.GatewayStore
 import org.thoughtcrime.securesms.github.AdminCommands
 import org.thoughtcrime.securesms.github.CommandDocument
 import org.thoughtcrime.securesms.github.CommandReply
@@ -608,6 +614,119 @@ class GitHubAutoReplyJobTest {
   }
 
   @Test
+  fun `screening blocks directory commands aliases and category requests only for this applicant in this room`() {
+    val jobs = directoryCommands()
+    val applicant = recipients.createRecipient("Applicant")
+    val peer = recipients.createRecipient("Peer")
+    val room = recipients.createGroup(applicant, peer)
+    val other = recipients.createGroup(applicant)
+    val review = startScreening(room.groupId, applicant)
+    val commands = listOf("!groups", "!group", "!links 1", "!groups 1")
+    commands.forEachIndexed { index, command -> runJob(insertRequest(applicant, room.groupId, command, 1000L + index)) }
+    verify(exactly = 0) { GitHubAutoReply.getCachedReplyFor(any(), any()) }
+    verify(exactly = 0) { GitHubAutoReply.getReplyFor(any(), any()) }
+    assertTrue(sentMessages.isEmpty())
+
+    runJob(insertRequest(applicant, other.groupId, "!groups", 1010))
+    runJob(insertRequest(applicant, body = "!groups", timestamp = 1011))
+    runJob(insertRequest(applicant, room.groupId, "!other", 1012))
+    assertEquals(listOf(other.recipientId, applicant, room.recipientId), sentMessages.map { it.threadRecipient.id })
+
+    // Both public slots remain available to peers. Even after they run out, no DM or reaction goes to the applicant.
+    sentMessages.clear()
+    runJob(insertRequest(peer, room.groupId, "!groups", 1020))
+    runJob(insertRequest(peer, room.groupId, "!group 1", 1021))
+    val store = GatewayStore(gatewayDb)
+    assertTrue(store.save(review, review.transition(GatewayPhase.WAITING_FOR_DECISION)))
+    val blocked = insertRequest(applicant, room.groupId, "!groups 1", 1022)
+    runJob(blocked)
+    assertEquals(listOf(room.recipientId, room.recipientId), sentMessages.map { it.threadRecipient.id })
+    assertTrue(SignalDatabase.reactions.getReactions(MessageId(blocked)).isEmpty())
+    assertTrue(jobs.none { it is ReactionSendJob || it is GitHubAutoReplyRefreshJob })
+
+    assertTrue(store.finish(store.request(review.id)!!, "approved"))
+    runJob(insertRequest(applicant, room.groupId, "!groups 1", 1023))
+    assertEquals(applicant, sentMessages.last().threadRecipient.id)
+  }
+
+  @Test
+  fun `screening that starts during a directory fetch prevents the reply even with cooldown disabled`() {
+    directoryCommands(defaults = "<groupreplycooldownminutes>0</groupreplycooldownminutes>")
+    val applicant = recipients.createRecipient("Applicant")
+    val room = recipients.createGroup(applicant)
+    every { GitHubAutoReply.getCachedReplyFor(any(), any()) } returns null
+    every { GitHubAutoReply.getReplyFor(any(), any()) } answers {
+      startScreening(room.groupId, applicant)
+      reply
+    }
+    runJob(insertRequest(applicant, room.groupId))
+    verify(exactly = 1) { GitHubAutoReply.getReplyFor(any(), "!groups") }
+    assertTrue(sentMessages.isEmpty())
+  }
+
+  @Test
+  fun `screening stops queued directory refreshes for public replies and private fallback replies`() {
+    val jobs = directoryCommands(refresh = true)
+    val applicant = recipients.createRecipient("Applicant")
+    val room = recipients.createGroup(applicant)
+    repeat(3) { runJob(insertRequest(applicant, room.groupId, "!group 1", 1000L + it)) }
+    assertEquals(listOf(room.recipientId, room.recipientId, applicant), sentMessages.map { it.threadRecipient.id })
+    sentMessages.forEach {
+      SignalDatabase.messages.markAsSent(SignalDatabase.messages.getMessageFor(it.sentTimeMillis, Recipient.self().id)!!.id)
+    }
+    startScreening(room.groupId, applicant)
+    every { GitHubAutoReply.getReplyFor(any(), any()) } returns reply.copy(text = "Updated directory")
+    sentMessages.clear()
+    val refreshes = jobs.filterIsInstance<GitHubAutoReplyRefreshJob>()
+    assertEquals(3, refreshes.size)
+    refreshes.forEach { job ->
+      job.setContext(RuntimeEnvironment.getApplication())
+      assertTrue(job.run().isSuccess)
+    }
+    verify(exactly = 0) { GitHubAutoReply.getReplyFor(any(), any()) }
+    assertTrue(sentMessages.isEmpty())
+  }
+
+  @Test
+  fun `transport checks the originating room of queued public and private directory replies and edits`() {
+    val jobs = directoryCommands(refresh = true)
+    val context = RuntimeEnvironment.getApplication()
+    val applicant = recipients.createRecipient("Applicant")
+    val peer = recipients.createRecipient("Peer")
+    val room = recipients.createGroup(applicant, peer)
+    val other = recipients.createGroup(applicant)
+    fun queue(sender: RecipientId, group: GroupId, command: String): OutgoingMessage {
+      val index = sentMessages.size
+      runJob(insertRequest(sender, group, command, 1000L + index))
+      return sentMessages[index]
+    }
+    fun allowed(message: OutgoingMessage) = GatewayRuntime.maySend(context, message.sentTimeMillis, message.threadRecipient.id.toLong())
+
+    val public = queue(applicant, room.groupId, "!groups")
+    val peerReply = queue(peer, room.groupId, "!groups")
+    val dm = queue(applicant, room.groupId, "!group 1")
+    val original = SignalDatabase.messages.getMessageFor(dm.sentTimeMillis, Recipient.self().id)!!
+    SignalDatabase.messages.markAsSent(original.id)
+    every { GitHubAutoReply.getReplyFor(any(), any()) } returns reply.copy(text = "Updated directory")
+    val refresh = jobs.filterIsInstance<GitHubAutoReplyRefreshJob>().last()
+    refresh.setContext(context)
+    assertTrue(refresh.run().isSuccess)
+    val edit = sentMessages.last()
+    assertEquals(original.id, edit.messageToEdit)
+    val privateReply = queue(applicant, room.groupId, "!groups")
+    val otherRoom = queue(applicant, other.groupId, "!groups")
+    val otherCommand = queue(applicant, room.groupId, "!other")
+    assertTrue(listOf(public, edit, privateReply).all(::allowed))
+    startScreening(room.groupId, applicant)
+    assertFalse(allowed(public))
+    assertFalse(allowed(edit))
+    assertFalse(allowed(privateReply))
+    assertTrue(allowed(peerReply))
+    assertTrue(allowed(otherRoom))
+    assertTrue(allowed(otherCommand))
+  }
+
+  @Test
   fun `directory aliases share two public replies then send privately and react once to each command`() {
     val jobs = directoryCommands()
     val sender = recipients.createRecipient("Unknown sender", profileSharing = false)
@@ -677,7 +796,7 @@ class GitHubAutoReplyJobTest {
     var timestamp = sixMinutesAgo
     groups.forEach { group ->
       listOf(alice, bob).forEach { sender ->
-        assertFalse(store.reserveGroupReply(group.groupId.toString(), Recipient.resolved(sender).requireAci().toString(), invocation--, sixMinutesAgo, 600_000L) { ++timestamp }.privately)
+        assertFalse(requireNotNull(store.reserveGroupReply(group.groupId.toString(), Recipient.resolved(sender).requireAci().toString(), invocation--, sixMinutesAgo, 600_000L) { ++timestamp }).privately)
       }
       val commandId = insertRequest(charlie, group.groupId, "!groups")
       runJob(commandId)
@@ -757,6 +876,14 @@ class GitHubAutoReplyJobTest {
     runJob(insertRequest(admin, group.groupId, "!group 1", 1002))
     assertEquals(3, sentMessages.size)
     assertTrue(sentMessages.all { it.threadRecipient.id == group.recipientId })
+  }
+
+  private fun startScreening(room: GroupId, applicant: RecipientId): GatewayRequest {
+    val store = GatewayStore(gatewayDb)
+    val source = GatewayGroup("source", "Source", true, enabled = true, destination = room.toString())
+    val request = store.intake(source, Recipient.resolved(applicant).requireAci().toString(), 1, GatewayDefaults(), 100)
+    assertTrue(store.save(request, request.transition(GatewayPhase.WAITING_FOR_RESPONSE)))
+    return store.request(request.id)!!
   }
 
   private fun directoryCommands(refresh: Boolean = false, defaults: String = ""): MutableList<Job> {

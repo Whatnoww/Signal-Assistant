@@ -910,6 +910,24 @@ class GatewayEngineTest {
     assertTrue(platform.groupReads.contains("source" to true))
   }
 
+  @Test fun `isolated outcome is sent before the applicant is removed from the lobby`() {
+    val room = platform.config.groups.getValue("room").copy(isolateUsers = true)
+    platform.config = platform.config.copy(groups = platform.config.groups + ("room" to room))
+    val id = start()
+    prompted(id)
+    answer(id)
+    platform.clock += 72 * 3_600_000L
+    engine.step(id)
+    platform.pendingReceipt = true
+    engine.step(id)
+    assertEquals("outcome", platform.sends.last().second)
+    assertFalse(platform.mutations.any { it.second == GatewayMutation.CLEANUP })
+    platform.pendingReceipt = false
+    GatewayEngine(GatewayStore(db), platform).step(id)
+    assertEquals(1, platform.mutations.count { it.second == GatewayMutation.CLEANUP })
+    assertEquals(1, platform.sends.count { it.second == "outcome" })
+  }
+
   @Test fun `review auto denial occurs at seventy two hours and uses native denial and lobby cleanup`() {
     val id = start(); prompted(id); answer(id)
     val reviewAt = platform.clock
@@ -1106,7 +1124,7 @@ class GatewayEngineTest {
     override fun now() = clock
     override fun departureAt(room: String, aci: String) = departureTime ?: clock
     override fun configuration(online: Boolean): GatewayConfiguration { configReads += online; return config }
-    override fun group(id: String, fresh: Boolean): GatewayGroupState { groupReads += id to fresh; onGroup(id); return groups.getValue(id) }
+    override fun groupOrNull(id: String, fresh: Boolean): GatewayGroupState? { groupReads += id to fresh; onGroup(id); return groups[id] }
     override fun blocklist(): Set<String>? { onBlocklist(); return blocked }
     override fun schedule(id: Long, at: Long) { scheduled += id to at }
     override fun sendState(messageId: Long) = if (pendingReceipt) GatewaySendState() else GatewaySendState(clock)

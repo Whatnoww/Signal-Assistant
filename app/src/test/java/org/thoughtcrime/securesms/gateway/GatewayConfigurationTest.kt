@@ -230,6 +230,35 @@ class GatewayConfigurationTest {
     assertEquals(CommandStyleRange(CommandStyle.BOLD, 3, 1), reply.styles.single())
   }
 
+  @Test fun `aci accepts only a single native mention covering the whole argument`() {
+    val target = Mention(RecipientId.from(5), 5, 1)
+    assertTrue(GatewayCommand.candidate("!aci \uFFFC"))
+    assertFalse(GatewayCommand.candidate("!acids"))
+    assertEquals(GatewayCommand.Aci(target), GatewayCommand.parse("!aci \uFFFC", listOf(target)))
+    assertThrows(IllegalArgumentException::class.java) { GatewayCommand.parse("!aci @Alice", emptyList()) }
+    assertThrows(IllegalArgumentException::class.java) { GatewayCommand.parse("!aci \uFFFC", listOf(target, target)) }
+    assertThrows(IllegalArgumentException::class.java) { GatewayCommand.parse("!aci \uFFFC extra", listOf(target)) }
+    assertThrows(IllegalArgumentException::class.java) { GatewayCommand.parse("!aci \uFFFC", listOf(Mention(target.recipientId, 0, 6))) }
+  }
+
+  @Test fun `blocklist add requires exactly one native mention covering the entire argument`() {
+    val prefix = "!blocklist add "
+    val target = Mention(RecipientId.from(5), prefix.length, 1)
+    val input = "${prefix}\uFFFC"
+    assertTrue(GatewayCommand.candidate(input))
+    assertFalse(GatewayCommand.candidate("!blocklisted"))
+    assertEquals(GatewayCommand.BlocklistAdd(target, admin = false), GatewayCommand.parse(input, listOf(target)))
+    val admin = Mention(target.recipientId, "!blocklist add admin ".length, 5)
+    assertEquals(GatewayCommand.BlocklistAdd(admin, admin = true), GatewayCommand.parse("!blocklist add admin Alice", listOf(admin)))
+    assertThrows(IllegalArgumentException::class.java) { GatewayCommand.parse("!blocklist add admin @Alice", emptyList()) }
+    assertThrows(IllegalArgumentException::class.java) { GatewayCommand.parse("!blocklist add admin \uFFFC", listOf(target)) }
+    assertThrows(IllegalArgumentException::class.java) { GatewayCommand.parse("${prefix}@Alice", emptyList()) }
+    assertThrows(IllegalArgumentException::class.java) { GatewayCommand.parse(input, listOf(target, target)) }
+    assertThrows(IllegalArgumentException::class.java) { GatewayCommand.parse("$input extra", listOf(target)) }
+    assertThrows(IllegalArgumentException::class.java) { GatewayCommand.parse("!blocklist remove \uFFFC", listOf(target)) }
+    assertThrows(IllegalArgumentException::class.java) { GatewayCommand.parse(input, listOf(Mention(target.recipientId, 0, 1))) }
+  }
+
   @Test fun `argument parser uses native mention metadata and bounded positive numbers`() {
     val mention = Mention(RecipientId.from(5), 9, 5)
     val parsed = GatewayCommand.parse("!approve Alice 17", listOf(mention)) as GatewayCommand.Decide

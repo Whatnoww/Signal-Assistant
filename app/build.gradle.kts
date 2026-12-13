@@ -336,6 +336,13 @@ android {
     buildConfigField("String", "GITHUB_TOKEN_COMMANDS", "\"$githubTokenCommands\"")
     buildConfigField("String", "RESPONSE_XML", "\"$responseXml\"")
     buildConfigField("String", "ADMIN_ACI", "\"$adminAci\"")
+    for (key in listOf("ACI_ANNOUNCEMENT_GROUP", "ACI_BLOCKLIST_REPORT_GROUP")) {
+      val groupId = localProperties?.getProperty(key)?.trim().orEmpty()
+      require(groupId.isEmpty() || groupId.matches(Regex("__signal_group__v2__![0-9a-fA-F]{64}"))) {
+        "$key must be a Signal Group V2 ID from !groupid or left blank"
+      }
+      buildConfigField("String", key, "\"${groupId.lowercase()}\"")
+    }
 
     ndk {
       abiFilters += listOf("armeabi-v7a", "arm64-v8a", "x86", "x86_64")

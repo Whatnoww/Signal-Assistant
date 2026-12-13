@@ -17,6 +17,10 @@ import org.signal.core.util.logging.Log
 import java.util.Base64
 import org.thoughtcrime.securesms.BuildConfig
 
+internal fun blocklistEntries(body: String): Sequence<String> = body.splitToSequence(',', '\r', '\n')
+  .map { it.trim().lowercase() }
+  .filter(String::isNotEmpty)
+
 object GitHubBlocklistUpdater {
   private val TAG = Log.tag(GitHubBlocklistUpdater::class.java)
 
@@ -31,7 +35,7 @@ object GitHubBlocklistUpdater {
   private val client = OkHttpClient()
   private val jsonMT = "application/json; charset=utf-8".toMediaType()
 
-  // THIS RETURNS TRUE WHEN EVERYTHING WORKS FINE.
+  /** True only when this write actually added a new ACI. */
   fun appendAci(aci: String): Boolean {
     if (TOKEN.isBlank()) {
       Log.w(TAG, "No GitHub token configured; skipping append.")
@@ -47,40 +51,18 @@ object GitHubBlocklistUpdater {
       .header("Authorization", "Bearer $TOKEN")
       .build()
 
-    val getRes = client.newCall(getReq).execute()
-    if (!getRes.isSuccessful) {
-      Log.w(TAG, "GET failed: HTTP ${getRes.code} ${getRes.message}")
-      return false
+    val getJson = client.newCall(getReq).execute().use { getRes ->
+      if (!getRes.isSuccessful) {
+        Log.w(TAG, "GET failed: HTTP ${getRes.code} ${getRes.message}")
+        return false
+      }
+      JSONObject(getRes.body.string())
     }
 
-    val getBody = getRes.body.string().orEmpty()
-    val getJson = JSONObject(getBody)
     val sha     = getJson.getString("sha")
     val b64     = getJson.getString("content")
     val decoded = Base64.getMimeDecoder().decode(b64).toString(Charsets.UTF_8)
-
-    // Makes sure we're appending the ACI to the last non empty line of text
-    val lines = decoded.split("\n").toMutableList()
-    var idx = lines.size - 1
-    while (idx >= 0 && lines[idx].trim().isEmpty()) idx--
-
-    // For an empty file or when there is no empty line.
-    if (idx < 0) {
-      lines.add(aci)
-    } else {
-      val last = lines[idx]
-      val trimmed = last.trimEnd()
-
-      // We add a comma to the end of the last ACI here then make a blank line after it:
-      val newLast = if (trimmed.endsWith(",")) last else (trimmed + ",")
-      lines[idx] = newLast
-      while (lines.size > idx + 1 && lines.last().isBlank()) lines.removeLast()
-
-      // ACI on it's own line.
-      lines.add(aci)
-    }
-
-    val newText = lines.joinToString("\n") + "\n"
+    val newText = withNewEntry(decoded, aci) ?: return false
     val newB64  = Base64.getEncoder().encodeToString(newText.toByteArray(Charsets.UTF_8))
 
     // Upload the new list
@@ -107,5 +89,13 @@ object GitHubBlocklistUpdater {
       }
       return ok
     }
+  }
+
+  internal fun withNewEntry(body: String, aci: String): String? {
+    if (aci.lowercase() in blocklistEntries(body)) return null
+    val current = body.trimEnd()
+    if (current.isEmpty()) return "$aci\n"
+    val separator = if (current.endsWith(',')) "\n" else ",\n"
+    return "$current$separator$aci\n"
   }
 }

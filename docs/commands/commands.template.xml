@@ -55,6 +55,24 @@
   <command>
     <active>1</active>
     <triggers>
+      <trigger>!blocklist</trigger>
+    </triggers>
+    <response>
+      <text><b>Blocklist group</b><br/>{operation_status}</text>
+    </response>
+  </command>
+  <command>
+    <active>1</active>
+    <triggers>
+      <trigger>!aci</trigger>
+    </triggers>
+    <response>
+      <text>{username} {aci}</text>
+    </response>
+  </command>
+  <command>
+    <active>1</active>
+    <triggers>
       <trigger>!scan</trigger>
     </triggers>
     <response>

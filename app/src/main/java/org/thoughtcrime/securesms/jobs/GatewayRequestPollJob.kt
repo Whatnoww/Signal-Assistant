@@ -16,13 +16,14 @@ import org.thoughtcrime.securesms.github.GitHubAutoReply
 import org.thoughtcrime.securesms.recipients.Recipient
 import org.thoughtcrime.securesms.jobmanager.Job
 import org.thoughtcrime.securesms.jobmanager.impl.NetworkConstraint
+import org.thoughtcrime.securesms.jobmanager.impl.RegisteredConstraint
 import org.thoughtcrime.securesms.keyvalue.SignalStore
 import java.util.concurrent.TimeUnit
 
 /** One durable, isolated worker discovers joins in quiet groups between native update events. */
 class GatewayRequestPollJob private constructor(parameters: Parameters) : Job(parameters) {
   internal constructor() : this(Parameters.Builder().setQueue(KEY).setMaxInstancesForFactory(1)
-    .setGlobalPriority(Parameters.PRIORITY_LOWER).addConstraint(NetworkConstraint.KEY)
+    .setGlobalPriority(Parameters.PRIORITY_LOWER).addConstraint(NetworkConstraint.KEY).addConstraint(RegisteredConstraint.KEY)
     .setMaxAttempts(Parameters.UNLIMITED).setLifespan(TimeUnit.DAYS.toMillis(3651)).build())
 
   override fun getFactoryKey() = KEY
@@ -30,7 +31,7 @@ class GatewayRequestPollJob private constructor(parameters: Parameters) : Job(pa
   override fun onFailure() { Log.w("Gateway", "Source request refresh stopped; startup or configuration recovery can restart it.") }
 
   override fun run(): Result {
-    if (!SignalStore.account.isPrimaryDevice || !SignalStore.account.isRegistered) return Result.success()
+    if (!SignalStore.account.isPrimaryDevice || !RegisteredConstraint.isMet()) return Result.success()
     var interval = TimeUnit.SECONDS.toMillis(30)
     try {
       val config = GatewayRuntime.configuration(context) ?: return Result.success()
@@ -55,9 +56,8 @@ class GatewayRequestPollJob private constructor(parameters: Parameters) : Job(pa
           // Each platform caches decrypted groups and member sets. Release the previous
           // group's snapshots before Signal reconstructs the next server update.
           val platform = SignalGatewayPlatform(context, store)
-          if (!platform.group(id, false).active) continue
-          val state = platform.group(id, true)
-          if (!state.active) continue
+          if (platform.activeGroup(id, false) == null) continue
+          val state = platform.activeGroup(id, true) ?: continue
           checked++
           pending += state.requests.size
           if (source == null || latest.isPaused(source)) continue

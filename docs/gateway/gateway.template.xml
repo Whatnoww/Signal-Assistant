@@ -54,6 +54,9 @@
       <section scope="group-scan">
         <text>!scan - check members against the ACI-Blocklist.</text>
       </section>
+      <section scope="group-aci">
+        <text>!aci @user - show a member’s username and ACI only to this group’s admins.</text>
+      </section>
       <section scope="source-admin">
         <text><b>Gateway source controls - in the source group</b><br/></text>
         <text>!gateway - get status and help by DM.<br/></text>
@@ -74,7 +77,7 @@
         <text><b>Gateway room controls - in the room</b><br/></text>
         <text>!gateway help - get status and commands by DM.<br/></text>
         <text>!gateway deletemedia enable / disable - remove applicant media.<br/></text>
-        <text>!gateway isolateusers enable / disable - delete applicant messages for other non-admins after delivery.<br/></text>
+        <text>!gateway isolateusers enable / disable - send Assistant replies only to the people addressed and delete applicant messages for other non-admins after delivery.<br/></text>
         <text>!gateway admit &lt;review-id&gt; - retry screening from an old ban notice. Requires admin in both groups.</text>
       </section>
       <section scope="review-admin">
@@ -86,6 +89,12 @@
       </section>
       <section scope="review-deny">
         <text>!deny @user [number] - reject without banning.</text>
+      </section>
+      <section scope="blocklist-admin">
+        <text><b>Blocklist group admins - use in any group</b><br/></text>
+        <text>!blocklist add admin @user - add an admin without a spam report.<br/></text>
+        <text>!blocklist add @user - add a member and report them when they join.<br/></text>
+        <text>Select one person using a Signal mention.</text>
       </section>
       <section scope="dm-group-admin">
         <text>!scan - check all known groups you administer against the ACI-Blocklist. The DM cooldown applies.</text>
@@ -180,7 +189,9 @@
   <command><active>1</active><triggers><trigger>!gateway</trigger></triggers><response><text>Gateway controls</text></response></command>
   <command><active>1</active><triggers><trigger>!approve</trigger></triggers><response><text>Approve a Gateway request</text></response></command>
   <command><active>1</active><triggers><trigger>!deny</trigger></triggers><response><text>Deny a Gateway request</text></response></command>
+  <command><active>1</active><triggers><trigger>!blocklist</trigger></triggers><response><text><b>Blocklist group</b><br/>{operation_status}</text></response></command>
   <command><active>1</active><triggers><trigger>!groupid</trigger></triggers><response><text>Group ID</text></response></command>
   <command><active>1</active><triggers><trigger>!scan</trigger></triggers><response><text><b>Members found on the ACI-Blocklist:</b></text></response></command>
+  <command><active>1</active><triggers><trigger>!aci</trigger></triggers><response><text>{username} {aci}</text></response></command>
   <command><active>1</active><triggers><trigger>!help</trigger><trigger>!list</trigger><trigger>!command</trigger><trigger>!commands</trigger></triggers><response><text><b>Signal Assistant commands</b></text></response></command>
 </commands>

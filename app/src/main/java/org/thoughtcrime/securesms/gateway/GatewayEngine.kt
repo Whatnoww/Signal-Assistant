@@ -19,6 +19,7 @@ internal data class GatewayGroupState(
 )
 
 internal enum class GatewayMutation { ADD, APPROVE, DENY, REMOVE, CLEANUP }
+internal class GatewayGroupUnavailableException : Exception("Group data is unavailable on this device.")
 internal class GatewayRoleChangedException : IllegalArgumentException("The administrator's role changed.")
 internal data class GatewayMutationResult(val added: Boolean = false, val member: Boolean = false)
 internal data class GatewaySendState(val sentAt: Long? = null, val failed: Boolean = false, val responseAfter: Long? = sentAt)
@@ -26,7 +27,10 @@ internal data class GatewaySendState(val sentAt: Long? = null, val failed: Boole
 /** Network and Signal effects are isolated from the transactional workflow for deterministic tests. */
 internal interface GatewayPlatform {
   fun configuration(online: Boolean): GatewayConfiguration?
-  fun group(id: String, fresh: Boolean): GatewayGroupState
+  fun groupOrNull(id: String, fresh: Boolean): GatewayGroupState?
+  fun activeGroup(id: String, fresh: Boolean): GatewayGroupState? = groupOrNull(id, fresh)?.takeIf { it.active }
+  // Operations that depend on membership must stop if it cannot be verified.
+  fun group(id: String, fresh: Boolean): GatewayGroupState = groupOrNull(id, fresh) ?: throw GatewayGroupUnavailableException()
   fun blocklist(): Set<String>?
   fun mutate(request: GatewayRequest, operation: GatewayMutation, actor: String? = null): GatewayMutationResult
   fun send(request: GatewayRequest, key: String, template: String, fields: Map<String, String> = emptyMap(), quoteId: Long? = null): Long
@@ -49,8 +53,7 @@ internal class GatewayEngine(private val store: GatewayStore, private val platfo
     val config = platform.configuration(false) ?: return
     val source = config.groups[sourceId] ?: return
     if (config.isPaused(source)) return
-    val state = platform.group(sourceId, false)
-    if (!state.active) return
+    val state = platform.activeGroup(sourceId, false) ?: return
     state.requests.forEach { (aci, generation) ->
       if (store.session(source.destination, aci).optBoolean("cleaning")) return@forEach
       // A timestamp-less snapshot cannot prove a new generation after manual finish.
@@ -79,9 +82,8 @@ internal class GatewayEngine(private val store: GatewayStore, private val platfo
     if (paused) return
     val decision = request.phase in setOf(GatewayPhase.APPROVING, GatewayPhase.DENYING)
     val refresh = request.phase == GatewayPhase.INTAKE || due || resumeBanned
-    val state = platform.group(request.source, refresh || decision && request.source == request.room)
-    val room = if (request.room == request.source) state else platform.group(request.room, refresh || decision)
-    if (!state.active || !room.active) return
+    val state = platform.activeGroup(request.source, refresh || decision && request.source == request.room) ?: return
+    val room = if (request.room == request.source) state else platform.activeGroup(request.room, refresh || decision) ?: return
     if (resumeBanned && state.requests[request.aci] == request.generation && !store.session(request.room, request.aci).optBoolean("cleaning")) {
       request = store.resumeAdmission(request, source, config.defaults, null, now, now)
     }
@@ -92,7 +94,7 @@ internal class GatewayEngine(private val store: GatewayStore, private val platfo
       request = store.request(id) ?: return
     }
     if (!request.active) {
-      finishWork(request, state, room)
+      finishWork(request, state, room, config.groups[room.id]?.isolateUsers == true)
       return
     }
     if (request.data.optBoolean("departed") && !source.admin) {
@@ -503,7 +505,7 @@ internal class GatewayEngine(private val store: GatewayStore, private val platfo
     platform.schedule(request.id, platform.now())
   }
 
-  private fun finishWork(request: GatewayRequest, source: GatewayGroupState, room: GatewayGroupState) {
+  private fun finishWork(request: GatewayRequest, source: GatewayGroupState, room: GatewayGroupState, isolated: Boolean) {
     val reason = request.data.optString("reason", "finished")
     var auditId = request.data.optLong("auditId", 0)
     if (auditId == 0L) {
@@ -514,7 +516,13 @@ internal class GatewayEngine(private val store: GatewayStore, private val platfo
     val others = store.requests().any { it.id != request.id && it.room == request.room && it.aci == request.aci && it.active }
     val owned = session.optBoolean("owned")
     val needsCleanup = request.source != request.room && !others && owned && (request.aci in room.members || request.aci in room.invites)
+    val complete = platform.sendState(auditId).let { it.sentAt != null || it.failed }
     if (needsCleanup) {
+      // Transport rechecks room membership. Let a private outcome send or fail before removing its recipient.
+      if (isolated && request.aci in room.members && !complete) {
+        platform.schedule(request.id, platform.now() + 30_000)
+        return
+      }
       if (!store.claimCleanup(request)) { platform.schedule(request.id, platform.now()); return }
       platform.mutate(request, GatewayMutation.CLEANUP)
       platform.schedule(request.id, platform.now())
@@ -524,7 +532,6 @@ internal class GatewayEngine(private val store: GatewayStore, private val platfo
       store.removeSession(request.room, request.aci)
       if (session.optBoolean("cleaning")) platform.cleaned(request.room)
     }
-    val complete = platform.sendState(auditId).let { it.sentAt != null || it.failed }
     if (complete) store.compactFinished(request)
     store.request(request.id)?.let { store.prune(it, source.requests[request.aci] != request.generation, complete, !needsCleanup) }
     if (!complete) platform.schedule(request.id, platform.now() + 30_000)
