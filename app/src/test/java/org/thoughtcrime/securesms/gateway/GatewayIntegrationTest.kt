@@ -769,6 +769,33 @@ class GatewayIntegrationTest {
     assertFalse(notice.body.contains("• Source"))
   }
 
+  @Test fun `screening notices and reminders display the applicant after saving with no admin mentions`() {
+    val admin = recipients.createRecipient("Admin")
+    val applicant = recipients.createRecipient("Applicant")
+    val source = recipients.createGroup(admin)
+    val room = recipients.createGroup(admin, applicant)
+    val now = System.currentTimeMillis()
+    val request = waitingForResponse(source, room, applicant, now - 20000)
+    update(request.source, "mentionadmins", "0")
+    val answer = incoming(applicant, room.groupId, "I want to join", now - 1000)
+    store.satisfy(request.room, request.aci, answer, now)
+    val review = store.request(request.id)!!
+    val platform = SignalGatewayPlatform(context, store)
+    platform.notify(listOf(review), answer)
+    platform.send(review, "admin-reminder", "administrator_reminder", mapOf("remaining_hours" to "60"), answer)
+
+    assertEquals(2, sent.size)
+    for (message in sent) {
+      val id = SignalDatabase.messages.getMessageFor(message.sentTimeMillis, recipients.self)!!.id
+      val saved = SignalDatabase.messages.getOutgoingMessage(id)
+      val displayed = MentionUtil.updateBodyAndMentionsWithDisplayNames(context, saved.body, saved.mentions).body.toString()
+      assertFalse(displayed.contains('\uFFFC'))
+      assertTrue(displayed.startsWith("@Applicant "))
+      assertTrue(displayed.contains("!approve @Applicant 1"))
+      assertTrue(displayed.contains("!deny @Applicant 1"))
+    }
+  }
+
   @Test fun `shared answers keep mode one requests private and recheck room roles for notices and reminders`() {
     val admin = recipients.createRecipient("Source admin")
     val reviewer = recipients.createRecipient("Room admin")

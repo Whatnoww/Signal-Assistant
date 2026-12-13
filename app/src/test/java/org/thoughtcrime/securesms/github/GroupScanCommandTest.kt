@@ -158,6 +158,22 @@ class GroupScanCommandTest {
   }
 
   @Test
+  fun `continuation pages align mentions and styles with the trimmed message body`() {
+    val applicant = recipients.createRecipient("Applicant")
+    val prefix = "x".repeat(2047) + "\n \t\n"
+    val text = prefix + "\uFFFC 🔎  \n"
+    val style = CommandStyleRange(CommandStyle.BOLD, 0, text.length)
+    val reply = CommandReply(text, listOf(style), emptyList(), listOf(Mention(applicant, prefix.length, 1)))
+
+    val pages = GroupScanCommand.pages(reply)
+    assertEquals(2, pages.size)
+    val page = pages.last()
+    assertEquals("\uFFFC 🔎", page.text)
+    assertEquals(listOf(Mention(applicant, 0, 1)), page.mentions)
+    assertEquals(listOf(style.copy(length = page.text.length)), page.styles)
+  }
+
+  @Test
   fun `oversized Unicode heading can be split without losing formatting offsets or code points`() {
     val text = "🔎".repeat(700)
     val full = CommandReply(text, listOf(CommandStyleRange(CommandStyle.BOLD, 0, text.length)), emptyList())

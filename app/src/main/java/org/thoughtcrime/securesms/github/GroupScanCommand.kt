@@ -58,9 +58,16 @@ internal object GroupScanCommand {
     val pages = mutableListOf<CommandReply>()
     var offset = 0
     while (offset < reply.text.length) {
+      // The outbox trims each body without shifting its ranges. Skip leading whitespace
+      // (e.g. the blank line from an empty {admins}) before calculating page offsets.
+      while (offset < reply.text.length && reply.text[offset].isWhitespace()) offset++
+      if (offset == reply.text.length) break
+
       val remaining = reply.text.substring(offset)
       val (inline, remainder) = remaining.splitByByteLength(SignalServiceMessageLimits.MAX_INLINE_BODY_SIZE_BYTES)
-      val end = offset + if (remainder != null) inline.lastIndexOf('\n').takeIf { it > 0 } ?: inline.length else inline.length
+      val lineBreak = if (remainder != null) inline.lastIndexOf('\n') else -1
+      val text = (if (lineBreak > 0) inline.substring(0, lineBreak) else inline).trimEnd()
+      val end = offset + text.length
       val styles = reply.styles.mapNotNull { range ->
         val start = maxOf(offset, range.start)
         val length = minOf(end, range.start + range.length) - start
@@ -68,8 +75,8 @@ internal object GroupScanCommand {
       }
       val mentions = reply.mentions.filter { it.start >= offset && it.start + it.length <= end }
         .map { Mention(it.recipientId, it.start - offset, it.length) }
-      pages += reply.copy(text = reply.text.substring(offset, end), styles = styles, mentions = mentions)
-      offset = if (reply.text.getOrNull(end) == '\n') end + 1 else end
+      pages += reply.copy(text = text, styles = styles, mentions = mentions)
+      offset = end
     }
     return pages
   }
