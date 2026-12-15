@@ -3,11 +3,13 @@ package org.thoughtcrime.securesms.gateway
 
 import android.app.Application
 import android.content.Context
+import org.signal.core.models.ServiceId.ACI
 import org.thoughtcrime.securesms.BuildConfig
 import org.thoughtcrime.securesms.database.SignalDatabase
 import org.thoughtcrime.securesms.database.model.GroupRecord
 import org.thoughtcrime.securesms.database.model.Mention
 import org.thoughtcrime.securesms.database.model.MessageRecord
+import org.thoughtcrime.securesms.database.model.MmsMessageRecord
 import org.thoughtcrime.securesms.dependencies.AppDependencies
 import org.thoughtcrime.securesms.github.AdminCommands
 import org.thoughtcrime.securesms.github.CommandLinkState
@@ -29,6 +31,17 @@ internal object GatewayController {
   /** Called on the existing command worker, before the ordinary contact-only reply gate. */
   fun handle(context: Context, messageId: Long): Boolean {
     val message = SignalDatabase.messages.getMessageRecordOrNull(messageId) ?: return true
+    return handle(context, message)
+  }
+
+  fun handle(context: Context, message: MessageRecord, wireContactAci: ACI? = null): Boolean {
+    if (message.isOutgoing || message.isRemoteDelete) return true
+    // A card is its own DM request. Never interpret an accompanying caption as a command.
+    if (message is MmsMessageRecord && message.sharedContacts.isNotEmpty()) {
+      ContactBlocklistCheck.handle(context, message, wireContactAci)
+      return true
+    }
+    val messageId = message.id
     val body = message.body
     if (!candidate(body)) return false
     val sender = Recipient.resolved(message.fromRecipient.id)

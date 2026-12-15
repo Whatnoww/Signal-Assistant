@@ -6,10 +6,12 @@ import android.content.Context
 import org.signal.core.models.ServiceId.ACI
 import org.signal.storageservice.storage.protos.groups.Member
 import org.signal.storageservice.storage.protos.groups.local.DecryptedGroup
+import org.thoughtcrime.securesms.contactshare.quoteText
 import org.thoughtcrime.securesms.database.GroupReceiptTable
 import org.thoughtcrime.securesms.database.GroupTable
 import org.thoughtcrime.securesms.database.SignalDatabase
 import org.thoughtcrime.securesms.database.model.Mention
+import org.thoughtcrime.securesms.database.model.MmsMessageRecord
 import org.thoughtcrime.securesms.dependencies.AppDependencies
 import org.thoughtcrime.securesms.github.CommandReply
 import org.thoughtcrime.securesms.github.CommandStyle
@@ -64,8 +66,10 @@ internal class SignalGatewayPlatform(private val context: Context, private val s
     ).also { snapshots[id] = Snapshot(group, record.isActive, me, it) }
   }
 
-  override fun blocklist(): Set<String>? {
-    GroupTable.getBlocklist(forceRefresh = true)
+  override fun blocklist(): Set<String>? = blocklist(forceRefresh = true)
+
+  fun blocklist(forceRefresh: Boolean): Set<String>? {
+    GroupTable.getBlocklist(forceRefresh)
     // A failed download retains the last valid cache. Never interpret no cache as clean.
     return GroupTable.getCachedBlocklist()
   }
@@ -132,6 +136,12 @@ internal class SignalGatewayPlatform(private val context: Context, private val s
   fun template(id: String, values: Map<String, GatewayText> = emptyMap()): CommandReply {
     val config = configuration(false) ?: error("Configuration is unavailable.")
     val fallback = when (id) {
+      "contact_listed" -> "This contact is on the ACI-Blocklist."
+      "contact_not_listed" -> "This contact is not on the ACI-Blocklist."
+      "contact_missing_aci" -> "I couldn't check this contact. The card doesn't include a valid Signal account ID (ACI)."
+      "contact_multiple" -> "Please share one contact at a time."
+      "contact_unavailable" -> "The ACI-Blocklist is unavailable. Please try again later."
+      "contact_wait" -> "You can check another contact in {minutes} min."
       "spam" -> "{applicant}: {spamtext}"
       "waiting_for_review" -> "{applicant}: thank you for answering the question for {source_name}. Please wait while the group administrators evaluate your request."
       "response_too_short" -> "{applicant}: please answer the spam question for {source_name} using at least {min_response_chars} non-whitespace characters. A yes or no answer is not enough.\n\n{spamtext}"
@@ -314,7 +324,11 @@ internal class SignalGatewayPlatform(private val context: Context, private val s
       }
       if (!recipient.isGroup) store.preserveContact(recipient.id.toLong(), timestamp)
       val quote = if (index == 0) quoteId?.let { SignalDatabase.messages.getMessageRecordOrNull(it) }?.let {
-        QuoteModel(it.dateSent, it.fromRecipient.id, it.body, QuoteMissingState.None, null, SignalDatabase.mentions.getMentionsForMessage(it.id), QuoteModel.Type.NORMAL, null)
+        // Contact cards normally have no body. Signal drops a quote without text or an attachment.
+        val contact = (it as? MmsMessageRecord)?.sharedContacts?.firstOrNull()
+        val text = contact?.quoteText(context) ?: it.body
+        val mentions = if (contact == null) SignalDatabase.mentions.getMentionsForMessage(it.id) else emptyList()
+        QuoteModel(it.dateSent, it.fromRecipient.id, text, QuoteMissingState.None, null, mentions, QuoteModel.Type.NORMAL, null)
       } else null
       val threadId = SignalDatabase.threads.getOrCreateThreadIdFor(recipient)
       // Only the first page edits the public help message. Continuations must

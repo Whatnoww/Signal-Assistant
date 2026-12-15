@@ -71,8 +71,11 @@ currently no silence command; `<silent>1</silent>` is the XML visibility option.
 Missing booleans are disabled. Omit timing overrides to inherit universal values.
 Initial defaults are unanswered reminder 72 hours, unanswered removal 96 hours,
 admission/invitation wait 96 hours, administrator reminder 12 hours and automatic
-denial 72 hours after a qualifying answer. DM scan cooldown is 15 minutes; group
-scan cooldown is zero. Each reminder must precede its corresponding deadline.
+denial 72 hours after a qualifying answer. DM scan cooldown is 15 minutes. Group
+scans and [contact checks by DM](../commands/README.md#checking-a-shared-contact)
+each default to zero. Set `<contactminutes>` under `<defaults><scancooldowns>`
+to limit contact checks per sender independently of `!scan`.
+Each reminder must precede its corresponding deadline.
 Durations are snapshotted per request; changing configuration does not shorten an
 existing applicant's allotted time.
 

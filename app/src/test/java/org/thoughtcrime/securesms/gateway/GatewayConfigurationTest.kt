@@ -76,7 +76,18 @@ class GatewayConfigurationTest {
     assertEquals(96L, config.defaults.admissionHours)
     assertEquals(15L, config.defaults.dmScanMinutes)
     assertEquals(0L, config.defaults.groupScanMinutes)
+    assertEquals(0L, config.defaults.contactScanMinutes)
     assertEquals(30L, config.defaults.joinPollSeconds)
+  }
+
+  @Test fun `contact card cooldown accepts only whole minutes and is independent of scan commands`() {
+    fun defaults(value: String) = GatewayConfiguration.parse(document(defaults = "<scancooldowns><contactminutes>$value</contactminutes></scancooldowns>")).defaults
+    for (minutes in listOf(0L, 1L, 5256000L)) {
+      assertEquals(GatewayDefaults(contactScanMinutes = minutes), defaults(minutes.toString()))
+    }
+    for (invalid in listOf("-1", "5256001", "1.5", "9223372036854775808", "true", "")) {
+      assertThrows(IllegalArgumentException::class.java) { defaults(invalid) }
+    }
   }
 
   @Test fun `review mode defaults to one is source scoped and accepts only one or two`() {

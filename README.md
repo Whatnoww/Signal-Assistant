@@ -11,6 +11,7 @@ DO NOT USE THIS AS YOUR PERSONAL CLIENT YOUR SECURITY IS EXPLICITLY REDUCED.
 - Will now not notify for messages that don't contain ! so there's less overhead.
 - Gateway screening for group join requests, with shared review rooms, configurable questions, reminders and administrator decisions.
 - ACI-Blocklist scans in groups and DM, with native mentions and background refreshes.
+- [Contact checks by DM](docs/commands/README.md#checking-a-shared-contact) for anyone who shares a Signal contact card, including noncontacts.
 - [Group cleanup](docs/commands/README.md#group-cleanup) for unregistered accounts, group bans and messages from a removed member.
 
 ## ACI reporting groups
@@ -346,6 +347,7 @@ reset for the next session. Assistant checks the mode of the selected source.
 | `!aci @user` | A group admin selects one current member with Signal’s mention picker. Only that group’s admins receive the username and ACI in the group chat. If the username is unavailable, Assistant uses the profile name or a native mention. |
 | `!scan` in a group | Current group administrator; cached ACI-Blocklist results followed by one forced refresh and edits if changed. Results go only to current eligible group administrators within the original recipient audience. |
 | `!scan` in DM | Scans locally known groups the caller currently administers, grouped by name. Noncontacts can use it. One shared blocklist refresh covers the invocation; the per-ACI cooldown is reported privately. |
+| Share a contact in DM | Assistant checks the card's Signal account ID (ACI) against the ACI-Blocklist and replies privately. No command, contact approval or admin role is required. |
 | `!help`, `!list`, `!command`, `!commands` | Public help first in groups, followed by restricted administrator/owner edits. DM help shows applicable caller controls. |
 
 Group help lists review commands for eligible admins even between requests.
@@ -376,6 +378,7 @@ omitted from an existing `<defaults>` section:
 | `defaults/groupreplycooldownminutes` | `5` | Global directory-reply window for all groups, with two public replies shared by everyone in each group. Whole minutes from 0 to 1440; `0` disables throttling. |
 | `defaults/scancooldowns/dmminutes` | `15` | Per-caller DM scan cooldown. |
 | `defaults/scancooldowns/groupminutes` | `0` | Per-caller, per-group scan cooldown; zero allows immediate repeat scans. |
+| `defaults/scancooldowns/contactminutes` | `0` | Per-sender cooldown for shared contacts in DMs. A positive value silently skips repeat cards during the cooldown. |
 
 Hours must be whole numbers from 1 to 87600. The effective reminder must precede
 removal for each source. The effective administrator reminder must also precede
@@ -424,6 +427,7 @@ confirmed denial from a manual-action result. Keep placeholders when customizing
 - Screening/audit: `waiting_for_review`, `response_too_short`, `spam_reminder`, `timeout`, `blocklist_rejection`, `approval`,
   `denial`, `manual_finish`, `administrator_notification`, `administrator_reminder`, `review_timeout`.
 - Scans: `scan`, `scan_cooldown`, `scan_wait`, `scan_ready`, `scan_no_groups`.
+- Contact checks use `contact_listed`, `contact_not_listed`, `contact_missing_aci`, `contact_multiple`, `contact_unavailable` and `contact_wait`.
 
 `<help>` contains `<section scope="..."><text>...</text></section>` entries.
 Scopes are `public`, `group-admin`, `group-scan`, `group-aci`, `group-cleanup`, `blocklist-admin`, `source-admin`, `gateway-admin`,

@@ -32,6 +32,35 @@ Set `<groupreplycooldownminutes>5</groupreplycooldownminutes>` under `<commands>
 
 With the category browser configured below, `!groups 1`, `!groups 2`, and so on show individual categories. For 1:1 chats, the recipient must be a registered phone contact or an accepted Signal-only contact (profile sharing enabled), and Signal must consider the message request accepted. Having a group in common or a previous outgoing message alone does not qualify someone as a contact. Hidden/removed contacts, blocked chats, unaccepted groups, inactive groups and announcement groups where self cannot post are skipped. Eligibility is checked before downloading commands and again immediately before sending. The existing automatic group-leaving behavior is unchanged. Case, extra words, leading/trailing spaces and newlines do not match. Attachments, quotes, stories, reactions, edits, duplicates and messages from self do not trigger replies. A missing commands token or URL disables this feature. The XML is fetched on demand with ETags; a validated atomic disk cache provides a fallback when GitHub is unavailable. The message uses the chat's disappearing-message timer and Signal's ordinary sending pipeline, including long-text attachments when necessary.
 
+## Checking a shared contact
+
+Share one Signal contact card in a DM to check the ACI-Blocklist. Assistant
+replies to the card even if the sender's message request is pending. The sender
+needs no admin role, and Assistant leaves contact and profile-sharing settings
+unchanged. Signal can count the outgoing reply as acceptance of the chat.
+That alone gives the sender no access to contact-only commands. Group messages,
+quoted cards and typed names or numbers do not trigger a check.
+
+Assistant checks only the Signal account ID (ACI) supplied on the card. The
+sender controls the card's contents, so a result applies only to that ID.
+If the card lacks a valid ACI, Assistant explains why it can't check it.
+The lookup uses the shared blocklist's five-minute cache and keeps the last
+successful download on a refresh failure. With no usable snapshot, Assistant
+reports that the list is unavailable. The lookup never sends the contact to
+GitHub or adds anyone to the blocklist.
+
+Existing commands XML works without a new trigger. To limit checks to one
+every five minutes per sender, add `<contactminutes>5</contactminutes>` inside
+`<commands><gateway><defaults><scancooldowns>`. The default is `0` (unlimited).
+With a limit enabled, the reply includes the wait time. Assistant silently
+skips further cards from the same sender while a reply is pending and during
+the configured interval after it sends. A failed send releases the reservation.
+The limit is independent of `!scan`. The emergency pause
+`!admin disable all` also stops contact checks.
+
+The [Gateway template](../gateway/gateway.template.xml) includes optional
+response wording and a public help line for the feature.
+
 ## Blocklist group membership
 
 Set [`ACI_BLOCKLIST_REPORT_GROUP`](../../README.md#aci-reporting-groups) and include

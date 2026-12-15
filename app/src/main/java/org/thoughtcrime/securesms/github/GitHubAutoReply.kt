@@ -53,7 +53,7 @@ object GitHubAutoReply {
     ).reply(input, senderAci, groupId)
   }
 
-  private fun isConfigured(): Boolean = BuildConfig.RESPONSE_XML.isNotBlank() && BuildConfig.GITHUB_TOKEN_COMMANDS.isNotBlank()
+  internal fun isConfigured(): Boolean = BuildConfig.RESPONSE_XML.isNotBlank() && BuildConfig.GITHUB_TOKEN_COMMANDS.isNotBlank()
 
   private fun repository() = GitHubCommandsRepository(BuildConfig.RESPONSE_XML, BuildConfig.GITHUB_TOKEN_COMMANDS, client)
 

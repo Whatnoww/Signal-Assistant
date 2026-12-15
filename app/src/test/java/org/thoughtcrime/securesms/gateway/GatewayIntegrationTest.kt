@@ -40,6 +40,7 @@ import org.signal.network.exceptions.NonSuccessfulResponseCodeException
 import org.thoughtcrime.securesms.attachments.Attachment
 import org.thoughtcrime.securesms.attachments.Cdn
 import org.thoughtcrime.securesms.attachments.PointerAttachment
+import org.thoughtcrime.securesms.contactshare.Contact
 import org.thoughtcrime.securesms.crypto.ProfileKeyUtil
 import org.thoughtcrime.securesms.database.AttachmentTable
 import org.thoughtcrime.securesms.database.GroupReceiptTable
@@ -71,6 +72,7 @@ import org.thoughtcrime.securesms.jobs.GatewayWorkJob
 import org.thoughtcrime.securesms.jobs.GatewayRequestPollJob
 import org.thoughtcrime.securesms.jobs.GatewayCommandJob
 import org.thoughtcrime.securesms.jobs.GatewayHelpJob
+import org.thoughtcrime.securesms.jobs.GitHubAutoReplyJob
 import org.thoughtcrime.securesms.jobs.PushGroupSendJob
 import org.thoughtcrime.securesms.jobs.protos.AdminDeleteJobData
 import org.thoughtcrime.securesms.jobmanager.JsonJobData
@@ -84,6 +86,7 @@ import org.thoughtcrime.securesms.mms.OutgoingMessage
 import org.thoughtcrime.securesms.mms.QuoteMissingState
 import org.thoughtcrime.securesms.mms.QuoteModel
 import org.thoughtcrime.securesms.recipients.Recipient
+import org.thoughtcrime.securesms.recipients.RecipientUtil
 import org.thoughtcrime.securesms.sms.MessageSender
 import org.thoughtcrime.securesms.testing.JdbcSqliteDatabase
 import org.thoughtcrime.securesms.testutil.RecipientTestRule
@@ -709,6 +712,172 @@ class GatewayIntegrationTest {
     assertEquals(setOf(admin), GatewayAudience.targets(context, audience, edit.threadRecipient))
     demote(report, admin)
     assertTrue(GatewayAudience.targets(context, audience, edit.threadRecipient).isEmpty())
+  }
+
+  @Test fun `contact card DM from a pending request survives job restoration with either contact sharing setting`() {
+    every { GitHubAutoReply.isConfigured() } returns true
+    every { recipients.signalStore.misc.keepViewOnceMessages } returns false
+    every { AppDependencies.jobManager.addAll(any<List<Job>>()) } answers { jobs += firstArg<List<Job>>() }
+    for (v2 in listOf(false, true)) {
+      every { RemoteConfig.contactSharingV2 } returns v2
+      val sender = Recipient.resolved(recipients.createRecipient("Stranger", profileSharing = false))
+      val threadId = SignalDatabase.threads.getOrCreateThreadIdFor(sender)
+      val target = ACI.from(UUID.randomUUID())
+      onlineBlocklist = setOf(target.toString())
+      val card = DataMessage.Contact(name = DataMessage.Contact.Name(givenName = "Shared name"), aciBinary = target.toByteString())
+      val message = DataMessage(timestamp = 100L, contact = listOf(card), body = if (v2) "!scan" else null)
+      val envelope = Envelope(clientTimestamp = 100L, serverTimestamp = 101L, serverGuid = UUID.randomUUID().toString())
+      val metadata = EnvelopeMetadata(sender.requireServiceId(), null, 1, false, null, recipients.selfAci, CiphertextMessage.WHISPER_TYPE)
+      jobs.clear()
+      sent.clear()
+      DataMessageProcessor.process(context, sender, sender, envelope, Content(dataMessage = message), metadata, 102L, null, null, OneTimeBatchCache())
+
+      assertFalse(RecipientUtil.isMessageRequestAccepted(threadId, sender))
+      val job = jobs.filterIsInstance<GatewayCommandJob>().single()
+      val data = JsonJobData.deserialize(job.serialize())
+      assertEquals(!v2, data.hasString("contact_aci"))
+      val stored = SignalDatabase.messages.getMessageRecord(data.getLong("message")) as MmsMessageRecord
+      assertEquals(if (v2) target.toString() else null, stored.sharedContacts.single().aci)
+      repeat(2) {
+        val restored = GatewayCommandJob.Factory().create(job.parameters, job.serialize())
+        restored.setContext(context)
+        assertTrue(restored.run().isSuccess)
+      }
+
+      val reply = sent.single()
+      assertEquals("This contact is on the ACI-Blocklist.", reply.body)
+      assertEquals(sender.id, reply.threadRecipient.id)
+      val replyId = SignalDatabase.messages.getMessageFor(reply.sentTimeMillis, recipients.self)!!.id
+      val quote = SignalDatabase.messages.getOutgoingMessage(replyId).outgoingQuote!!
+      assertEquals(stored.dateSent, quote.id)
+      assertTrue(quote.text.contains("Shared name"))
+      assertTrue(GatewayRuntime.preservesContact(context, sender.id.toLong(), reply.sentTimeMillis))
+      SignalDatabase.messages.markAsSent(replyId)
+      GatewayRuntime.sent(context, sender.id.toLong(), reply.sentTimeMillis, replyId)
+      assertFalse(sender.fresh().isProfileSharing)
+      assertFalse(GitHubAutoReplyJob.canReply(sender.fresh(), threadId))
+      assertFalse(SignalDatabase.recipients.getByAci(target).isPresent)
+      assertTrue(jobs.none { it is GitHubAutoReplyJob || it is GatewayDmScanRefreshJob })
+    }
+  }
+
+  @Test fun `contact check uses only the card ACI and distinguishes no match from unavailable with legacy XML`() {
+    xml = "<commands/>"
+    val sender = recipients.createRecipient("Contact")
+    val target = ACI.from(UUID.randomUUID())
+    onlineBlocklist = setOf(Recipient.resolved(sender).requireAci().toString())
+    assertTrue(GatewayController.handle(context, contactInput(sender, target, 100)))
+    assertEquals("This contact is not on the ACI-Blocklist.", sent.single().body)
+    assertTrue(Recipient.resolved(sender).fresh().isProfileSharing)
+
+    cachedBlocklist = null
+    every { GroupTable.getBlocklist(false) } returns emptySet()
+    assertTrue(GatewayController.handle(context, contactInput(sender, target, 101)))
+    assertTrue(sent.last().body.contains("unavailable"))
+    cachedBlocklist = setOf(target.toString())
+    assertTrue(GatewayController.handle(context, contactInput(sender, target, 102)))
+    assertEquals("This contact is on the ACI-Blocklist.", sent.last().body)
+    assertEquals(3, sent.size)
+    verify(exactly = 0) { GroupTable.getBlocklist(true) }
+  }
+
+  @Test fun `contact check never guesses from names or phone numbers or accepts multiple targets`() {
+    val sender = recipients.createRecipient("Sender", profileSharing = false)
+    onlineBlocklist = setOf(recipients.selfAci.toString())
+    val card = Contact(null, recipients.selfAci.toString(), listOf(Contact.Phone(recipients.selfE164, Contact.Phone.Type.MOBILE, null)), emptyList(), emptyList(), null)
+    GatewayController.handle(context, incoming(sender, body = "", contacts = listOf(card)))
+    GatewayController.handle(context, contactInput(sender, ACI.UNKNOWN, 101))
+    assertEquals(2, sent.size)
+    assertTrue(sent.all { it.body.contains("valid Signal account ID") })
+    GatewayController.handle(context, incoming(sender, body = "", timestamp = 102, contacts = listOf(card, card)))
+    assertEquals("Please share one contact at a time.", sent.last().body)
+    verify(exactly = 0) { GroupTable.getBlocklist(any()) }
+  }
+
+  @Test fun `contact check cooldown silences repeat cards per caller independently of DM scans and releases failed sends`() {
+    xml = xml.replace("<contactminutes>0", "<contactminutes>5")
+    val first = recipients.createRecipient("First", profileSharing = false)
+    val second = recipients.createRecipient("Second", profileSharing = false)
+    val target = ACI.from(UUID.randomUUID())
+    val input = contactInput(first, target, 100)
+    GatewayController.handle(context, input)
+    val pending = sent.single()
+    assertTrue(pending.body.contains("another contact in 5 min"))
+    GatewayController.handle(context, contactInput(first, ACI.from(UUID.randomUUID()), 101))
+    assertEquals(1, sent.size)
+    GatewayRuntime.failed(context, SignalDatabase.messages.getMessageFor(pending.sentTimeMillis, recipients.self)!!.id)
+    val retry = contactInput(first, target, 102)
+    GatewayController.handle(context, retry)
+    assertEquals(2, sent.size)
+    GatewayRuntime.sent(context, first.toLong(), sent.last().sentTimeMillis)
+    assertTrue(store.invocationSent(retry))
+    GatewayController.handle(context, retry)
+    GatewayController.handle(context, contactInput(first, target, 103))
+    GatewayController.handle(context, contactInput(second, target, 104))
+    assertEquals(listOf(first, first, second), sent.map { it.threadRecipient.id })
+    verify(exactly = 3) { GroupTable.getBlocklist(false) }
+    GatewayController.handle(context, incoming(first, body = "!scan", timestamp = 105))
+    assertEquals(1, jobs.filterIsInstance<GatewayDmScanRefreshJob>().size)
+    store.clearExpired(System.currentTimeMillis() + 300_000)
+    GatewayController.handle(context, contactInput(first, target, 106))
+    assertEquals(5, sent.size)
+  }
+
+  @Test fun `contact check skips groups blocked and hidden senders paused automation and secondary devices`() {
+    val sender = recipients.createRecipient("Sender", profileSharing = false)
+    val target = ACI.from(UUID.randomUUID())
+    val group = recipients.createGroup(sender)
+    GatewayController.handle(context, contactInput(sender, target, 100, group.groupId))
+    val dm = contactInput(sender, target, 101)
+    every { recipients.signalStore.account.isPrimaryDevice } returns false
+    GatewayController.handle(context, dm)
+    every { recipients.signalStore.account.isPrimaryDevice } returns true
+    xml = xml.replace("<paused>0", "<paused>1")
+    GatewayController.handle(context, dm)
+    xml = xml.replace("<paused>1", "<paused>0")
+    SignalDatabase.recipients.markHidden(sender)
+    GatewayController.handle(context, dm)
+    val blocked = recipients.createRecipient("Blocked")
+    val blockedDm = contactInput(blocked, target, 102)
+    SignalDatabase.recipients.setBlocked(blocked, true, System.currentTimeMillis())
+    GatewayController.handle(context, blockedDm)
+    assertTrue(sent.isEmpty())
+    verify(exactly = 0) { GroupTable.getBlocklist(any()) }
+  }
+
+  @Test fun `contact check rechecks for deletion or blocking during the blocklist fetch`() {
+    val sender = recipients.createRecipient("Sender", profileSharing = false)
+    val target = ACI.from(UUID.randomUUID())
+    val input = contactInput(sender, target, 100)
+    every { GroupTable.getBlocklist(false) } answers {
+      SignalDatabase.messages.markAsRemoteDelete(SignalDatabase.messages.getMessageRecord(input), sender)
+      emptySet()
+    }
+    GatewayController.handle(context, input)
+    every { GroupTable.getBlocklist(false) } answers {
+      SignalDatabase.recipients.setBlocked(sender, true, System.currentTimeMillis())
+      emptySet()
+    }
+    GatewayController.handle(context, contactInput(sender, target, 101))
+    assertTrue(sent.isEmpty())
+  }
+
+  @Test fun `contact check paused during lookup releases the reservation without posting a result`() {
+    xml = xml.replace("<contactminutes>0", "<contactminutes>5")
+    val sender = recipients.createRecipient("Sender", profileSharing = false)
+    val target = ACI.from(UUID.randomUUID())
+    every { GroupTable.getBlocklist(false) } answers {
+      xml = xml.replace("<paused>0", "<paused>1")
+      emptySet()
+    }
+    val job = GatewayCommandJob(contactInput(sender, target, 100)).apply { setContext(context) }
+    assertTrue(job.run().isSuccess)
+    assertTrue(sent.isEmpty())
+
+    xml = xml.replace("<paused>1", "<paused>0")
+    every { GroupTable.getBlocklist(false) } returns emptySet()
+    GatewayController.handle(context, contactInput(sender, target, 101))
+    assertEquals(sender, sent.single().threadRecipient.id)
   }
 
   @Test fun `noncontact DM scan is cached first then refreshes all groups exactly once`() {
@@ -2991,10 +3160,15 @@ class GatewayIntegrationTest {
     return incoming(sender, group, "${prefix}\uFFFC", timestamp, mentions = listOf(Mention(target, prefix.length, 1)))
   }
 
+  private fun contactInput(sender: RecipientId, target: ACI, timestamp: Long, group: GroupId? = null): Long {
+    val card = Contact(null, null, emptyList(), emptyList(), emptyList(), null, aci = target.toString())
+    return incoming(sender, group, "", timestamp, contacts = listOf(card))
+  }
+
   private fun incoming(sender: RecipientId, group: GroupId? = null, body: String, timestamp: Long = 100,
-                       quote: QuoteModel? = null, attachments: List<Attachment> = emptyList(), receivedTime: Long = System.currentTimeMillis(), mentions: List<Mention> = emptyList(), previews: List<LinkPreview> = emptyList()): Long = SignalDatabase.messages.insertMessageInbox(
+                       quote: QuoteModel? = null, attachments: List<Attachment> = emptyList(), receivedTime: Long = System.currentTimeMillis(), mentions: List<Mention> = emptyList(), previews: List<LinkPreview> = emptyList(), contacts: List<Contact> = emptyList()): Long = SignalDatabase.messages.insertMessageInbox(
     IncomingMessage(type = MessageType.NORMAL, from = sender, sentTimeMillis = timestamp, serverTimeMillis = timestamp,
-      receivedTimeMillis = receivedTime, groupId = group, body = body, isUnidentified = true, quote = quote, attachments = attachments, mentions = mentions, linkPreviews = previews)
+      receivedTimeMillis = receivedTime, groupId = group, body = body, isUnidentified = true, quote = quote, attachments = attachments, mentions = mentions, linkPreviews = previews, sharedContacts = contacts)
   ).get().messageId
 
   private fun acceptConfigurationWrites() {

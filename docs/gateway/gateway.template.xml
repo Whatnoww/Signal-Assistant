@@ -16,7 +16,12 @@
       <joinpollseconds>30</joinpollseconds>
       <!-- Global directory-reply window: 0 disables throttling; otherwise 1-1440 minutes. -->
       <groupreplycooldownminutes>5</groupreplycooldownminutes>
-      <scancooldowns><dmminutes>15</dmminutes><groupminutes>0</groupminutes></scancooldowns>
+      <scancooldowns>
+        <dmminutes>15</dmminutes>
+        <groupminutes>0</groupminutes>
+        <!-- Per sender for contact cards in DMs. Zero allows immediate repeat checks. -->
+        <contactminutes>0</contactminutes>
+      </scancooldowns>
     </defaults>
     <responses>
       <message id="greeting"><text>{applicant}, welcome to Gateway.</text></message>
@@ -43,11 +48,18 @@
       <message id="scan_wait"><text>You can run another DM scan in {minutes} minutes.</text></message>
       <message id="scan_ready"><text>You may scan again now.</text></message>
       <message id="scan_no_groups"><text>No locally known groups show you as an administrator.</text></message>
+      <message id="contact_listed"><text>This contact is on the ACI-Blocklist.</text></message>
+      <message id="contact_not_listed"><text>This contact is not on the ACI-Blocklist.</text></message>
+      <message id="contact_missing_aci"><text>I couldn't check this contact. The card doesn't include a valid Signal account ID (ACI).</text></message>
+      <message id="contact_multiple"><text>Please share one contact at a time.</text></message>
+      <message id="contact_unavailable"><text>The ACI-Blocklist is unavailable. Please try again later.</text></message>
+      <message id="contact_wait"><text>You can check another contact in {minutes} min.</text></message>
     </responses>
     <help>
       <section scope="public">
         <text>!question - repeat your screening question in the Gateway room.<br/></text>
-        <text>!groups - browse groups. 📩 means the directory was sent by DM.</text>
+        <text>!groups - browse groups. 📩 means the directory was sent by DM.<br/></text>
+        <text>Share a Signal contact with me in a DM to check the ACI-Blocklist.</text>
       </section>
       <section scope="group-admin">
         <text>!groupid - get this group’s ID by DM.</text>

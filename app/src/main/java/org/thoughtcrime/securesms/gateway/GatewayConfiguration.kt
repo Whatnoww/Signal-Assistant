@@ -19,7 +19,8 @@ internal data class GatewayDefaults(
   val minResponseChars: Int = 0,
   val adminReminderHours: Long = 12,
   val autoDenyHours: Long = 72,
-  val groupReplyCooldownMinutes: Long = 5
+  val groupReplyCooldownMinutes: Long = 5,
+  val contactScanMinutes: Long = 0
 )
 
 internal enum class GatewayMode(val number: Int, val description: String) {
@@ -95,13 +96,15 @@ internal data class GatewayConfiguration(
       val defaults = universal?.direct("defaults")
       val fallback = GatewayDefaults()
       if (defaults == null) return GatewayConfiguration(false, universal.boolean("paused"), fallback, emptyMap(), emptyMap(), emptyMap())
+      val scanCooldowns = defaults.direct("scancooldowns")
       val times = GatewayDefaults(
         spamText = defaults?.value("spamtext")?.also { require(it.isNotBlank()) { "The default spam question must not be empty." } } ?: fallback.spamText,
         reminderHours = defaults.hours("reminderhours") ?: fallback.reminderHours,
         removalHours = defaults.hours("removalhours") ?: fallback.removalHours,
         admissionHours = defaults.hours("admissionhours") ?: fallback.admissionHours,
-        dmScanMinutes = defaults?.direct("scancooldowns").minutes("dmminutes") ?: fallback.dmScanMinutes,
-        groupScanMinutes = defaults?.direct("scancooldowns").minutes("groupminutes") ?: fallback.groupScanMinutes,
+        dmScanMinutes = scanCooldowns.minutes("dmminutes") ?: fallback.dmScanMinutes,
+        groupScanMinutes = scanCooldowns.minutes("groupminutes") ?: fallback.groupScanMinutes,
+        contactScanMinutes = scanCooldowns.minutes("contactminutes") ?: fallback.contactScanMinutes,
         joinPollSeconds = defaults?.value("joinpollseconds")?.let { value ->
           requireNotNull(value.toLongOrNull()?.takeIf { it == 0L || it in 15L..3600L }) { "joinpollseconds must be 0 or between 15 and 3600 seconds." }
         } ?: fallback.joinPollSeconds,
@@ -206,6 +209,8 @@ private fun Element?.characters(tag: String): Int? = this?.value(tag)?.let { val
 private fun Element?.hours(tag: String): Long? = this?.value(tag)?.let { value ->
   requireNotNull(value.toLongOrNull()?.takeIf { it in 1..87600 }) { "$tag must be positive whole hours (at most ten years)." }
 }
-private fun Element?.minutes(tag: String): Long? = this?.value(tag)?.let { value -> value.toLongOrNull()?.also { require(it in 0..5256000) } ?: error("$tag must be minutes.") }
+private fun Element?.minutes(tag: String): Long? = this?.value(tag)?.let { value ->
+  requireNotNull(value.toLongOrNull()?.takeIf { it in 0L..5256000L }) { "$tag must be whole minutes from 0 to 5256000." }
+}
 private fun Element.ensure(tag: String): Element = direct(tag) ?: ownerDocument.createElement(tag).also { appendChild(it) }
 private fun Element.set(tag: String, value: String) { ensure(tag).textContent = value }

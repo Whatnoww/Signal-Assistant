@@ -60,6 +60,7 @@ import org.thoughtcrime.securesms.groups.GroupAccessControl
 import org.thoughtcrime.securesms.groups.GroupId
 import org.thoughtcrime.securesms.jobs.AttachmentDownloadJob
 import org.thoughtcrime.securesms.jobs.DirectoryRefreshJob
+import org.thoughtcrime.securesms.jobs.GatewayCommandJob
 import org.thoughtcrime.securesms.jobs.GitHubAutoReplyJob
 import org.thoughtcrime.securesms.jobs.GroupV2UpdateSelfProfileKeyJob
 import org.thoughtcrime.securesms.jobs.PaymentLedgerUpdateJob
@@ -187,9 +188,18 @@ object DataMessageProcessor {
       message.giftBadge != null -> insertResult = handleGiftMessage(context, envelope, metadata, message, senderRecipient, threadRecipient.id, receivedTime)
       message.isMediaMessage -> {
         insertResult = handleMediaMessage(context, envelope, metadata, message, senderRecipient, threadRecipient, groupId, receivedTime, localMetrics, batchCache)
-        // Body ranges alone are still a text-only command. Actual media and quoted requests are not.
-        if (message.attachments.isEmpty() && message.quote == null && message.contact.isEmpty() && message.sticker == null && message.preview.isEmpty()) {
-          commandRequestId = insertResult?.messageId
+        if (message.attachments.isEmpty() && message.quote == null && message.sticker == null && message.preview.isEmpty()) {
+          if (message.contact.isEmpty()) {
+            // Body ranges alone are still a text-only command.
+            commandRequestId = insertResult?.messageId
+          } else if (insertResult != null && groupId == null && !senderRecipient.isSelf && !senderRecipient.isBlocked &&
+            !senderRecipient.isHidden && SignalStore.account.isPrimaryDevice && GitHubAutoReply.isConfigured()
+          ) {
+            // The legacy contact mapper discards the wire ACI. Keep only that identifier for
+            // Assistant, without enabling the new contact UI or changing the stored card.
+            val wireAci = if (RemoteConfig.contactSharingV2) null else ACI.parseOrNull(message.contact.singleOrNull()?.aciBinary)?.takeIf { it.isValid }
+            batchCache.addJob(GatewayCommandJob(insertResult.messageId, wireAci))
+          }
         }
       }
       message.body != null -> {
@@ -207,7 +217,7 @@ object DataMessageProcessor {
     if (commandRequestId != null && !senderRecipient.isSelf && !senderRecipient.isBlocked && GitHubAutoReply.isCommandCandidate(message.body)) {
       val body = message.body.orEmpty()
       if (org.thoughtcrime.securesms.gateway.GatewayCommand.candidate(body) || body in org.thoughtcrime.securesms.gateway.GatewayController.helpAliases || body == "!scan" && groupId == null) {
-        batchCache.addJob(org.thoughtcrime.securesms.jobs.GatewayCommandJob(commandRequestId))
+        batchCache.addJob(GatewayCommandJob(commandRequestId))
       } else batchCache.addJob(GitHubAutoReplyJob(commandRequestId))
     }
     if (groupId != null && org.thoughtcrime.securesms.gateway.GatewayRuntime.observes(groupId.toString()) && insertResult != null && !senderRecipient.isSelf && !senderRecipient.isBlocked &&
