@@ -18,6 +18,19 @@ class GatewayConfigurationTest {
     </category></groups></response></command></commands>
   """.trimIndent())
 
+  @Test fun `cleanup never treats an invalid targeted command as a group cleanup`() {
+    val target = Mention(RecipientId.from(42), 9, 1)
+    assertTrue(GatewayCommand.candidate("!cleanup"))
+    assertTrue(GatewayCommand.candidate("!cleanup \uFFFC"))
+    assertFalse(GatewayCommand.candidate("!cleanupall"))
+    assertEquals(GatewayCommand.Cleanup(null), GatewayCommand.parse("!cleanup", emptyList()))
+    assertEquals(GatewayCommand.Cleanup(target), GatewayCommand.parse("!cleanup \uFFFC", listOf(target)))
+    assertThrows(IllegalArgumentException::class.java) { GatewayCommand.parse("!cleanup", listOf(target)) }
+    assertThrows(IllegalArgumentException::class.java) { GatewayCommand.parse("!cleanup @name", emptyList()) }
+    assertThrows(IllegalArgumentException::class.java) { GatewayCommand.parse("!cleanup \uFFFC", listOf(target, target)) }
+    assertThrows(IllegalArgumentException::class.java) { GatewayCommand.parse("!cleanup \uFFFC all", listOf(target)) }
+  }
+
   @Test fun `question accepts no arguments and resend requires a single final native mention`() {
     val prefix = "!gateway resend "
     val target = Mention(RecipientId.from(42), prefix.length, 1)

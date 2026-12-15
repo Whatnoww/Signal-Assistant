@@ -11,6 +11,7 @@ DO NOT USE THIS AS YOUR PERSONAL CLIENT YOUR SECURITY IS EXPLICITLY REDUCED.
 - Will now not notify for messages that don't contain ! so there's less overhead.
 - Gateway screening for group join requests, with shared review rooms, configurable questions, reminders and administrator decisions.
 - ACI-Blocklist scans in groups and DM, with native mentions and background refreshes.
+- [Group cleanup](docs/commands/README.md#group-cleanup) for unregistered accounts, group bans and messages from a removed member.
 
 ## ACI reporting groups
 
@@ -340,6 +341,8 @@ reset for the next session. Assistant checks the mode of the selected source.
 | Related command | Availability / effect |
 | --- | --- |
 | `!groupid` | Current group administrator, in a group; sends that Group V2 ID by DM. |
+| `!cleanup` | An admin can remove unregistered members and clear this group's internal bans in one server update. Assistant sends no group update to members. The shared ACI-Blocklist stays unchanged. |
+| `!cleanup @user` | Use Signal's mention picker to remove one member and request deletion of their eligible messages from the [last 48 hours](docs/commands/README.md#group-cleanup) in this group. The group's ban list stays unchanged. |
 | `!aci @user` | A group admin selects one current member with Signal’s mention picker. Only that group’s admins receive the username and ACI in the group chat. If the username is unavailable, Assistant uses the profile name or a native mention. |
 | `!scan` in a group | Current group administrator; cached ACI-Blocklist results followed by one forced refresh and edits if changed. Results go only to current eligible group administrators within the original recipient audience. |
 | `!scan` in DM | Scans locally known groups the caller currently administers, grouped by name. Noncontacts can use it. One shared blocklist refresh covers the invocation; the per-ACI cooldown is reported privately. |
@@ -423,14 +426,14 @@ confirmed denial from a manual-action result. Keep placeholders when customizing
 - Scans: `scan`, `scan_cooldown`, `scan_wait`, `scan_ready`, `scan_no_groups`.
 
 `<help>` contains `<section scope="..."><text>...</text></section>` entries.
-Scopes are `public`, `group-admin`, `group-scan`, `group-aci`, `blocklist-admin`, `source-admin`, `gateway-admin`,
+Scopes are `public`, `group-admin`, `group-scan`, `group-aci`, `group-cleanup`, `blocklist-admin`, `source-admin`, `gateway-admin`,
 `review-admin`, `review-approve`, `review-deny`, `dm-group-admin`, `owner` and
 `owner-group`. Keep public wording suitable for everyone; privileged commands
 belong in their scoped sections. `owner` covers controls usable in DM or groups;
 `owner-group` is added only to the owner's group help. Uploaded XML controls the
 wording, so app updates alone do not expand an old abbreviated help section.
 
-Keep exact command entries for `!gateway`, `!question`, `!approve`, `!deny`, `!groupid`, `!scan`, `!aci`, `!blocklist`
+Keep exact command entries for `!gateway`, `!question`, `!approve`, `!deny`, `!groupid`, `!scan`, `!aci`, `!cleanup`, `!blocklist`
 and the help aliases. Their `<active>1</active>` / `<active>0</active>` values
 control those command families; arguments do not need separate XML triggers.
 These command switches are separate from a source's Gateway `enabled` setting.

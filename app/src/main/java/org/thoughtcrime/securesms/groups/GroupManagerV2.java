@@ -314,6 +314,8 @@ final class GroupManagerV2 {
     // Only the successful local patch carries this marker. Conflict refreshes and manual edits do not.
     @Nullable ACI blocklistCommandTarget;
 
+    private Set<String> gatewayManualRemovals = Collections.emptySet();
+
     private final GroupId.V2                   groupId;
     private final GroupTable.V2GroupProperties v2GroupProperties;
     private final GroupMasterKey               groupMasterKey;
@@ -560,6 +562,23 @@ final class GroupManagerV2 {
                                                 allowWhenBlocked,
                                                 sendToMembers,
                                                 deleteDataIntent);
+    }
+
+    @WorkerThread
+    void cleanupMembers(@NonNull Set<ACI> members, @NonNull Set<ServiceId> bans, boolean sendToMembers)
+        throws GroupChangeFailedException, GroupNotAMemberException, GroupInsufficientRightsException, IOException
+    {
+      if (members.contains(selfAci)) throw new IllegalArgumentException("Cannot remove Assistant during cleanup.");
+      GroupChange.Actions.Builder change = groupOperations.createRemoveMembersChange(members, false, Collections.emptyList());
+      change.delete_members_banned(groupOperations.createUnbanServiceIdsChange(bans).delete_members_banned);
+
+      // The room admin requested these removals. Gateway must not treat them as voluntary departures.
+      gatewayManualRemovals = members.stream().map(ACI::toString).collect(Collectors.toSet());
+      try {
+        commitChangeWithConflictResolution(selfAci, change, /* allowWhenBlocked= */ false, sendToMembers);
+      } finally {
+        gatewayManualRemovals = Collections.emptySet();
+      }
     }
 
     @WorkerThread
@@ -852,8 +871,7 @@ final class GroupManagerV2 {
 
       RecipientId terminatorRecipientId = (decryptedGroupState.terminated && !previousGroupState.terminated) ? Recipient.self().getId() : null;
       boolean     selfAuthoredTitle     = changeActions.modifyTitle != null;
-      // Local edits are not manual removals observed from another administrator.
-      groupDatabase.update(groupId, decryptedGroupState, groupsV2Operations.forGroup(groupSecretParams).receiveGroupSendEndorsements(selfAci, decryptedGroupState, changeResponse.group_send_endorsements_response), terminatorRecipientId, selfAuthoredTitle, Collections.emptySet(), blocklistCommandTarget);
+      groupDatabase.update(groupId, decryptedGroupState, groupsV2Operations.forGroup(groupSecretParams).receiveGroupSendEndorsements(selfAci, decryptedGroupState, changeResponse.group_send_endorsements_response), terminatorRecipientId, selfAuthoredTitle, gatewayManualRemovals, blocklistCommandTarget);
 
       if (selfAuthoredTitle) {
         RecipientId groupRecipientId = SignalDatabase.recipients().getOrInsertFromGroupId(groupId);

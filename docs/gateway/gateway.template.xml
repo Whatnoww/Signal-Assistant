@@ -58,6 +58,10 @@
       <section scope="group-aci">
         <text>!aci @user - show a member’s username and ACI only to this group’s admins.</text>
       </section>
+      <section scope="group-cleanup">
+        <text>!cleanup - remove unregistered members and clear this group’s Signal bans without sending a group update to members.<br/></text>
+        <text>!cleanup @user - remove the mentioned member and request deletion of their eligible messages from the last 48 hours in this group.</text>
+      </section>
       <section scope="source-admin">
         <text><b>Gateway source controls - in the source group</b><br/></text>
         <text>!gateway - get status and help by DM.<br/></text>
@@ -196,5 +200,6 @@
   <command><active>1</active><triggers><trigger>!groupid</trigger></triggers><response><text>Group ID</text></response></command>
   <command><active>1</active><triggers><trigger>!scan</trigger></triggers><response><text><b>Members found on the ACI-Blocklist:</b></text></response></command>
   <command><active>1</active><triggers><trigger>!aci</trigger></triggers><response><text>{username} {aci}</text></response></command>
+  <command><active>1</active><triggers><trigger>!cleanup</trigger></triggers><response><text><b>Group cleanup</b><br/>{operation_status}</text></response></command>
   <command><active>1</active><triggers><trigger>!help</trigger><trigger>!list</trigger><trigger>!command</trigger><trigger>!commands</trigger></triggers><response><text><b>Signal Assistant commands</b></text></response></command>
 </commands>

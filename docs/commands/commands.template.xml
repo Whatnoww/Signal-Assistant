@@ -73,6 +73,15 @@
   <command>
     <active>1</active>
     <triggers>
+      <trigger>!cleanup</trigger>
+    </triggers>
+    <response>
+      <text><b>Group cleanup</b><br/>{operation_status}</text>
+    </response>
+  </command>
+  <command>
+    <active>1</active>
+    <triggers>
       <trigger>!scan</trigger>
     </triggers>
     <response>

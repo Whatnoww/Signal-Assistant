@@ -18,6 +18,9 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import org.signal.core.models.ServiceId
+import org.signal.core.models.ServiceId.ACI
+import org.signal.core.models.ServiceId.PNI
 import org.signal.core.models.recipients.RecipientId
 import org.signal.core.models.storage.KeepMessagesDuration
 import org.signal.libsignal.protocol.message.CiphertextMessage
@@ -43,6 +46,7 @@ import org.thoughtcrime.securesms.database.GroupReceiptTable
 import org.thoughtcrime.securesms.database.GroupTable
 import org.thoughtcrime.securesms.database.MentionUtil
 import org.thoughtcrime.securesms.database.MessageType
+import org.thoughtcrime.securesms.database.RecipientTable
 import org.thoughtcrime.securesms.database.SignalDatabase
 import org.thoughtcrime.securesms.database.model.MmsMessageRecord
 import org.thoughtcrime.securesms.database.model.Mention
@@ -60,6 +64,7 @@ import org.thoughtcrime.securesms.groups.GroupId
 import org.thoughtcrime.securesms.groups.GroupManager
 import org.thoughtcrime.securesms.groups.GatewayGroupActions
 import org.thoughtcrime.securesms.jobmanager.Job
+import org.thoughtcrime.securesms.jobmanager.lifespanMillis
 import org.thoughtcrime.securesms.jobs.AdminDeleteSendJob
 import org.thoughtcrime.securesms.jobs.GatewayDmScanRefreshJob
 import org.thoughtcrime.securesms.jobs.GatewayWorkJob
@@ -67,6 +72,7 @@ import org.thoughtcrime.securesms.jobs.GatewayRequestPollJob
 import org.thoughtcrime.securesms.jobs.GatewayCommandJob
 import org.thoughtcrime.securesms.jobs.GatewayHelpJob
 import org.thoughtcrime.securesms.jobs.PushGroupSendJob
+import org.thoughtcrime.securesms.jobs.protos.AdminDeleteJobData
 import org.thoughtcrime.securesms.jobmanager.JsonJobData
 import org.thoughtcrime.securesms.linkpreview.LinkPreview
 import org.thoughtcrime.securesms.messages.DataMessageProcessor
@@ -81,6 +87,7 @@ import org.thoughtcrime.securesms.recipients.Recipient
 import org.thoughtcrime.securesms.sms.MessageSender
 import org.thoughtcrime.securesms.testing.JdbcSqliteDatabase
 import org.thoughtcrime.securesms.testutil.RecipientTestRule
+import org.thoughtcrime.securesms.util.MessageConstraintsUtil
 import org.thoughtcrime.securesms.util.toDataMessage
 import org.whispersystems.signalservice.api.crypto.EnvelopeMetadata
 import org.whispersystems.signalservice.internal.push.BodyRange
@@ -90,6 +97,8 @@ import org.whispersystems.signalservice.internal.push.Envelope
 import org.whispersystems.signalservice.internal.push.ReceiptMessage
 import java.io.File
 import java.util.Optional
+import java.util.UUID
+import kotlin.time.Duration.Companion.hours
 
 @RunWith(RobolectricTestRunner::class)
 @Config(manifest = Config.NONE, application = Application::class)
@@ -231,6 +240,230 @@ class GatewayIntegrationTest {
     xml = doc.toXml()
     GatewayController.handle(context, incoming(admin, group.groupId, "!aci \uFFFC", 104, mentions = mention))
     assertTrue(sent.isEmpty())
+  }
+
+  @Test fun `cleanup removes explicitly unregistered full members and clears native bans only in the invoking group`() {
+    xml = templateFile("commands/commands.template.xml").readText()
+    val admin = recipients.createRecipient("Admin")
+    val active = recipients.createRecipient("Active")
+    val unknown = recipients.createRecipient("Unknown registration")
+    val gone = recipients.createRecipient("Gone")
+    val goneAdmin = recipients.createRecipient("Gone admin")
+    val group = recipients.createGroup(admin, active, unknown, gone, goneAdmin)
+    val other = recipients.createGroup(admin, gone)
+    demote(group, gone)
+    val banned = setOf(ACI.from(UUID.randomUUID()), PNI.from(UUID.randomUUID()))
+    setBans(group, banned)
+    setBans(other, banned)
+    val history = incoming(gone, group.groupId, "Previous message", System.currentTimeMillis() - 1000)
+    SignalDatabase.recipients.writableDatabase.execSQL(
+      "UPDATE ${RecipientTable.TABLE_NAME} SET ${RecipientTable.REGISTERED}=? WHERE ${RecipientTable.ID}=?",
+      arrayOf(RecipientTable.RegisteredState.UNKNOWN.id, unknown.toLong())
+    )
+    SignalDatabase.recipients.markUnregistered(listOf(gone, goneAdmin))
+    val removed = setOf(gone, goneAdmin).map { Recipient.resolved(it).requireAci() }.toSet()
+    mockCleanup(group)
+    assertTrue(GatewayController.handle(context, incoming(admin, group.groupId, "!cleanup")))
+    verify(exactly = 1) { GatewayGroupActions.applyAdminCleanup(context, group.groupId, removed, banned, false, any()) }
+    val updated = SignalDatabase.groups.requireGroup(group.groupId)
+    assertTrue(updated.requireV2GroupProperties().bannedMembers.isEmpty())
+    assertTrue(updated.isAdmin(Recipient.resolved(admin)))
+    assertTrue(updated.isAdmin(Recipient.self()))
+    assertTrue(updated.memberLevel(Recipient.resolved(active)).isInGroup)
+    assertTrue(updated.memberLevel(Recipient.resolved(unknown)).isInGroup)
+    val untouched = SignalDatabase.groups.requireGroup(other.groupId)
+    assertEquals(banned, untouched.requireV2GroupProperties().bannedMembers)
+    assertTrue(untouched.memberLevel(Recipient.resolved(gone)).isInGroup)
+    assertFalse(SignalDatabase.messages.getMessageRecord(history).isRemoteDelete)
+    assertTrue(jobs.none { it is AdminDeleteSendJob })
+    assertEquals(admin, sent.single().threadRecipient.id)
+    assertTrue(sent.single().body.contains("2 unregistered") && sent.single().body.contains("2 group bans"))
+    assertTrue(GatewayController.handle(context, incoming(admin, group.groupId, "!cleanup", 101)))
+    assertTrue(sent.last().body.contains("No unregistered"))
+    verify(exactly = 1) { GatewayGroupActions.applyAdminCleanup(any(), any(), any(), any(), any(), any()) }
+  }
+
+  @Test fun `plain cleanup stays silent even when removing only one unregistered member with no bans`() {
+    val admin = recipients.createRecipient("Admin")
+    val gone = recipients.createRecipient("Gone")
+    val group = recipients.createGroup(admin, gone)
+    val removed = setOf(Recipient.resolved(gone).requireAci())
+    SignalDatabase.recipients.markUnregistered(gone)
+    mockCleanup(group)
+    assertTrue(GatewayController.handle(context, incoming(admin, group.groupId, "!cleanup")))
+    verify(exactly = 1) { GatewayGroupActions.applyAdminCleanup(context, group.groupId, removed, emptySet(), false, any()) }
+    assertEquals(admin, sent.single().threadRecipient.id)
+  }
+
+  @Test fun `cleanup with a mention removes only that member and admin deletes only eligible messages in that thread`() {
+    justRun { AppDependencies.jobManager.cancelAllInQueue(any()) }
+    val admin = recipients.createRecipient("Admin")
+    val target = recipients.createRecipient("Target")
+    val gone = recipients.createRecipient("Gone")
+    val group = recipients.createGroup(admin, target, gone)
+    val other = recipients.createGroup(admin, target)
+    demote(group, target)
+    val banned = setOf(ACI.from(UUID.randomUUID()))
+    setBans(group, banned)
+    SignalDatabase.recipients.markUnregistered(gone)
+    val now = System.currentTimeMillis()
+    every { recipients.signalStore.misc.estimatedServerTime } returns now
+    val text = incoming(target, group.groupId, "Text", now - 1000)
+    val media = incoming(target, group.groupId, "Picture", now - 2000, attachments = listOf(image()))
+    val deleted = incoming(target, group.groupId, "Deleted", now - 3000)
+    SignalDatabase.messages.markAsRemoteDelete(SignalDatabase.messages.getMessageRecord(deleted), target)
+    val original = incoming(target, group.groupId, "Original", now - 8000)
+    val edited = SignalDatabase.messages.insertEditMessageInbox(
+      IncomingMessage(type = MessageType.NORMAL, from = target, groupId = group.groupId, sentTimeMillis = now - 7000,
+        serverTimeMillis = now - 7000, receivedTimeMillis = now, body = "Edited"),
+      SignalDatabase.messages.getMessageRecord(original) as MmsMessageRecord
+    ).get().messageId
+    val previousDay = incoming(target, group.groupId, "Previous day", now - 36.hours.inWholeMilliseconds)
+    val previousDayRecord = SignalDatabase.messages.getMessageRecord(previousDay)
+    assertFalse(MessageConstraintsUtil.isValidAdminDeleteSend(previousDayRecord, now, isAdmin = true, isResend = false))
+    val eligible = listOf(previousDay, edited, media, text)
+    val keep = listOf(
+      incoming(target, group.groupId, "At cleanup cutoff", now - 48.hours.inWholeMilliseconds),
+      incoming(target, group.groupId, "Expired", now - 60.hours.inWholeMilliseconds),
+      incoming(admin, group.groupId, "Someone else", now - 4000),
+      incoming(target, other.groupId, "Different group", now - 5000),
+      incoming(target, null, "Private", now - 6000)
+    )
+    mockCleanup(group)
+    val command = incoming(admin, group.groupId, "!cleanup \uFFFC", now, mentions = listOf(Mention(target, 9, 1)))
+    val removed = setOf(Recipient.resolved(target).requireAci())
+    val threadId = SignalDatabase.messages.getMessageRecord(command).threadId
+    assertEquals(eligible, SignalDatabase.messages.getAdminDeleteCandidateIds(threadId, target, now - 48.hours.inWholeMilliseconds))
+    assertTrue(GatewayController.handle(context, command))
+    verify(exactly = 1) { GatewayGroupActions.applyAdminCleanup(context, group.groupId, removed, emptySet(), true, any()) }
+    val updated = SignalDatabase.groups.requireGroup(group.groupId)
+    assertFalse(updated.memberLevel(Recipient.resolved(target)).isInGroup)
+    assertTrue(updated.memberLevel(Recipient.resolved(gone)).isInGroup)
+    assertEquals(banned, updated.requireV2GroupProperties().bannedMembers)
+    assertTrue(SignalDatabase.groups.requireGroup(other.groupId).memberLevel(Recipient.resolved(target)).isInGroup)
+    val deleteJobs = jobs.filterIsInstance<AdminDeleteSendJob>()
+    val deletes = deleteJobs.map { AdminDeleteJobData.ADAPTER.decode(it.serialize()!!) }
+    assertEquals(sent.single().body, eligible, deletes.map { it.messageId })
+    assertTrue(deleteJobs.all { it.lifespanMillis == 24.hours.inWholeMilliseconds })
+    assertTrue(deletes.all { target.toLong() !in it.recipientIds && admin.toLong() in it.recipientIds })
+    eligible.forEach { assertTrue(SignalDatabase.messages.getMessageRecord(it).isRemoteDelete) }
+    (keep + command).forEach { assertFalse(SignalDatabase.messages.getMessageRecord(it).isRemoteDelete) }
+    assertEquals(admin, sent.single().threadRecipient.id)
+    assertTrue(sent.single().body.contains("4 eligible messages"))
+  }
+
+  @Test fun `cleanup selects the last 48 hours once by server time and keeps normal retries near the cutoff`() {
+    val admin = recipients.createRecipient("Admin")
+    val target = recipients.createRecipient("Target")
+    val group = recipients.createGroup(admin, target)
+    val now = System.currentTimeMillis()
+    val cutoff = now - 48.hours.inWholeMilliseconds
+    fun insert(sent: Long, server: Long) = SignalDatabase.messages.insertMessageInbox(
+      IncomingMessage(type = MessageType.NORMAL, from = target, groupId = group.groupId, sentTimeMillis = sent,
+        serverTimeMillis = server, receivedTimeMillis = now, body = "Clock skew")
+    ).get().messageId
+    val expired = insert(now - 1000, cutoff)
+    val justInside = insert(now - 2000, cutoff + 1)
+    val eligible = insert(cutoff - 1000, cutoff + 60000)
+    val command = incoming(admin, group.groupId, "!cleanup \uFFFC", now, mentions = listOf(Mention(target, 9, 1)))
+    every { recipients.signalStore.misc.estimatedServerTime } returnsMany listOf(now, now + 1)
+    mockCleanup(group)
+    assertTrue(GatewayController.handle(context, command))
+    val deletes = jobs.filterIsInstance<AdminDeleteSendJob>()
+    assertEquals(listOf(justInside, eligible), deletes.map { AdminDeleteJobData.ADAPTER.decode(it.serialize()!!).messageId })
+    assertEquals(24.hours.inWholeMilliseconds, deletes.first().lifespanMillis)
+    assertFalse(SignalDatabase.messages.getMessageRecord(expired).isRemoteDelete)
+  }
+
+  @Test fun `cleanup rejects non-admins DMs malformed targets and missing Assistant permissions`() {
+    val admin = recipients.createRecipient("Admin")
+    val member = recipients.createRecipient("Member")
+    val outsider = recipients.createRecipient("Outsider")
+    val group = recipients.createGroup(admin, member)
+    demote(group, member)
+    setBans(group, setOf(ACI.from(UUID.randomUUID())))
+    mockCleanup(group)
+    fun invoke(id: Long) = assertTrue(GatewayController.handle(context, id))
+    invoke(incoming(member, group.groupId, "!cleanup"))
+    invoke(incoming(member, group.groupId, "!cleanup \uFFFC", 101, mentions = listOf(Mention(admin, 9, 1))))
+    invoke(incoming(admin, null, "!cleanup", 102))
+    assertTrue(sent.isEmpty())
+    invoke(incoming(admin, group.groupId, "!cleanup @member", 103))
+    listOf(outsider, admin, recipients.self).forEachIndexed { index, target ->
+      invoke(incoming(admin, group.groupId, "!cleanup \uFFFC", 104L + index, mentions = listOf(Mention(target, 9, 1))))
+    }
+    demote(group, recipients.self)
+    invoke(incoming(admin, group.groupId, "!cleanup", 107))
+    assertTrue(sent.last().body.contains("admin rights"))
+    assertTrue(sent.all { it.threadRecipient.id == admin })
+    verify(exactly = 0) { GatewayGroupActions.applyAdminCleanup(any(), any(), any(), any(), any(), any()) }
+    assertTrue(jobs.none { it is AdminDeleteSendJob })
+  }
+
+  @Test fun `cleanup rechecks registration permissions and the original command before applying a change`() {
+    val admin = recipients.createRecipient("Admin")
+    val member = recipients.createRecipient("Member")
+    val group = recipients.createGroup(admin, member)
+    val aci = Recipient.resolved(member).requireAci()
+    val original = incoming(member, group.groupId, "Keep me", System.currentTimeMillis() - 2000)
+    SignalDatabase.recipients.markUnregistered(member)
+    var beforeCommit: () -> Unit = { SignalDatabase.recipients.markRegistered(member, aci) }
+    mockCleanup(group) { beforeCommit() }
+    assertTrue(GatewayController.handle(context, incoming(admin, group.groupId, "!cleanup")))
+    assertTrue(SignalDatabase.groups.requireGroup(group.groupId).memberLevel(Recipient.resolved(member)).isInGroup)
+    fun command(time: Long) = incoming(admin, group.groupId, "!cleanup \uFFFC", time, mentions = listOf(Mention(member, 9, 1)))
+    val cancelled = command(101)
+    beforeCommit = { SignalDatabase.messages.markAsRemoteDelete(SignalDatabase.messages.getMessageRecord(cancelled), admin) }
+    assertTrue(GatewayController.handle(context, cancelled))
+    beforeCommit = { demote(group, admin) }
+    assertTrue(GatewayController.handle(context, command(102)))
+    verify(exactly = 3) { GatewayGroupActions.applyAdminCleanup(any(), any(), any(), any(), any(), any()) }
+    assertTrue(SignalDatabase.groups.requireGroup(group.groupId).memberLevel(Recipient.resolved(member)).isInGroup)
+    assertFalse(SignalDatabase.messages.getMessageRecord(original).isRemoteDelete)
+    assertTrue(jobs.none { it is AdminDeleteSendJob })
+  }
+
+  @Test fun `cleanup can clear just the bans and honors the XML switch and pause`() {
+    val admin = recipients.createRecipient("Admin")
+    val group = recipients.createGroup(admin)
+    val banned = setOf(ACI.from(UUID.randomUUID()))
+    setBans(group, banned)
+    mockCleanup(group)
+    val enabled = xml
+    val document = CommandDocument.parse(xml)
+    document.setCommandsActive("!cleanup", false)
+    xml = document.toXml()
+    assertFalse("group-cleanup" in GatewayController.adminReferenceScopes(document))
+    assertTrue(GatewayController.handle(context, incoming(admin, group.groupId, "!cleanup")))
+    xml = enabled.replace("<paused>0</paused>", "<paused>1</paused>")
+    assertTrue(GatewayController.handle(context, incoming(admin, group.groupId, "!cleanup", 101)))
+    verify(exactly = 0) { GatewayGroupActions.applyAdminCleanup(any(), any(), any(), any(), any(), any()) }
+    xml = enabled
+    assertTrue(GatewayController.handle(context, incoming(admin, group.groupId, "!cleanup", 102)))
+    verify(exactly = 1) { GatewayGroupActions.applyAdminCleanup(context, group.groupId, emptySet(), banned, false, any()) }
+    assertTrue(SignalDatabase.groups.requireGroup(group.groupId).requireV2GroupProperties().bannedMembers.isEmpty())
+  }
+
+  private fun setBans(group: RecipientTestRule.TestGroupInfo, bans: Set<ServiceId>) {
+    val state = SignalDatabase.groups.requireGroup(group.groupId).requireV2GroupProperties().decryptedGroup
+    SignalDatabase.groups.update(group.groupId, state.copy(bannedMembers = bans.map { DecryptedBannedMember(serviceIdBytes = it.toByteString(), timestamp = 1) }), null)
+  }
+
+  private fun mockCleanup(group: RecipientTestRule.TestGroupInfo, beforeCommit: () -> Unit = {}) {
+    mockkStatic(GatewayGroupActions::class)
+    every { GatewayGroupActions.applyAdminCleanup(any(), group.groupId, any(), any(), any(), any()) } answers {
+      val members = arg<Set<ACI>>(2)
+      val bans = arg<Set<ServiceId>>(3)
+      val guard = arg<Runnable>(5)
+      guard.run()
+      beforeCommit()
+      guard.run()
+      val state = SignalDatabase.groups.requireGroup(group.groupId).requireV2GroupProperties().decryptedGroup
+      SignalDatabase.groups.update(group.groupId, state.copy(
+        members = state.members.filterNot { ACI.parseOrNull(it.aciBytes) in members },
+        bannedMembers = state.bannedMembers.filterNot { ServiceId.parseOrNull(it.serviceIdBytes) in bans }
+      ), null, gatewayManualRemovals = members.map { it.toString() }.toSet())
+    }
   }
 
   @Test fun `blocklist admins in an unrelated group can add admins and regular members and get private confirmation`() {
@@ -593,10 +826,9 @@ class GatewayIntegrationTest {
   @Test fun `gateway in an unconfigured group returns a private setup response`() {
     val admin = recipients.createRecipient("Admin", profileSharing = false)
     val group = recipients.createGroup(admin)
-    assertTrue(GatewayController.handle(context, incoming(admin, group.groupId, "!gateway")))
-    assertEquals(admin, sent.single().threadRecipient.id)
-    assertTrue(sent.single().body.contains("not configured"))
-    assertTrue(sent.single().body.contains("<silent>1</silent>"))
+    val status = privateGatewayStatus(admin, group.groupId, 100)
+    assertTrue(status.contains("not configured"))
+    assertTrue(status.contains("<silent>1</silent>"))
     assertFalse(Recipient.resolved(admin).fresh().isProfileSharing)
   }
 
@@ -634,11 +866,13 @@ class GatewayIntegrationTest {
     assertFalse(sent.last().body.contains("Gateway source controls"))
     assertFalse(sent.last().body.contains("!scan"))
     assertFalse(sent.last().body.contains("!aci"))
+    assertFalse(sent.last().body.contains("!cleanup"))
     GatewayController.handle(context, incoming(admin, group.groupId, "!help", 101))
     runHelpEdits()
     assertTrue(sent.last().body.contains("Gateway source controls"))
     assertTrue(sent.last().body.contains("!scan"))
     assertTrue(sent.last().body.contains("!aci @user"))
+    assertTrue(sent.last().body.contains("!cleanup @user"))
     update(group.groupId.toString(), "throttle", "1")
     GatewayController.handle(context, incoming(admin, group.groupId, "!help", 102))
     runHelpEdits()
@@ -1134,8 +1368,7 @@ class GatewayIntegrationTest {
     val config = GatewayConfiguration.parse(CommandDocument.parse(xml))
     assertEquals(GatewayMode.INCLUDE_ROOM_ADMINS, config.groups.getValue(id).mode)
     assertEquals(GatewayMode.SOURCE_ADMINS, config.groups.getValue(room.groupId.toString()).mode)
-    GatewayController.handle(context, incoming(reviewer, room.groupId, "!gateway", 103))
-    assertTrue(sent.last().body.contains("Mode 2 (1 linked source)"))
+    assertTrue(privateGatewayStatus(reviewer, room.groupId, 103).contains("Mode 2 (1 linked source)"))
     GatewayController.handle(context, incoming(admin, source.groupId, "!gateway mode 1", 104))
     assertEquals(GatewayMode.SOURCE_ADMINS, GatewayConfiguration.parse(CommandDocument.parse(xml)).groups.getValue(id).mode)
   }
@@ -1206,10 +1439,9 @@ class GatewayIntegrationTest {
     GatewayController.handle(context, incoming(admin, room.groupId, "!help"))
     runHelpEdits()
     assertTrue(sent.last().body.contains("!gateway deletemedia"))
-    GatewayController.handle(context, incoming(admin, room.groupId, "!gateway", 101))
-    assertEquals(admin, sent.last().threadRecipient.id)
-    assertTrue(sent.last().body.contains("Media deletion in Gateway review room: disabled"))
-    assertTrue(sent.last().body.contains("!gateway deletemedia"))
+    val status = privateGatewayStatus(admin, room.groupId, 101)
+    assertTrue(status.contains("Media deletion in Gateway review room: disabled"))
+    assertTrue(status.contains("!gateway deletemedia"))
 
     listOf("enable", "disable").forEachIndexed { index, toggle ->
       GatewayController.handle(context, incoming(admin, room.groupId, "!gateway deletemedia $toggle", 102L + index * 2))
@@ -1218,8 +1450,8 @@ class GatewayIntegrationTest {
       assertFalse(updated.groups.getValue(source.groupId.toString()).deleteMedia)
       assertEquals(admin, sent.last().threadRecipient.id)
       assertFalse(Recipient.resolved(admin).fresh().isProfileSharing)
-      GatewayController.handle(context, incoming(admin, room.groupId, "!gateway", 103L + index * 2))
-      assertTrue(sent.last().body.contains("Media deletion in Gateway review room: ${if (toggle == "enable") "enabled" else "disabled"}"))
+      val updatedStatus = privateGatewayStatus(admin, room.groupId, 103L + index * 2)
+      assertTrue(updatedStatus.contains("Media deletion in Gateway review room: ${if (toggle == "enable") "enabled" else "disabled"}"))
     }
     update(room.groupId.toString(), "throttle", "1")
     GatewayController.handle(context, incoming(admin, room.groupId, "!help", 106))
@@ -1268,8 +1500,7 @@ class GatewayIntegrationTest {
     assertEquals("1", privateGroups.direct("group")!!.direct("silent")!!.textContent)
     assertFalse(updated.render("!groups") { org.thoughtcrime.securesms.github.CommandLinkState() }!!.text.contains("Unlisted lobby"))
     assertFalse(Recipient.resolved(admin).fresh().isProfileSharing)
-    GatewayController.handle(context, incoming(admin, room.groupId, "!gateway", 101))
-    assertTrue(sent.last().body.contains("Media deletion in Unlisted lobby: enabled"))
+    assertTrue(privateGatewayStatus(admin, room.groupId, 101).contains("Media deletion in Unlisted lobby: enabled"))
   }
 
   @Test fun `losing the room administrator role during an XML write cannot change media settings`() {
@@ -1655,7 +1886,7 @@ class GatewayIntegrationTest {
     listOf("!groupid", "!scan", "!aci @user", "!approve @user", "!deny @user", "!gateway -", "!gateway help", "!gateway enable", "!gateway group",
       "!gateway admin ", "!gateway mode 1", "!gateway mode 2", "!gateway spamtext", "!gateway mentionadmins", "!gateway minresponsechars",
       "!gateway reminder", "!gateway removal", "!gateway adminreminder", "!gateway autodeny", "!gateway deletemedia",
-      "!gateway isolateusers", "!gateway resend @user", "!gateway admit").forEach { command ->
+      "!gateway isolateusers", "!gateway resend @user", "!gateway admit", "!cleanup -", "!cleanup @user").forEach { command ->
       assertTrue("Missing description of $command", reference.lines().any { command in it && it.substringAfter(" - ", "").isNotBlank() })
     }
     assertFalse(reference.contains("!admin"))
@@ -1663,11 +1894,12 @@ class GatewayIntegrationTest {
     document.setCommandsActive("!deny", false)
     document.setCommandsActive("!scan", false)
     document.setCommandsActive("!aci", false)
+    document.setCommandsActive("!cleanup", false)
     xml = document.toXml()
     sent.clear()
     GatewayController.handle(context, incoming(admin, source.groupId, "!gateway", 101))
     assertTrue(sent.any { it.body.contains("!approve") })
-    assertFalse(sent.any { it.body.contains("!deny") || it.body.contains("!scan") || it.body.contains("!aci") })
+    assertFalse(sent.any { it.body.contains("!deny") || it.body.contains("!scan") || it.body.contains("!aci") || it.body.contains("!cleanup") })
   }
 
   @Test fun `review help works without pending requests and grants room admins both commands in mode two`() {

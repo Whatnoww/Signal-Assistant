@@ -117,7 +117,11 @@ reports the person when they join as an ordinary member.
 The `group-aci` help section describes [`!aci @user`](../commands/README.md#looking-up-a-group-members-aci).
 Only current admins of the group where the command was sent receive the result.
 
-The exact command-family triggers `!gateway`, `!question`, `!groupid`, `!approve`, `!deny`, `!blocklist`, `!aci` and
+The `group-cleanup` help section covers [both cleanup commands](../commands/README.md#group-cleanup).
+Gateway treats removals requested through `!cleanup` as manual admin actions.
+Removing someone from a lobby this way leaves separate source join requests alone.
+
+The exact command-family triggers `!gateway`, `!question`, `!groupid`, `!approve`, `!deny`, `!blocklist`, `!aci`, `!cleanup` and
 `!scan` remain XML enable/disable switches. Arguments are handled separately;
 unrelated command matching stays exact. Keep public help wording public: replace
 old static privileged-command listings with the scoped XML help sections.

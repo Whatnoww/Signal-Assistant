@@ -2292,6 +2292,22 @@ open class MessageTable(context: Context?, databaseHelper: SignalDatabase) : Dat
     }.withAttachments()
   }
 
+  /** Select incoming messages by server time, oldest first. */
+  internal fun getAdminDeleteCandidateIds(threadId: Long, authorId: RecipientId, afterServerTime: Long): List<Long> {
+    return readableDatabase
+      .select(ID)
+      .from(TABLE_NAME)
+      .where(
+        """$THREAD_ID = ? AND $FROM_RECIPIENT_ID = ? AND $DATE_SERVER > ?
+           AND $STORY_TYPE = 0 AND $PARENT_STORY_ID <= 0 AND $SCHEDULED_DATE = -1
+           AND $LATEST_REVISION_ID IS NULL AND $DELETED_BY IS NULL""",
+        threadId, authorId, afterServerTime
+      )
+      .orderBy("$DATE_SERVER ASC")
+      .run()
+      .readToList { it.requireLong(ID) }
+  }
+
   fun getRecentPendingMessages(): MmsReader {
     val now = System.currentTimeMillis()
     val oneDayAgo = now.milliseconds - 1.days

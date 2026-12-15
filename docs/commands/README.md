@@ -61,6 +61,37 @@ outside the group.
 The `!aci` entry in `commands.template.xml` uses `{username} {aci}`. Its
 `<active>` switch also controls the `group-aci` help section.
 
+## Group cleanup
+
+Run these commands in the Signal V2 group you administer. Assistant must also
+be an admin there. It sends the result privately to the requesting admin.
+
+- `!cleanup` removes full members Signal explicitly marks unregistered on
+  Assistant's device. Accounts with unknown status stay in the group. It also
+  clears **all** of that group's internal Signal bans, even if everyone is
+  registered. Assistant commits one change to Signal's group record and
+  updates its local copy. It sends no group update to members. Other devices
+  may see the change when they next refresh the group. Previously banned
+  people can request to join again. Message history and the shared
+  ACI-Blocklist stay unchanged.
+- `!cleanup @user` removes the member selected with Signal's mention picker.
+  Select one current member other than yourself or Assistant. This command
+  sends the usual removal update to the group and leaves the group's bans
+  alone. Once removal is confirmed, Assistant requests an admin delete for
+  each eligible message from that member in this group's local history,
+  including media.
+
+Targeted cleanup uses a fixed 48-hour window. When the scan starts, Assistant
+selects messages less than 48 hours old by Signal server time. It queues the
+oldest eligible messages first and uses Signal's normal delivery retries.
+Each receiving client applies its own age limit when the request arrives.
+The private count covers deletion requests. Other groups and DMs stay untouched.
+
+Copy the `!cleanup` command from [the template](commands.template.xml) into
+your commands XML. Its `{operation_status}` placeholder contains the result.
+The `!admin disable !cleanup` switch disables both forms and hides the
+`group-cleanup` help section.
+
 ## Scanning group members
 
 In an eligible Signal V2 group, only a current administrator of that group can run `!scan`. With [Gateway configured](../gateway/README.md#admin-help), a direct `!scan` checks all locally known groups the caller administers. The DM cooldown applies. The configured `ADMIN_ACI` does not grant scan access unless that account is also an administrator in the requesting group. The sender's role is checked before reading commands and again before sending or editing.

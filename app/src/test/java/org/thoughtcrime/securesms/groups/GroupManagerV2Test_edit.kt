@@ -149,9 +149,9 @@ class GroupManagerV2Test_edit {
     manager.edit(groupId).use { it.perform() }
   }
 
-  private fun thenSentMutation(then: (GroupMutation) -> Unit) {
+  private fun thenSentMutation(sendToMembers: Boolean = true, then: (GroupMutation) -> Unit) {
     val mutationArg = slot<GroupMutation>()
-    verify { sendGroupUpdateHelper.sendGroupUpdate(masterKey, capture(mutationArg), any(), any()) }
+    verify(exactly = 1) { sendGroupUpdateHelper.sendGroupUpdate(masterKey, capture(mutationArg), any(), sendToMembers) }
     then(mutationArg.captured)
   }
 
@@ -484,6 +484,51 @@ class GroupManagerV2Test_edit {
     }
 
     verify(exactly = 0) { AppDependencies.jobManager.add(ofType<DeleteGroupDataAfterSendJob>()) }
+  }
+
+  @Test
+  fun `bulk admin cleanup removes members and clears ACI and PNI bans without sending a group update to members`() {
+    val banned = ACI.from(UUID.randomUUID())
+    val bannedPni = PNI.from(UUID.randomUUID())
+    given {
+      localState(revision = 5, members = listOf(member(selfAci, role = Member.Role.ADMINISTRATOR), member(otherAci), member(otherAci2)))
+      groupChange(6) {
+        source(selfAci)
+        deleteMember(otherAci)
+        deleteMember(otherAci2)
+      }
+    }
+    val manual = setOf(otherAci.toString(), otherAci2.toString())
+    every { groupTable.update(groupId, any(), any(), null, false, manual, null) } returns Unit
+    editGroup {
+      cleanupMembers(setOf(otherAci, otherAci2), setOf(banned, bannedPni), false)
+    }
+    thenPatched { actions ->
+      assertThat(actions.deleteMembers.map { it.deletedUserId }.toSet()).isEqualTo(setOf(otherAci, otherAci2).map(groupOperations::encryptServiceId).toSet())
+      assertThat(actions.delete_members_banned.map { it.deletedUserId }.toSet()).isEqualTo(setOf(banned, bannedPni).map(groupOperations::encryptServiceId).toSet())
+      assertThat(actions.add_members_banned).isEmpty()
+      assertThat(actions.deleteMembersPendingAdminApproval).isEmpty()
+    }
+    thenSentMutation(sendToMembers = false) { assertThat(it.groupChange!!.deleteMembersDeleteData).isEmpty() }
+    verify(exactly = 0) { sendGroupUpdateHelper.sendGroupUpdate(masterKey, any(), any(), true) }
+    verify(exactly = 1) { groupTable.update(groupId, any(), any(), null, false, manual, null) }
+  }
+
+  @Test
+  fun `targeted admin cleanup sends the member removal to the group`() {
+    given {
+      localState(revision = 5, members = listOf(member(selfAci, role = Member.Role.ADMINISTRATOR), member(otherAci)))
+      groupChange(6) {
+        source(selfAci)
+        deleteMember(otherAci)
+      }
+    }
+    val manual = setOf(otherAci.toString())
+    every { groupTable.update(groupId, any(), any(), null, false, manual, null) } returns Unit
+    editGroup {
+      cleanupMembers(setOf(otherAci), emptySet(), true)
+    }
+    thenSentMutation { assertThat(it.groupChange!!.deleteMembersDeleteData).isEmpty() }
   }
 
   @Test

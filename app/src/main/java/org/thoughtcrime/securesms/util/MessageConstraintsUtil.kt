@@ -118,15 +118,18 @@ object MessageConstraintsUtil {
   }
 
   fun isValidAdminDeleteSend(message: MessageRecord, currentTime: Long, isAdmin: Boolean, isResend: Boolean): Boolean {
-    return isAdmin &&
-      !message.isUpdate &&
+    return isAdmin && isAdminDeleteEligible(message, isResend) && currentTime - message.dateSent < ADMIN_SEND_THRESHOLD
+  }
+
+  /** Checks the message itself. Callers must also check admin rights and the applicable age limit. */
+  internal fun isAdminDeleteEligible(message: MessageRecord, isResend: Boolean): Boolean {
+    return !message.isUpdate &&
       message.isPush &&
       (!message.toRecipient.isGroup || message.toRecipient.isActiveGroup) &&
       (!message.isRemoteDelete || isResend) &&
       !message.hasGiftBadge() &&
       !message.isPaymentNotification &&
-      !message.isPaymentTombstone &&
-      (currentTime - message.dateSent < ADMIN_SEND_THRESHOLD)
+      !message.isPaymentTombstone
   }
 
   private fun isSelf(recipientId: RecipientId): Boolean {
