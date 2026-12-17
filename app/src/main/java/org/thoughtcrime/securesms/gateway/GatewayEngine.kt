@@ -320,10 +320,9 @@ internal class GatewayEngine(private val store: GatewayStore, private val platfo
     }
   }
 
-  private fun notifyReviews(requests: List<GatewayRequest>, messageId: Long) {
-    // Keep the question visible even if the applicant's client missed the initial group message.
-    requests.forEach { platform.send(it, "waiting-for-review", "waiting_for_review", quoteId = it.data.optLong("promptId").takeIf { id -> id > 0 }) }
-    val notifications = platform.notify(requests, messageId)
+  private fun notifyReviews(requests: List<GatewayRequest>, answerId: Long) {
+    requests.forEach { platform.send(it, "waiting-for-review", "waiting_for_review", quoteId = answerId) }
+    val notifications = platform.notify(requests, answerId)
     requests.forEach { request ->
       val notification = notifications[request.id] ?: return@forEach
       store.save(request, request.transition { it.put("notified", true).put("notificationId", notification) })

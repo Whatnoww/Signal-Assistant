@@ -84,12 +84,8 @@ If the question is missing, send **`!question`** in the Gateway room. A room
 admin or the relevant source admin can also use **`!gateway resend @user`**
 with Signal's mention picker. Both commands work while the applicant is
 answering or waiting for review. Each repeat is a new message with the same
-visibility rules. It keeps the original answer and deadlines.
-
-Assistant also repeats the question once if the applicant reads a later
-screening reply for that request and the original question still has no read
-receipt or reaction from them. This requires read receipts. A delivery receipt
-alone never triggers a repeat.
+visibility rules. It keeps the original answer and deadlines. Read receipts
+never trigger a resend.
 
 While an applicant has an open review, Assistant ignores their `!groups`
 requests in that lobby, including aliases and numbered categories. This applies
@@ -519,7 +515,7 @@ eligible admins receive the outcome. If nobody remains, Assistant skips the
 notice. A retry can lose recipients but cannot add new ones. Admin lookups,
 scans and reviewer notifications keep their own access rules.
 
-The waiting-for-review reply quotes the original question. Unanswered
+The waiting-for-review reply quotes the applicant's answer. Unanswered
 reminders repeat the question in their own text. Use `{spamtext}` to place it
 in the `spam_reminder` template. Assistant appends it for older templates.
 

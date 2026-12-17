@@ -99,8 +99,11 @@ object GatewayRuntime {
     val request = store.request(outgoing.first)
     val source = request?.let { config?.groups?.get(it.source) }
     val blockedDirectory = (outgoing.second == "groups" || outgoing.second == "command") && store.isDirectoryReplyBlocked(timestamp)
-    val staleQuestion = (outgoing.second == "spam_resend" || outgoing.second == "spam_auto_resend") &&
-      (request == null || !GatewayQuestions(store, SignalGatewayPlatform(context, store)).maySend(request, outgoing.second == "spam_auto_resend"))
+    val staleQuestion = when (outgoing.second) {
+      "spam_auto_resend" -> true // Discard receipt-triggered repeats queued by earlier versions.
+      "spam_resend" -> request == null || !GatewayQuestions(store, SignalGatewayPlatform(context, store)).maySend(request)
+      else -> false
+    }
     val stopped = blockedDirectory || staleQuestion || outgoing.second == "cancelled-review" || paused(context) || request != null && (source == null || config?.isPaused(source) == true || source.destination != request.room ||
       outgoing.second == "administrator_reminder" && request.phase != GatewayPhase.WAITING_FOR_DECISION ||
       (!request.active || request.data.optBoolean("departed")) && outgoing.second in setOf("spam", "spam_reminder", "administrator_notification", "administrator_reminder", "waiting_for_review", "response_too_short"))
@@ -242,7 +245,6 @@ object GatewayRuntime {
     if (intake) { engine.intake(groupId); return }
     if (requestId != 0L) {
       engine.step(requestId)
-      GatewayQuestions(store, platform).reconcile(requestId)
       return
     }
     if (messageId != 0L) {

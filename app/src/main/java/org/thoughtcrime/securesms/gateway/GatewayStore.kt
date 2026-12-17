@@ -35,13 +35,6 @@ internal data class GatewayRequest(
 
 internal data class GroupReplyDelivery(val privately: Boolean, val responseAt: Long)
 
-internal data class GatewayQuestionMessages(
-  val promptPages: List<Long>,
-  val followUps: Map<Long, Long>,
-  val manuallyRepeated: Boolean,
-  val automaticPages: Int
-)
-
 /** Own physical database and migrations; never joins or changes Signal's database schema. */
 internal class GatewayDatabase(application: Application) : SQLiteOpenHelper(
   application, NAME, DatabaseSecretProvider.getOrCreateDatabaseSecret(application).asHex(), null, 4, 0,
@@ -324,24 +317,11 @@ internal class GatewayStore(private val db: SupportSQLiteDatabase) {
     buildList { while (cursor.moveToNext()) add(Triple(cursor.getString(0), cursor.getLong(1), cursor.getLong(2))) }
   }
 
-  /** Only replies to this applicant, never an administrator notification or another review in the room. */
-  fun questionMessages(request: GatewayRequest): GatewayQuestionMessages {
-    val pages = mutableListOf<Long>()
-    val followUps = mutableMapOf<Long, Long>()
-    var manual = false
-    var automatic = 0
-    db.query("SELECT kind,sent_at,message_id FROM outgoing WHERE request_id=? AND message_id>0 ORDER BY sent_at", arrayOf(request.id)).use { cursor ->
-      while (cursor.moveToNext()) {
-        when (cursor.getString(0)) {
-          "spam" -> pages += cursor.getLong(2)
-          "waiting_for_review", "response_too_short", "spam_reminder" -> followUps[cursor.getLong(1)] = cursor.getLong(2)
-          "spam_resend" -> manual = true
-          "spam_auto_resend" -> automatic++
-        }
-      }
-    }
-    return GatewayQuestionMessages(pages.ifEmpty { listOf(request.data.getLong("promptId")) }, followUps, manual, automatic)
-  }
+  fun questionPages(request: GatewayRequest): List<Long> = db.query(
+    "SELECT message_id FROM outgoing WHERE request_id=? AND kind='spam' AND message_id>0 ORDER BY sent_at", arrayOf(request.id)
+  ).use { cursor ->
+    buildList { while (cursor.moveToNext()) add(cursor.getLong(0)) }
+  }.ifEmpty { listOf(request.data.getLong("promptId")) }
 
   fun compactFinished(request: GatewayRequest) = transaction {
     if (request.active || request(request.id)?.active != false) return@transaction

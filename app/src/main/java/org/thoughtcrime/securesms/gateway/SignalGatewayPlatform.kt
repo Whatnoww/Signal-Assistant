@@ -213,7 +213,8 @@ internal class SignalGatewayPlatform(private val context: Context, private val s
   }
 
   /** Use a new outgoing event, preserving the original wording, inline mentions and formatting. */
-  fun resendQuestion(request: GatewayRequest, ids: List<Long>, commandId: Long?) {
+  fun resendQuestion(request: GatewayRequest, commandId: Long) {
+    val ids = store.questionPages(request)
     val room = Recipient.externalGroupExact(GroupId.parseOrThrow(request.room))
     val pages = ids.mapNotNull { id ->
       val original = SignalDatabase.messages.getOutgoingMessageOrNull(id) ?: return@mapNotNull null
@@ -224,17 +225,16 @@ internal class SignalGatewayPlatform(private val context: Context, private val s
       }
       CommandReply(original.body, styles, emptyList(), original.mentions)
     }
-    val key = outgoingKey(request, if (commandId == null) "question-auto" else "question:$commandId")
-    val kind = if (commandId == null) "spam_auto_resend" else "spam_resend"
+    val key = outgoingKey(request, "question:$commandId")
     if (pages.size != ids.size) {
       // Disappearing messages can expire before an applicant asks for the question.
       val config = configuration(false) ?: return
       val source = config.groups[request.source] ?: return
       val reply = template("spam", mapOf("applicant" to mention(request.aci), "source_name" to GatewayText(source.name),
         "spamtext" to GatewayText(source.spamText ?: config.defaults.spamText)))
-      sendOnce(key, request.id, kind, room, reply)
+      sendOnce(key, request.id, "spam_resend", room, reply)
     } else {
-      sendPagesOnce(key, request.id, kind, room, pages)
+      sendPagesOnce(key, request.id, "spam_resend", room, pages)
     }
   }
 

@@ -5,7 +5,6 @@ import org.signal.core.models.recipients.RecipientId
 import org.signal.core.util.Stopwatch
 import org.thoughtcrime.securesms.database.SignalDatabase
 import org.thoughtcrime.securesms.dependencies.AppDependencies
-import org.thoughtcrime.securesms.gateway.GatewayQuestions
 import org.thoughtcrime.securesms.keyvalue.SignalStore
 import org.thoughtcrime.securesms.messages.MessageContentProcessor.Companion.log
 import org.thoughtcrime.securesms.messages.MessageContentProcessor.Companion.warn
@@ -85,7 +84,6 @@ object ReceiptMessageProcessor {
     SignalTrace.beginSection("ReceiptMessageProcessor#incrementReadReceiptCounts")
     val missingTargetTimestamps: Set<Long> = SignalDatabase.messages.incrementReadReceiptCounts(readReceipt.timestamp, senderRecipientId, envelope.clientTimestamp!!, batchCache.readReceiptLookupCache)
     SignalTrace.endSection()
-    GatewayQuestions.readJobs(senderRecipientId, readReceipt.timestamp).forEach(batchCache::addJob)
 
     if (missingTargetTimestamps.isNotEmpty()) {
       val selfId = Recipient.self().id

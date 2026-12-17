@@ -273,8 +273,9 @@ it added to a separate lobby.
 
 The unanswered reminder repeats the screening question. Put `{spamtext}` in
 `spam_reminder` to choose where it appears. Older templates get the question
-at the end. The waiting-for-review reply quotes the original prompt. If Signal skips the applicant during
-the send, an admin's copy alone cannot start the screening timer.
+at the end. The waiting-for-review reply quotes the applicant's answer.
+If Signal skips the applicant during the initial question send, an admin's
+copy alone cannot start the screening timer.
 
 An applicant can use `!question` in the room to repeat their open questions.
 Copy the `!question` command from the template into existing XML to enable it.
@@ -282,15 +283,10 @@ Room admins can use `!gateway resend @user` with a native Signal mention.
 Source admins in the room can repeat questions for their own sources. This
 uses the `!gateway` switch and leaves decision permissions unchanged.
 
-With read receipts enabled, Assistant checks whether the applicant read a later
-reply for the same request (`waiting_for_review`, `response_too_short` or
-`spam_reminder`). If the original question still appears unread and the applicant
-hasn't reacted to it, Assistant automatically repeats it once. A manual repeat
-also suppresses the automatic one. Other members' receipts never count.
-
-Repeats use fresh timestamps and the room's current isolation settings.
-They preserve the original question when available. If disappearing messages
-have removed it, a manual repeat uses the current configured question.
+Read receipts never trigger a resend. Both commands use fresh timestamps and
+the room's current isolation settings. They preserve the original question
+when available. If disappearing messages have removed it, Assistant uses the
+currently configured question.
 Repeats leave both the answer and the original deadlines in place. They stop
 when the review is paused, resolved or expired, or the applicant leaves.
 
