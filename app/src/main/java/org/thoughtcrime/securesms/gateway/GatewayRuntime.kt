@@ -3,6 +3,7 @@ package org.thoughtcrime.securesms.gateway
 
 import android.app.Application
 import android.content.Context
+import org.signal.core.util.Linkifier
 import org.signal.core.util.logging.Log
 import org.thoughtcrime.securesms.database.SignalDatabase
 import org.thoughtcrime.securesms.database.withAttachments
@@ -264,18 +265,17 @@ object GatewayRuntime {
       val mms = message as? org.thoughtcrime.securesms.database.model.MmsMessageRecord
       // Link-preview thumbnails are stored separately from the message's slide deck.
       val media = mms?.linkPreviews?.isNotEmpty() == true || mms?.slideDeck?.slides?.any { !org.thoughtcrime.securesms.util.MediaUtil.isLongTextType(it.contentType) } == true
-      if (!media || config.groups[room]?.deleteMedia != true) {
-        org.thoughtcrime.securesms.jobs.GatewayIsolationDeleteJob.create(context, message.id)?.let(AppDependencies.jobManager::add)
-      }
-      if (media) {
-        if (config.groups[room]?.deleteMedia == true && platform.activeGroup(room, true)?.botAdmin == true && MessageConstraintsUtil.isValidAdminDeleteSend(listOf(message), platform.now(), true)) {
+      val textMessage = !media && !message.isUpdate && !message.isPaymentNotification && !message.isPaymentTombstone &&
+        !message.hasSharedContact() && !message.hasPoll() && !message.hasSticker() && !message.hasGiftBadge() && message.body.isNotBlank()
+      // Use Signal's link detection on the applicant's own text, excluding quoted content.
+      if (config.groups[room]?.deleteMedia == true && (media || (textMessage && Linkifier.findLinks(message.body).isNotEmpty()))) {
+        if (platform.activeGroup(room, true)?.botAdmin == true && MessageConstraintsUtil.isValidAdminDeleteSend(listOf(message), platform.now(), true)) {
           AdminDeleteSendJob.create(message.id, emptyList())?.let { store.trackMediaDelete(message.id); AppDependencies.jobManager.add(it) }
         }
-      } else if (!message.isEditMessage && message.body.isNotBlank() && message.body.trimStart().first() !in "!#" && mms?.hasSharedContact() != true && mms?.hasPoll() != true &&
-        mms?.hasSticker() != true && mms?.hasGiftBadge() != true && !message.isPaymentNotification && !message.isPaymentTombstone &&
-        !message.isUpdate) {
-        // A reply may quote any message. Only the applicant's own body counts;
-        // quoted text/attachments are separate from the body and media checked above.
+        return
+      }
+      org.thoughtcrime.securesms.jobs.GatewayIsolationDeleteJob.create(context, message.id)?.let(AppDependencies.jobManager::add)
+      if (textMessage && !message.isEditMessage && message.body.trimStart().first() !in "!#") {
         // Compare local receive/send clocks, never applicant or server clock skew.
         engine.answer(room, aci, message.id, message.dateReceived, message.body)
       }

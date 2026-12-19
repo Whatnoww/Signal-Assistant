@@ -114,7 +114,8 @@ configuration and verification notes are in [README.md](README.md).
 - Display known memberships only within the agreed configured public/source group
   set; never imply knowledge of all Signal groups a person belongs to.
 - Reviewing administrators join Gateway themselves; do not automatically add them.
-- Use ACI and native mention metadata for applicant identity and decision commands.
+- Identify applicants by ACI. For decisions, use a native mention or verify
+  the author of the message an admin replied to in the same room.
 - Count new nonempty text from the applicant, including replies that quote the
   prompt or any other message. Count only the applicant's own text, never the
   quoted content. Exclude commands, media and captions, and edits. Administrator
@@ -124,10 +125,11 @@ configuration and verification notes are in [README.md](README.md).
 - The Gateway room's own media setting is authoritative for that room. Enqueue
   best-effort administrator deletion immediately, subject to Signal permissions and
   deletion limits. Failed deletion does not automatically remove the applicant.
-- Native link-preview messages count as media, with or without a thumbnail. Delete
-  the entire preview message when the room policy is enabled for an active
-  applicant; never count it as a screening answer. Plain URLs without previews
-  remain normal text.
+- Native link-preview messages count as media, with or without a thumbnail.
+  They never count as screening answers. When room media deletion is enabled,
+  delete active applicants' entire messages containing links, even without
+  previews, and exclude those messages from screening answers. With deletion
+  disabled, plain URLs without previews count as ordinary text.
 - Expose `!gateway deletemedia enable/disable` to current Gateway-room
   administrators before source processing is enabled. Show its state and scoped
   controls in Gateway status. Configuration writes keep two-space structural XML

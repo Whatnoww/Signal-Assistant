@@ -39,7 +39,7 @@ internal object BlocklistCommands {
 
     val mentions = SignalDatabase.mentions.getMentionsForMessage(message.id)
     val command = try {
-      GatewayCommand.parse(message.body, mentions) as? GatewayCommand.BlocklistAdd
+      GatewayCommand.parse(message, mentions) as? GatewayCommand.BlocklistAdd
     } catch (_: IllegalArgumentException) {
       null
     }
@@ -48,10 +48,10 @@ internal object BlocklistCommands {
       if (!origin.active || actor !in origin.members) return
       val group = if (source == destination) origin else platform.groupOrNull(destination, true) ?: return
       if (!group.active || actor !in group.admins) return
-      if (command == null) return reply("Use !blocklist add @user or !blocklist add admin @user with one Signal mention.")
-      val target = Recipient.resolved(command.target.recipientId)
+      if (command == null) return reply("Reply to a member’s message with !blocklist add or use !blocklist add @user or !blocklist add admin @user with one Signal mention.")
+      val target = Recipient.resolved(command.target)
       val aci = target.aci.orElse(null)?.toString()
-      if (target.isSelf || aci == null || aci !in origin.members) return reply("Mention a current member of the group.")
+      if (target.isSelf || aci == null || aci !in origin.members) return reply("Choose a current member of the group.")
       if (aci in group.admins) return reply("That person is already a blocklist group admin.")
       if (aci in group.members && !command.admin) return reply("That person is already a member.")
       if (aci in group.invites) return reply(if (command.admin) "Cancel the pending ordinary invitation before adding them as an admin." else "That person is already invited.")
@@ -66,7 +66,7 @@ internal object BlocklistCommands {
 
       BlocklistGroupActions.apply(context, GroupId.parseOrThrow(destination).requireV2(), target, action, command.admin) {
         // Runs under Signal's group lock, including after a conflict or credential refresh.
-        if (!stillRequested(context, message, mentions)) throw GatewayRoleChangedException()
+        if (!stillRequested(context, message, mentions, command)) throw GatewayRoleChangedException()
         val chatState = platform.groupOrNull(source, false) ?: throw GatewayRoleChangedException()
         if (!chatState.active || actor !in chatState.members || aci !in chatState.members) throw GatewayRoleChangedException()
         val current = platform.groupOrNull(destination, false) ?: throw GatewayRoleChangedException()
@@ -94,10 +94,16 @@ internal object BlocklistCommands {
     }
   }
 
-  private fun stillRequested(context: Context, message: MessageRecord, mentions: List<Mention>): Boolean {
+  private fun stillRequested(context: Context, message: MessageRecord, mentions: List<Mention>, command: GatewayCommand.BlocklistAdd): Boolean {
     if (!SignalStore.account.isPrimaryDevice || GatewayRuntime.paused(context)) return false
     val latest = SignalDatabase.messages.getMessageRecordOrNull(message.id) ?: return false
-    if (latest.isRemoteDelete || latest.body != message.body || SignalDatabase.mentions.getMentionsForMessage(message.id) != mentions) return false
+    if (latest.isRemoteDelete || latest.body != message.body || latest.threadId != message.threadId || latest.fromRecipient.id != message.fromRecipient.id ||
+      SignalDatabase.mentions.getMentionsForMessage(message.id) != mentions) return false
+    try {
+      if (GatewayCommand.parse(latest, mentions) != command) return false
+    } catch (_: IllegalArgumentException) {
+      return false
+    }
     val sender = Recipient.resolved(message.fromRecipient.id)
     if (sender.isBlocked || sender.isHidden || sender.isSelf) return false
     return GitHubAutoReply.configurationDocument(context)?.render(TRIGGER) { CommandLinkState() } != null

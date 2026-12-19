@@ -34,15 +34,22 @@ internal object CleanupCommands {
     val local = GroupScanCommand.authorizedGroup(chat, sender) ?: return
     val groupId = local.id.requireV2()
     val mentions = SignalDatabase.mentions.getMentionsForMessage(message.id)
-    val command = try {
-      GatewayCommand.parse(message.body, mentions) as? GatewayCommand.Cleanup
+    fun parse(record: MessageRecord) = try {
+      GatewayCommand.parse(record, mentions) as? GatewayCommand.Cleanup
     } catch (_: IllegalArgumentException) {
       null
     }
+    val command = parse(message)
+    val isReply = message is MmsMessageRecord && message.quote != null
 
     fun reply(status: String) {
       val response = gatewayReply(template, mapOf("operation_status" to GatewayText(status)))
       platform.sendOnce("cleanup:${message.id}", 0, "cleanup", sender, response, invocation = message.id)
+    }
+
+    fun deleteHistory(author: RecipientId, status: String) {
+      val count = deleteMessages(message.threadId, author)
+      reply("$status Requested admin deletion of ${quantity(count, "eligible message")}.")
     }
 
     fun authorizedGroup(): GroupRecord? {
@@ -51,7 +58,8 @@ internal object CleanupCommands {
       if (actor.isSelf || actor.isBlocked || actor.isHidden) return null
       val latest = SignalDatabase.messages.getMessageRecordOrNull(message.id) ?: return null
       if (!isOriginalCommand(latest) || latest.body != message.body || latest.threadId != message.threadId ||
-        latest.fromRecipient.id != actor.id || SignalDatabase.mentions.getMentionsForMessage(message.id) != mentions) return null
+        latest.fromRecipient.id != actor.id || SignalDatabase.mentions.getMentionsForMessage(message.id) != mentions ||
+        parse(latest) != command) return null
       val config = platform.configuration(false) ?: return null
       if (config.paused || config.groups[groupId.toString()]?.throttle == true) return null
       if (GitHubAutoReply.configurationDocument(context)?.render(TRIGGER) { CommandLinkState() } == null) return null
@@ -61,10 +69,12 @@ internal object CleanupCommands {
     try {
       GroupManager.forceSanityUpdateFromServer(context, local.requireV2GroupProperties().groupMasterKey, platform.now())
       val group = authorizedGroup() ?: return
-      if (command == null) return reply("Use !cleanup or !cleanup @user with one Signal mention.")
+      if (command == null || (isReply && command.target == null)) {
+        return reply("Reply to the person's message with !cleanup or use !cleanup @user with one Signal mention. Send !cleanup on its own for group cleanup.")
+      }
       if (!group.isAdmin(Recipient.self())) return reply("Signal Assistant needs admin rights in this group.")
 
-      val target = command.target?.let { Recipient.resolved(it.recipientId) }
+      val target = command.target?.let { Recipient.resolved(it) }
       val members: Set<ACI>
       val bans: Set<ServiceId>
       if (target == null) {
@@ -72,8 +82,12 @@ internal object CleanupCommands {
         bans = group.requireV2GroupProperties().bannedMembers
         if (members.isEmpty() && bans.isEmpty()) return reply("No unregistered members or group bans to clear.")
       } else {
-        if (target.isSelf || target.id == sender.id || !target.aci.isPresent || !group.memberLevel(target).isInGroup) {
-          return reply("Mention another current member of this group.")
+        if (target.isSelf || target.id == sender.id || !target.aci.isPresent) {
+          return reply("Choose another person in this group.")
+        }
+        if (!group.memberLevel(target).isInGroup) {
+          if (!isReply) return reply("Mention another current member of this group.")
+          return deleteHistory(target.id, "The author is no longer in this group.")
         }
         members = setOf(target.requireAci())
         bans = emptySet()
@@ -100,8 +114,7 @@ internal object CleanupCommands {
       if (target == null) {
         reply("Removed ${quantity(members.size, "unregistered member")}. Cleared ${quantity(bans.size, "group ban")}.")
       } else if (updated.isAdmin(Recipient.self())) {
-        val count = deleteMessages(message.threadId, target.id)
-        reply("Removed the member. Requested admin deletion of ${quantity(count, "eligible message")}.")
+        deleteHistory(target.id, "Removed the member.")
       } else {
         reply("Removed the member. Signal Assistant lost admin rights before it could delete messages.")
       }

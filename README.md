@@ -38,15 +38,16 @@ can be selected as a Gateway destination.
 
 Give Assistant admin rights in the blocklist group. A current admin of that
 group can use either command in any shared Signal V2 group, including an
-unlisted group. Select the person with Signal's mention picker. Assistant
-confirms the result by DM.
+unlisted group. Select a current member with Signal's mention picker. To add
+an ordinary member, you can also reply to their message with `!blocklist add`.
+Assistant confirms the result by DM.
 
 | Command | Result in the configured blocklist group |
 | --- | --- |
 | `!blocklist add admin @user` | Adds the person as an admin without reporting them. Promotes an existing member without changing past blocklist entries. |
 | `!blocklist add @user` | Adds an ordinary member. The spam report runs when they become a full member, including after accepting an invitation. Existing admins keep their role. |
 
-When GitHub confirms a **new** entry from `!blocklist add @user`, Assistant
+When GitHub confirms a **new** entry for an ordinary member added by command, Assistant
 posts `!!! User @user has been added to the blocklist!!!` in each active
 Signal V2 group it shares with that person where it can post, except the
 blocklist group. The message uses a Signal mention. Only the other members
@@ -144,11 +145,12 @@ Applicants will be added to the Gateway room and asked your question. After
 they submit a qualifying answer, they receive a waiting message. The reviewers
 in that room receive the completion notice, known memberships and `!approve` /
 `!deny` commands. These notices remain private to those reviewers even when
-`mentionadmins` is disabled. Select the applicant with a native Signal mention and
-include the displayed request number when needed. Admins receive one private reminder
-12 hours after a qualifying answer; without approval, the request is automatically
-denied after 72 hours. Change these periods with the commands above in the source
-group, or use `default` to inherit the universal settings.
+`mentionadmins` is disabled. Mention the applicant or reply to their message
+with `!approve` or `!deny`. Include the displayed number if they have multiple
+open requests. Admins receive one private reminder 12 hours after a qualifying
+answer. Without approval, the request is automatically denied after 72 hours.
+Change these periods with the commands above in the source group, or use
+`default` to inherit the universal settings.
 
 Gateway automatically adds or invites applicants for screening even if a previous
 removal put them on the room's internal ban list. The native addition clears that
@@ -239,7 +241,7 @@ the template's explicit values are not automatically supplied to existing groups
 | `spamtext` | Inherit universal question when omitted | Source-specific question. The bot prepends a native applicant mention. |
 | `minresponsechars` | Inherit universal value | Minimum non-whitespace Unicode characters in an answer, 0–4096. Zero disables the length check. |
 | `isolateusers` | Off (`0`) | Send screening replies to the applicant and admins in the lobby. Delete active applicants’ messages from other non-admin members after delivery. |
-| `deletemedia` | Off (`0`) | Delete active applicants' media in **this group's role as a lobby**. The destination room's value governs a shared lobby. |
+| `deletemedia` | Off (`0`) | Delete active applicants' media and messages containing links, even without previews. The destination room's value governs a shared lobby. |
 | `mentionadmins` | Off when omitted. Source template sets `1`. | Mention eligible reviewers in screening notifications and review reminders. |
 | `throttle` | Off (`0`) | Owner-controlled silent pause of all Gateway functionality for this group. This also pauses sources using a throttled lobby. |
 | `reminderhours` | Inherit universal value | Per-source unanswered-screening reminder period. |
@@ -323,28 +325,34 @@ acknowledgement.
 | Lobby command | Who may use it / effect |
 | --- | --- |
 | `!gateway isolateusers enable` / `!gateway isolateusers disable` | Current **lobby** administrators, in the lobby. Controls directed Assistant replies and deletion of applicants’ messages for all sources using the room. |
-| `!gateway deletemedia enable` / `!gateway deletemedia disable` | Current **lobby** administrators, in the lobby. Applies to active applicants from all sources using that room. Source administration alone does not grant this room permission. |
+| `!gateway deletemedia enable` / `!gateway deletemedia disable` | Current **lobby** administrators can turn deletion of media and links on or off for active applicants from all sources using that room. Source administration alone does not grant this room permission. |
 | `!gateway resend @user` | Repeat an applicant's open questions in this lobby. Room admins can repeat all of them. Source admins can repeat questions for their own groups. |
 | `!approve @user` / `!approve @user <number>` | Approve the selected request, even before an answer. Available to source admins and, in mode 2, room admins. |
 | `!deny @user` / `!deny @user <number>` | Deny the selected request without banning the applicant. The same review mode applies as for approval. |
 | `!gateway admit <review-id>` | Retry screening from an old room-ban notice. Requires admin rights in both groups. Normal screening resumes automatically. |
 
-Select the applicant with Signal's mention picker. For approval and denial,
-omit the number only when that applicant has one unresolved request in
-this lobby. Use the displayed mapping otherwise. Numbers start at 1 separately
-for each applicant/lobby session, stay stable while reviews remain active, and
-reset for the next session. Assistant checks the mode of the selected source.
+For approval and denial, use Signal's mention picker or reply directly to the
+applicant's message. For example, reply with `!deny 2` to deny their second
+request. Omit the number only when the applicant has one unresolved request
+in this lobby. Numbers start at 1 for each applicant in each lobby, stay
+stable while reviews remain active, and reset for the next session.
+Assistant checks the mode of the selected source.
 
 | Related command | Availability / effect |
 | --- | --- |
 | `!groupid` | Current group administrator, in a group; sends that Group V2 ID by DM. |
-| `!cleanup` | An admin can remove unregistered members and clear this group's internal bans in one server update. Assistant sends no group update to members. The shared ACI-Blocklist stays unchanged. |
-| `!cleanup @user` | Use Signal's mention picker to remove one member and request deletion of their eligible messages from the [last 48 hours](docs/commands/README.md#group-cleanup) in this group. The group's ban list stays unchanged. |
+| `!cleanup` sent on its own | An admin can remove unregistered members and clear this group's internal bans in one server update. Assistant sends no group update to members. The shared ACI-Blocklist stays unchanged. |
+| `!cleanup @user` or `!cleanup` as a reply | Remove one member and request deletion of their eligible messages from the [last 48 hours](docs/commands/README.md#group-cleanup) in this group. If they already left or were removed, reply to their message to request deletion alone. The group's ban list stays unchanged. |
 | `!aci @user` | A group admin selects one current member with Signal’s mention picker. Only that group’s admins receive the username and ACI in the group chat. If the username is unavailable, Assistant uses the profile name or a native mention. |
 | `!scan` in a group | Current group administrator; cached ACI-Blocklist results followed by one forced refresh and edits if changed. Results go only to current eligible group administrators within the original recipient audience. |
 | `!scan` in DM | Scans locally known groups the caller currently administers, grouped by name. Noncontacts can use it. One shared blocklist refresh covers the invocation; the per-ACI cooldown is reported privately. |
 | Share a contact in DM | Assistant checks the card's Signal account ID (ACI) against the ACI-Blocklist and replies privately. No command, contact approval or admin role is required. |
 | `!help`, `!list`, `!command`, `!commands` | Public help first in groups, followed by restricted administrator/owner edits. DM help shows applicable caller controls. |
+
+If Signal shows someone as `@Unknown`, use **Reply** on a message they sent
+in the same group. Send only `!cleanup`, `!blocklist add`, `!approve [number]`
+or `!deny [number]` without a mention. Assistant must have the original message
+to verify its author. The usual admin permissions apply.
 
 Group help lists review commands for eligible admins even between requests.
 Long help continues in additional messages with the same restricted audience.
@@ -500,13 +508,14 @@ A voluntary leave, or an unknown/unattributed departure, fails screening and
 triggers source denial when permitted; adminless sources require human action.
 A proven new join-request generation can start a new review.
 
-With lobby media deletion on, active applicants' attachments, voice messages,
-files and native link-preview messages are deleted where Signal permits it.
-This includes previews without thumbnails. Media/captions, previews, reactions,
-edits, commands, empty messages and quoted-only content do not pass screening.
-A plain URL without native preview metadata remains text. Deletion is subject
-to current Signal permissions and its deletion window; it is best effort.
-Signal's long-text transport attachment is treated as text rather than media.
+With lobby media deletion on, Assistant requests deletion of active applicants'
+attachments, voice messages, files and messages containing links. A link in
+the applicant's own text disqualifies the whole message as a screening answer
+even without a preview. With deletion off, plain URLs count as ordinary text.
+Native link previews, with or without a thumbnail, never count as answers.
+Media, captions, reactions, edits, commands, empty messages and quoted-only
+content also do not pass screening. Signal's long-text transport attachment
+counts as text. Deletion depends on Signal's permissions and time limit.
 
 With `isolateusers` enabled, Assistant sends each screening reply to the
 applicant, lobby admins and admins of that request's source group who are
@@ -523,8 +532,8 @@ For messages **from applicants**, Assistant sends an admin delete for
 each active applicant's message only to other non-admin members. The author,
 Assistant (including linked devices), room admins and source admins retain their
 copies. The queued recipient list cannot grow, and current admin roles and policy
-are checked again before each attempt. Existing `deletemedia` takes precedence
-for attachments and previews: those are still deleted for everyone.
+are checked again before each attempt. When `deletemedia` is enabled, Assistant
+requests deletion of media and messages containing links for everyone.
 
 This is moderation after delivery, not a private conversation: other members may
 see the original or notification before deletion, retain screenshots, or use a

@@ -47,6 +47,7 @@ internal object GatewayController {
     val sender = Recipient.resolved(message.fromRecipient.id)
     val recipient = SignalDatabase.threads.getRecipientForThreadId(message.threadId) ?: return true
     if (sender.isBlocked || sender.isSelf || sender.isHidden || recipient.isBlocked || recipient.isHidden) return true
+    if (message is MmsMessageRecord && message.quote != null && (!recipient.isPushV2Group || !GatewayCommand.replyCandidate(body))) return true
     val config = GatewayRuntime.configuration(context) ?: GatewayRuntime.configuration(context, true) ?: return GatewayCommand.candidate(body)
     if (config.paused) return true
     val trigger = body.substringBefore(' ')
@@ -120,7 +121,7 @@ internal object GatewayController {
     }
     val groupId = recipient.groupId.orElse(null)?.takeIf { it.isV2 }?.toString()
     if (body != "!groupid" && !body.startsWith("!admin gateway ") && config.groups[groupId]?.throttle == true) return true
-    val command = try { GatewayCommand.parse(body, SignalDatabase.mentions.getMentionsForMessage(messageId)) } catch (e: IllegalArgumentException) {
+    val command = try { GatewayCommand.parse(message, SignalDatabase.mentions.getMentionsForMessage(messageId)) } catch (e: IllegalArgumentException) {
       // Only an administrator/owner receives details of a malformed control request.
       if (groupId != null && aci in platform.group(groupId, false).admins || AdminCommands.isAuthorized(BuildConfig.ADMIN_ACI, aci)) {
         dm(platform, sender, messageId, "error", "Invalid Gateway command.")
@@ -162,7 +163,7 @@ internal object GatewayController {
       return true
     }
     if (command is GatewayCommand.Decide) {
-      val applicant = Recipient.resolved(command.target.recipientId).aci.orElse(null)?.toString() ?: return true
+      val applicant = Recipient.resolved(command.target).aci.orElse(null)?.toString() ?: return true
       val selected = store.requests().filter { it.room == groupId && it.aci == applicant && it.active }
         .let { rows -> if (command.number == null) rows.singleOrNull() else rows.firstOrNull { it.number == command.number } }
       if (selected != null && config.groups[selected.source]?.let(config::isPaused) == true) return true

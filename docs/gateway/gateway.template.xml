@@ -71,8 +71,9 @@
         <text>!aci @user - show a member’s username and ACI only to this group’s admins.</text>
       </section>
       <section scope="group-cleanup">
-        <text>!cleanup - remove unregistered members and clear this group’s Signal bans without sending a group update to members.<br/></text>
-        <text>!cleanup @user - remove the mentioned member and request deletion of their eligible messages from the last 48 hours in this group.</text>
+        <text>!cleanup - send on its own to remove unregistered members and clear this group’s Signal bans silently.<br/></text>
+        <text>!cleanup @user - remove one member and request deletion of their eligible messages from the last 48 hours.<br/></text>
+        <text>Reply to their message with !cleanup for the same action. If they’ve left or been removed, Assistant only requests deletion.</text>
       </section>
       <section scope="source-admin">
         <text><b>Gateway source controls - in the source group</b><br/></text>
@@ -94,25 +95,25 @@
         <text><b>Gateway room controls - in the room</b><br/></text>
         <text>!gateway help - get status and commands by DM.<br/></text>
         <text>!gateway resend @user - repeat an applicant’s question using a Signal mention.<br/></text>
-        <text>!gateway deletemedia enable / disable - remove applicant media.<br/></text>
+        <text>!gateway deletemedia enable / disable - delete active applicants’ media and messages containing links, even without previews.<br/></text>
         <text>!gateway isolateusers enable / disable - show screening replies to the applicant and admins in the room. Delete applicant messages for other non-admins after delivery.<br/></text>
         <text>!gateway admit &lt;review-id&gt; - retry screening from an old ban notice. Requires admin in both groups.</text>
       </section>
       <section scope="review-admin">
         <text><b>Review in the room</b><br/></text>
-        <text>Source admins and mode 2 room admins can decide. Use a Signal mention and add the number for multiple requests.</text>
+        <text>Source admins and mode 2 room admins can decide. Include the number for multiple requests.</text>
       </section>
       <section scope="review-approve">
-        <text>!approve @user [number] - accept now, even before an answer.</text>
+        <text>!approve @user [number] - accept now, even before an answer. Or reply to the applicant with !approve [number].</text>
       </section>
       <section scope="review-deny">
-        <text>!deny @user [number] - reject without banning.</text>
+        <text>!deny @user [number] - reject without banning. Or reply to the applicant with !deny [number].</text>
       </section>
       <section scope="blocklist-admin">
         <text><b>Blocklist group admins - use in any group</b><br/></text>
         <text>!blocklist add admin @user - add an admin without a spam report.<br/></text>
         <text>!blocklist add @user - add a member and report them when they join.<br/></text>
-        <text>Select one person using a Signal mention.</text>
+        <text>For an ordinary member, you can also reply to their message with !blocklist add. Adding an admin requires a Signal mention.</text>
       </section>
       <section scope="dm-group-admin">
         <text>!scan - check all known groups you administer against the ACI-Blocklist. The DM cooldown applies.</text>

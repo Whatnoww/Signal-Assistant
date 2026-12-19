@@ -30,7 +30,7 @@ Send `!groups` to request the directory. All senders in a group share two public
 
 Set `<groupreplycooldownminutes>5</groupreplycooldownminutes>` under `<commands><gateway><defaults>` to change the window for every group. The default is five minutes. Use whole minutes from 1 to 1440, or `0` to keep all replies public. Private replies do not extend the window. Each group has its own counter.
 
-With the category browser configured below, `!groups 1`, `!groups 2`, and so on show individual categories. For 1:1 chats, the recipient must be a registered phone contact or an accepted Signal-only contact (profile sharing enabled), and Signal must consider the message request accepted. Having a group in common or a previous outgoing message alone does not qualify someone as a contact. Hidden/removed contacts, blocked chats, unaccepted groups, inactive groups and announcement groups where self cannot post are skipped. Eligibility is checked before downloading commands and again immediately before sending. The existing automatic group-leaving behavior is unchanged. Case, extra words, leading/trailing spaces and newlines do not match. Attachments, quotes, stories, reactions, edits, duplicates and messages from self do not trigger replies. A missing commands token or URL disables this feature. The XML is fetched on demand with ETags; a validated atomic disk cache provides a fallback when GitHub is unavailable. The message uses the chat's disappearing-message timer and Signal's ordinary sending pipeline, including long-text attachments when necessary.
+With the category browser configured below, `!groups 1`, `!groups 2`, and so on show individual categories. For 1:1 chats, the recipient must be a registered phone contact or an accepted Signal-only contact (profile sharing enabled), and Signal must consider the message request accepted. Having a group in common or a previous outgoing message alone does not qualify someone as a contact. Hidden/removed contacts, blocked chats, unaccepted groups, inactive groups and announcement groups where self cannot post are skipped. Eligibility is checked before downloading commands and again immediately before sending. The existing automatic group-leaving behavior is unchanged. Case, extra words, leading/trailing spaces and newlines do not match. Attachments, quotes, stories, reactions, edits, duplicates and messages from self do not trigger directory replies. A missing commands token or URL disables this feature. The XML is fetched on demand with ETags; a validated atomic disk cache provides a fallback when GitHub is unavailable. The message uses the chat's disappearing-message timer and Signal's ordinary sending pipeline, including long-text attachments when necessary.
 
 ## Checking a shared contact
 
@@ -61,19 +61,38 @@ The limit is independent of `!scan`. The emergency pause
 The [Gateway template](../gateway/gateway.template.xml) includes optional
 response wording and a public help line for the feature.
 
+## Selecting someone by reply
+
+If Signal shows `@Unknown` or you can't select a mention, use **Reply** on a
+message the person sent in the same V2 group. Send one of the following
+commands as plain text, without a mention or attachment.
+
+| Reply | Action |
+| --- | --- |
+| `!cleanup` | [Remove the author and request deletion of eligible messages](#group-cleanup), or just request deletion if the author has already left or been removed. |
+| `!blocklist add` | [Add the author to the blocklist group](#blocklist-group-membership) as an ordinary member. |
+| `!approve` or `!deny` | [Decide the author's Gateway request](../gateway/README.md#review-modes). Include the displayed number if there are several, for example `!approve 2`. |
+
+Assistant verifies the original message in its local group history and uses
+the author's Signal account ID. If Alex quotes Sam and you reply to Alex,
+the command targets Alex. A missing or invalid original cannot trigger
+group-wide cleanup. All existing admin permissions and command switches apply.
+
 ## Blocklist group membership
 
 Set [`ACI_BLOCKLIST_REPORT_GROUP`](../../README.md#aci-reporting-groups) and include
 the `!blocklist` trigger from the template. Its `{operation_status}` placeholder
 shows the result privately. Current admins of that group can use
 `!blocklist add admin @user` to add an admin without a spam report or
-`!blocklist add @user` to add and report an ordinary member. Both require one
-native Signal mention in a shared group. The `!admin disable !blocklist` switch
-disables both commands. Automatic reports for ordinary joins continue.
+`!blocklist add @user` to add and report an ordinary member. Select a current
+member of the shared group with a native Signal mention. For an ordinary
+member, you can also reply to their message with `!blocklist add`.
+The `!admin disable !blocklist` switch disables both commands. Automatic
+reports for ordinary joins continue.
 
-After GitHub confirms a new entry from `!blocklist add @user`, Assistant
+When GitHub confirms a new entry for an ordinary member added by command, Assistant
 warns the other members of each shared group where it can post. It skips
-the blocklist group and excludes the mentioned person from delivery. If
+the blocklist group and excludes the reported person from delivery. If
 Signal sends an invitation, the report and warning wait for acceptance.
 The [owner guide](../../README.md#adding-people-to-the-blocklist-group)
 describes the exact message and when Assistant sends it.
@@ -95,8 +114,8 @@ The `!aci` entry in `commands.template.xml` uses `{username} {aci}`. Its
 Run these commands in the Signal V2 group you administer. Assistant must also
 be an admin there. It sends the result privately to the requesting admin.
 
-- `!cleanup` removes full members Signal explicitly marks unregistered on
-  Assistant's device. Accounts with unknown status stay in the group. It also
+- `!cleanup` **sent on its own** removes full members Signal explicitly marks
+  unregistered on Assistant's device. Accounts with unknown status stay in the group. It also
   clears **all** of that group's internal Signal bans, even if everyone is
   registered. Assistant commits one change to Signal's group record and
   updates its local copy. It sends no group update to members. Other devices
@@ -109,6 +128,9 @@ be an admin there. It sends the result privately to the requesting admin.
   alone. Once removal is confirmed, Assistant requests an admin delete for
   each eligible message from that member in this group's local history,
   including media.
+- `!cleanup` **as a reply** selects the author of the quoted message for the
+  same targeted cleanup. If they have already left or been removed, Assistant
+  only requests deletion of their eligible messages. Group bans stay intact.
 
 Targeted cleanup uses a fixed 48-hour window. When the scan starts, Assistant
 selects messages less than 48 hours old by Signal server time. It queues the
@@ -118,7 +140,7 @@ The private count covers deletion requests. Other groups and DMs stay untouched.
 
 Copy the `!cleanup` command from [the template](commands.template.xml) into
 your commands XML. Its `{operation_status}` placeholder contains the result.
-The `!admin disable !cleanup` switch disables both forms and hides the
+The `!admin disable !cleanup` switch disables all forms and hides the
 `group-cleanup` help section.
 
 ## Scanning group members

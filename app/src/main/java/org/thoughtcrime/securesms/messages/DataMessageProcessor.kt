@@ -54,6 +54,7 @@ import org.thoughtcrime.securesms.database.model.databaseprotos.PollTerminate
 import org.thoughtcrime.securesms.database.model.toBodyRangeList
 import org.thoughtcrime.securesms.database.withAttachments
 import org.thoughtcrime.securesms.dependencies.AppDependencies
+import org.thoughtcrime.securesms.gateway.GatewayCommand
 import org.thoughtcrime.securesms.github.GitHubAutoReply
 import org.thoughtcrime.securesms.groups.BadGroupIdException
 import org.thoughtcrime.securesms.groups.GroupAccessControl
@@ -188,8 +189,10 @@ object DataMessageProcessor {
       message.giftBadge != null -> insertResult = handleGiftMessage(context, envelope, metadata, message, senderRecipient, threadRecipient.id, receivedTime)
       message.isMediaMessage -> {
         insertResult = handleMediaMessage(context, envelope, metadata, message, senderRecipient, threadRecipient, groupId, receivedTime, localMetrics, batchCache)
-        if (message.attachments.isEmpty() && message.quote == null && message.sticker == null && message.preview.isEmpty()) {
-          if (message.contact.isEmpty()) {
+        if (message.attachments.isEmpty() && message.sticker == null && message.preview.isEmpty()) {
+          if (message.quote != null) {
+            if (groupId != null && message.isGatewayReply()) commandRequestId = insertResult?.messageId
+          } else if (message.contact.isEmpty()) {
             // Body ranges alone are still a text-only command.
             commandRequestId = insertResult?.messageId
           } else if (insertResult != null && groupId == null && !senderRecipient.isSelf && !senderRecipient.isBlocked &&
@@ -216,8 +219,8 @@ object DataMessageProcessor {
     }
     if (commandRequestId != null && !senderRecipient.isSelf && !senderRecipient.isBlocked && GitHubAutoReply.isCommandCandidate(message.body)) {
       val body = message.body.orEmpty()
-      if (org.thoughtcrime.securesms.gateway.GatewayCommand.candidate(body) || body in org.thoughtcrime.securesms.gateway.GatewayController.helpAliases || body == "!scan" && groupId == null) {
-        batchCache.addJob(GatewayCommandJob(commandRequestId))
+      if (GatewayCommand.candidate(body) || body in org.thoughtcrime.securesms.gateway.GatewayController.helpAliases || body == "!scan" && groupId == null) {
+        batchCache.addJob(GatewayCommandJob(commandRequestId, requiresQuote = message.quote != null))
       } else batchCache.addJob(GitHubAutoReplyJob(commandRequestId))
     }
     if (groupId != null && org.thoughtcrime.securesms.gateway.GatewayRuntime.observes(groupId.toString()) && insertResult != null && !senderRecipient.isSelf && !senderRecipient.isBlocked &&
@@ -948,6 +951,13 @@ object DataMessageProcessor {
     } else {
       null
     }
+  }
+
+  private fun DataMessage.isGatewayReply(): Boolean {
+    val target = quote ?: return false
+    return (target.id ?: 0L) > 0 && target.groupId == null && GatewayCommand.replyCandidate(body.orEmpty()) &&
+      contact.isEmpty() && bodyRanges.none { it.mentionAci != null || it.mentionAciBinary != null } &&
+      pollCreate == null && pollVote == null && pollTerminate == null && pinMessage == null && unpinMessage == null && adminDelete == null
   }
 
   @Throws(StorageFailedException::class)

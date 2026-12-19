@@ -35,8 +35,12 @@ so room-only reviewers receive details only for sources that opted in.
 Notifications and reminders recheck recipient eligibility before sending.
 
 Use a native Signal mention in `!approve @user [number]` or
-`!deny @user [number]`. Include the displayed number if the applicant has
-multiple open requests in this room. Either decision can precede an answer.
+`!deny @user [number]`. You can also reply directly to the applicant's
+message in this room with `!approve [number]` or `!deny [number]`. This works
+even when Signal displays `@Unknown`. Assistant verifies the author against
+its local copy of the message. Leave out the mention when replying.
+Include the displayed number if the applicant has multiple open requests
+in this room, for example `!approve 2`. Either decision can precede an answer.
 Switching back to mode 1 withdraws room-only access even for queued decisions.
 
 ### Group visibility and settings
@@ -114,13 +118,17 @@ existing deployment to include the descriptions.
 The `blocklist-admin` help section is restricted to current administrators of
 the [configured blocklist group](../../README.md#adding-people-to-the-blocklist-group).
 They can use `!blocklist add admin @user` or `!blocklist add @user` in any shared
-Signal V2 group. The first adds an admin without a spam report. The second
-reports the person when they join as an ordinary member.
+Signal V2 group. The first adds an admin without a spam report and requires
+a mention. The second reports the person when they join as an ordinary
+member. To add an ordinary member, admins can also reply to a current
+member's message with `!blocklist add`.
 
 The `group-aci` help section describes [`!aci @user`](../commands/README.md#looking-up-a-group-members-aci).
 Only current admins of the group where the command was sent receive the result.
 
-The `group-cleanup` help section covers [both cleanup commands](../commands/README.md#group-cleanup).
+The `group-cleanup` help section covers [group-wide and targeted cleanup](../commands/README.md#group-cleanup).
+Replying with `!cleanup` targets the message author. If they have already
+left or been removed, Assistant only requests deletion of eligible messages.
 Gateway treats removals requested through `!cleanup` as manual admin actions.
 Removing someone from a lobby this way leaves separate source join requests alone.
 
@@ -239,17 +247,19 @@ restart leaves an interrupted admission with neither membership nor invitation,
 Gateway ends that uncertain attempt locally and leaves the source request alone.
 It does not guess whether admission failed or someone subsequently removed them.
 
-Media uses this Signal revision's administrator-delete support, subject to its
-current permissions and deletion window. Deletion is best effort, not a promise
-that every recipient will erase a message. Failed deletion does not remove an
-applicant. Text replies count whether they quote the prompt or any other message;
-only the applicant's own text counts. An empty reply with only quoted content does
-not pass screening. Quoted media does not count as media sent by the applicant.
-Native link-preview messages are media for this policy, even without a thumbnail;
-they do not pass screening and are deleted when applicant media deletion is on.
-Plain text URLs without preview metadata remain text. Media/captions, edits,
-reactions and commands do not pass screening. Signal's
-long-text transport attachment is treated as text.
+With `deletemedia` enabled, Assistant requests deletion of active applicants'
+media and messages containing links. A link anywhere in the applicant's own
+text triggers deletion of the whole message, even without a preview. That
+message cannot answer a screening question. With `deletemedia` disabled, a
+plain URL without a preview counts as ordinary text. Native link previews
+never pass screening, even without thumbnails.
+
+Only the applicant's own text counts. A message can quote the prompt or
+another message, including one with a link or media. Quoted content alone,
+media, captions, edits, reactions and commands do not pass screening.
+Signal's long-text transport attachment counts as text. Administrator
+deletion depends on Signal's permissions and deletion window. Failed
+deletion does not remove an applicant.
 
 The source command `!gateway minresponsechars <0–4096|default>` controls minimum
 non-whitespace Unicode characters per answer. The template default is 20; older
@@ -300,7 +310,8 @@ other non-admin members. The author, Assistant and room/source admins retain
 their copies. Recipients are
 capped when queued and rechecked before each attempt. Deletes are not synced to
 Assistant's linked devices and cannot be replayed through the native resend log.
-The existing `deletemedia` policy takes precedence for media. This is best effort
+When `deletemedia` is enabled, Assistant requests deletion of media and
+messages containing links for everyone. This is best effort
 moderation after delivery: it cannot prevent previews, screenshots, modified
 clients ignoring deletes, or direct messages. It is not a confidentiality boundary.
 
@@ -348,8 +359,8 @@ Once the public allowance runs out, Assistant queues the directory by DM and
 reacts with 📩 on the original command. A retry preserves an existing reaction.
 The old group acknowledgement template is unused. Link refreshes edit the DM.
 Routing metadata expires after one day; no message bodies are stored there.
-Version 4 records the reporting group and ACI for pending invitations from
-`!blocklist add @user` so that later acceptance can trigger the warning.
+Version 4 records the reporting group and ACI for pending invitations issued
+by `!blocklist add` so that later acceptance can trigger the warning.
 Acceptance or cancellation clears the record.
 Upgrades preserve existing reviews and audiences.
 There are no Gateway tables or migrations in Signal's primary database. Tracking

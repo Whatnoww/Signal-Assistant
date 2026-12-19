@@ -353,6 +353,65 @@ class GatewayIntegrationTest {
     assertTrue(sent.single().body.contains("4 eligible messages"))
   }
 
+  @Test fun `cleanup replies delete eligible messages only from the quoted author even after removal and preserve bans`() {
+    justRun { AppDependencies.jobManager.cancelAllInQueue(any()) }
+    val admin = recipients.createRecipient("Admin")
+    val target = recipients.createRecipient("Unknown")
+    val former = recipients.createRecipient("Unknown")
+    val group = recipients.createGroup(admin, target)
+    val other = recipients.createGroup(admin, former)
+    val bans = setOf(Recipient.resolved(former).requireAci())
+    setBans(group, bans)
+    mockCleanup(group)
+    val now = System.currentTimeMillis()
+    every { recipients.signalStore.misc.estimatedServerTime } returns now
+    val currentPost = incoming(target, group.groupId, "First post", now - 1000)
+    val formerPost = incoming(former, group.groupId, "Second post", now - 2000, attachments = listOf(image()))
+    val another = incoming(former, group.groupId, "Older post", now - 36.hours.inWholeMilliseconds)
+    val expired = incoming(former, group.groupId, "Expired", now - 49.hours.inWholeMilliseconds)
+    val elsewhere = incoming(former, other.groupId, "Another group", now - 3000)
+    fun cleanup(id: Long, at: Long) = GatewayController.handle(context, incoming(admin, group.groupId, "!cleanup", at, quote = quoteFor(id)))
+    assertTrue(cleanup(formerPost, now))
+    verify(exactly = 0) { GatewayGroupActions.applyAdminCleanup(any(), any(), any(), any(), any(), any()) }
+    assertEquals(setOf(formerPost, another), jobs.filterIsInstance<AdminDeleteSendJob>().map { AdminDeleteJobData.ADAPTER.decode(it.serialize()!!).messageId }.toSet())
+    assertTrue(sent.single().body.contains("2 eligible messages"))
+    assertFalse(SignalDatabase.messages.getMessageRecord(currentPost).isRemoteDelete)
+
+    assertTrue(cleanup(currentPost, now + 1))
+    val removed = setOf(Recipient.resolved(target).requireAci())
+    verify(exactly = 1) { GatewayGroupActions.applyAdminCleanup(context, group.groupId, removed, emptySet(), true, any()) }
+    val state = SignalDatabase.groups.requireGroup(group.groupId)
+    assertFalse(state.memberLevel(Recipient.resolved(target)).isInGroup)
+    assertEquals(bans, state.requireV2GroupProperties().bannedMembers)
+    assertTrue(SignalDatabase.messages.getMessageRecord(currentPost).isRemoteDelete)
+    listOf(expired, elsewhere).forEach { assertFalse(SignalDatabase.messages.getMessageRecord(it).isRemoteDelete) }
+    assertTrue(sent.all { it.threadRecipient.id == admin })
+  }
+
+  @Test fun `invalid cleanup replies cannot clear bans or select a different member`() {
+    val admin = recipients.createRecipient("Admin")
+    val member = recipients.createRecipient("Member")
+    val group = recipients.createGroup(admin, member)
+    val other = recipients.createGroup(admin, member)
+    demote(group, member)
+    val bans = setOf(ACI.from(UUID.randomUUID()))
+    setBans(group, bans)
+    mockCleanup(group)
+    val post = incoming(member, group.groupId, "Message", 10)
+    val quote = quoteFor(post)
+    fun invoke(id: Long) = assertTrue(GatewayController.handle(context, id))
+    invoke(incoming(member, group.groupId, "!cleanup", 11, quote = quote))
+    invoke(incoming(admin, group.groupId, "!cleanup", 12, quote = quoteFor(incoming(member, other.groupId, "Elsewhere", 13))))
+    invoke(incoming(admin, group.groupId, "!cleanup", 14, quote = QuoteModel(1234, member, "Missing", QuoteMissingState.Original, null, null, QuoteModel.Type.NORMAL, null)))
+    invoke(incoming(admin, group.groupId, "!cleanup \uFFFC", 15, quote = quote, mentions = listOf(Mention(member, 9, 1))))
+    invoke(incoming(admin, group.groupId, "!cleanup", 16, quote = quoteFor(recipients.insertOutgoingMessage(group.recipientId, "Assistant", 17))))
+    SignalDatabase.messages.markAsRemoteDelete(SignalDatabase.messages.getMessageRecord(post), member)
+    invoke(incoming(admin, group.groupId, "!cleanup", 18, quote = quote))
+    verify(exactly = 0) { GatewayGroupActions.applyAdminCleanup(any(), any(), any(), any(), any(), any()) }
+    assertEquals(bans, SignalDatabase.groups.requireGroup(group.groupId).requireV2GroupProperties().bannedMembers)
+    assertTrue(jobs.none { it is AdminDeleteSendJob })
+  }
+
   @Test fun `cleanup selects the last 48 hours once by server time and keeps normal retries near the cutoff`() {
     val admin = recipients.createRecipient("Admin")
     val target = recipients.createRecipient("Target")
@@ -624,6 +683,34 @@ class GatewayIntegrationTest {
     val alert = sent.single { it.threadRecipient.id == shared.recipientId }
     assertEquals(setOf(admin), GatewayAudience.targets(context, audienceOf(alert), alert.threadRecipient))
     assertFalse(store.takeBlocklistInvite(report.groupId.toString(), aci.toString()))
+  }
+
+  @Test fun `only a reporting admin can add the quoted author as a regular blocklist member`() {
+    val admin = recipients.createRecipient("Reporting admin")
+    val local = recipients.createRecipient("Local admin")
+    val target = recipients.createRecipient("Unknown")
+    val source = recipients.createGroup(admin, local, target)
+    demote(source, admin)
+    val report = recipients.createGroup(admin)
+    every { GroupTable.blocklistReportGroup() } returns report.groupId.toString()
+    mockkObject(BlocklistGroupActions)
+    every { BlocklistGroupActions.apply(any(), report.groupId, any(), BlocklistGroupActions.Action.ADD, false, any()) } answers {
+      arg<Runnable>(5).run()
+      assertEquals(target, arg<Recipient>(2).id)
+      val current = SignalDatabase.groups.requireGroup(report.groupId).requireV2GroupProperties().decryptedGroup
+      val member = DecryptedMember(aciBytes = arg<Recipient>(2).requireAci().toByteString(), role = Member.Role.DEFAULT)
+      SignalDatabase.groups.update(report.groupId, current.copy(members = current.members + member), null)
+    }
+    val first = incoming(local, source.groupId, "Other user", 100)
+    val quoted = quoteFor(incoming(target, source.groupId, "Post", 101, quote = quoteFor(first)))
+    GatewayController.handle(context, incoming(local, source.groupId, "!blocklist add", 102, quote = quoted))
+    GatewayController.handle(context, incoming(admin, source.groupId, "!blocklist add admin", 103, quote = quoted))
+    GatewayController.handle(context, incoming(admin, null, "!blocklist add", 104, quote = quoted))
+    verify(exactly = 0) { BlocklistGroupActions.apply(any(), any(), any(), any(), any(), any()) }
+    GatewayController.handle(context, incoming(admin, source.groupId, "!blocklist add", 105, quote = quoted))
+    verify(exactly = 1) { BlocklistGroupActions.apply(context, report.groupId, any(), BlocklistGroupActions.Action.ADD, false, any()) }
+    assertEquals(admin, sent.single().threadRecipient.id)
+    assertTrue(sent.single().body.contains("Added as a member"))
   }
 
   @Test fun `blocklist commands ignore DMs missing groups unrelated admins fake mentions and disabled XML`() {
@@ -1510,6 +1597,29 @@ class GatewayIntegrationTest {
     assertTrue(sent.isEmpty())
   }
 
+  @Test fun `reply decisions select the quoted applicant and require a number for multiple requests`() {
+    val admin = recipients.createRecipient("Source admin")
+    val applicant = recipients.createRecipient("Unknown")
+    val other = recipients.createRecipient("Unknown")
+    val room = recipients.createGroup(admin, applicant, other)
+    demote(room, admin)
+    val now = System.currentTimeMillis()
+    val first = waitingForResponse(recipients.createGroup(admin), room, applicant, now - 20000)
+    val second = waitingForResponse(recipients.createGroup(admin), room, applicant, now - 20000)
+    val third = waitingForResponse(recipients.createGroup(admin), room, other, now - 20000)
+    val answer = quoteFor(incoming(applicant, room.groupId, "My answer", now - 1000))
+    val otherAnswer = quoteFor(incoming(other, room.groupId, "My answer", now - 2000))
+    GatewayController.handle(context, incoming(admin, room.groupId, "!deny", now, quote = answer))
+    assertTrue(sent.single().body.contains("displayed number"))
+    GatewayController.handle(context, incoming(other, room.groupId, "!approve 1", now + 1, quote = answer))
+    assertEquals(GatewayPhase.WAITING_FOR_RESPONSE, store.request(first.id)!!.phase)
+    GatewayController.handle(context, incoming(admin, room.groupId, "!approve 2", now + 2, quote = answer))
+    GatewayController.handle(context, incoming(admin, room.groupId, "!deny", now + 3, quote = otherAnswer))
+    assertEquals(GatewayPhase.WAITING_FOR_RESPONSE, store.request(first.id)!!.phase)
+    assertEquals(GatewayPhase.APPROVING, store.request(second.id)!!.phase)
+    assertEquals(GatewayPhase.DENYING, store.request(third.id)!!.phase)
+  }
+
   @Test fun `only the source admin can change its mode and the room shows the linked mode`() {
     val admin = recipients.createRecipient("Source admin")
     val reviewer = recipients.createRecipient("Room admin")
@@ -1761,11 +1871,47 @@ class GatewayIntegrationTest {
     assertEquals(GatewayPhase.WAITING_FOR_RESPONSE, store.request(request.id)!!.phase)
   }
 
-  @Test fun `a plain text URL without a native preview remains a qualifying text response`() {
+  @Test fun `media deletion catches links without previews and ignores links in quoted text`() {
+    val applicant = recipients.createRecipient("Applicant")
+    val other = recipients.createRecipient("Other")
+    val room = recipients.createGroup(applicant, other)
+    val request = waitingForResponse(room, room, applicant, System.currentTimeMillis() - 20000)
+    update(room.groupId.toString(), "deletemedia", "1")
+    val now = System.currentTimeMillis()
+    val othersLink = incoming(other, room.groupId, "https://example.org/", now - 1000)
+    observe(othersLink)
+    val posts = listOf("I found this on https://example.org/.", "www.example.net", "Try signal.group/#example", "Here\nexample.com/path")
+      .mapIndexed { index, text -> incoming(applicant, room.groupId, text, now + index) }
+    posts.forEach { observe(it) }
+    assertEquals(posts.size, jobs.filterIsInstance<AdminDeleteSendJob>().size)
+    posts.forEach { assertTrue(store.mediaDeleteTracked(it)) }
+    assertFalse(store.mediaDeleteTracked(othersLink))
+    assertEquals(GatewayPhase.WAITING_FOR_RESPONSE, store.request(request.id)!!.phase)
+    assertTrue(sent.isEmpty())
+    val answer = incoming(applicant, room.groupId, "I enjoy the discussions here.", now + 5, quote = quoteFor(othersLink))
+    observe(answer)
+    assertEquals(answer, store.request(request.id)!!.data.getLong("replyId"))
+    assertFalse(store.mediaDeleteTracked(answer))
+    update(room.groupId.toString(), "deletemedia", "0")
+    assertFalse(GatewayRuntime.mayDelete(context, posts.first()))
+  }
+
+  @Test fun `a plain URL is not accepted when deletion is enabled but Assistant cannot delete it`() {
     val applicant = recipients.createRecipient("Applicant")
     val room = recipients.createGroup(applicant)
     val request = waitingForResponse(room, room, applicant, System.currentTimeMillis() - 20000)
     update(room.groupId.toString(), "deletemedia", "1")
+    demote(room, recipients.self)
+    observe(incoming(applicant, room.groupId, "See https://example.org/", System.currentTimeMillis()))
+    assertTrue(jobs.none { it is AdminDeleteSendJob })
+    assertEquals(GatewayPhase.WAITING_FOR_RESPONSE, store.request(request.id)!!.phase)
+  }
+
+  @Test fun `a plain text URL without a native preview remains a qualifying text response when media deletion is off`() {
+    val applicant = recipients.createRecipient("Applicant")
+    val room = recipients.createGroup(applicant)
+    val request = waitingForResponse(room, room, applicant, System.currentTimeMillis() - 20000)
+    update(room.groupId.toString(), "deletemedia", "0")
     observe(incoming(applicant, room.groupId, "I found the group on https://example.org/", System.currentTimeMillis()))
     assertEquals(GatewayPhase.WAITING_FOR_DECISION, store.request(request.id)!!.phase)
     assertTrue(jobs.filterIsInstance<AdminDeleteSendJob>().isEmpty())
@@ -3137,6 +3283,11 @@ class GatewayIntegrationTest {
   private fun contactInput(sender: RecipientId, target: ACI, timestamp: Long, group: GroupId? = null): Long {
     val card = Contact(null, null, emptyList(), emptyList(), emptyList(), null, aci = target.toString())
     return incoming(sender, group, "", timestamp, contacts = listOf(card))
+  }
+
+  private fun quoteFor(messageId: Long): QuoteModel {
+    val original = SignalDatabase.messages.getMessageRecord(messageId)
+    return QuoteModel(original.dateSent, original.fromRecipient.id, original.body, QuoteMissingState.None, null, null, QuoteModel.Type.NORMAL, null)
   }
 
   private fun incoming(sender: RecipientId, group: GroupId? = null, body: String, timestamp: Long = 100,

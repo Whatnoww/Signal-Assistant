@@ -24,7 +24,7 @@ class GatewayConfigurationTest {
     assertTrue(GatewayCommand.candidate("!cleanup \uFFFC"))
     assertFalse(GatewayCommand.candidate("!cleanupall"))
     assertEquals(GatewayCommand.Cleanup(null), GatewayCommand.parse("!cleanup", emptyList()))
-    assertEquals(GatewayCommand.Cleanup(target), GatewayCommand.parse("!cleanup \uFFFC", listOf(target)))
+    assertEquals(GatewayCommand.Cleanup(target.recipientId), GatewayCommand.parse("!cleanup \uFFFC", listOf(target)))
     assertThrows(IllegalArgumentException::class.java) { GatewayCommand.parse("!cleanup", listOf(target)) }
     assertThrows(IllegalArgumentException::class.java) { GatewayCommand.parse("!cleanup @name", emptyList()) }
     assertThrows(IllegalArgumentException::class.java) { GatewayCommand.parse("!cleanup \uFFFC", listOf(target, target)) }
@@ -277,15 +277,15 @@ class GatewayConfigurationTest {
     assertThrows(IllegalArgumentException::class.java) { GatewayCommand.parse("!aci \uFFFC", listOf(Mention(target.recipientId, 0, 6))) }
   }
 
-  @Test fun `blocklist add requires exactly one native mention covering the entire argument`() {
+  @Test fun `blocklist add without a quote requires exactly one native mention covering the entire argument`() {
     val prefix = "!blocklist add "
     val target = Mention(RecipientId.from(5), prefix.length, 1)
     val input = "${prefix}\uFFFC"
     assertTrue(GatewayCommand.candidate(input))
     assertFalse(GatewayCommand.candidate("!blocklisted"))
-    assertEquals(GatewayCommand.BlocklistAdd(target, admin = false), GatewayCommand.parse(input, listOf(target)))
+    assertEquals(GatewayCommand.BlocklistAdd(target.recipientId, admin = false), GatewayCommand.parse(input, listOf(target)))
     val admin = Mention(target.recipientId, "!blocklist add admin ".length, 5)
-    assertEquals(GatewayCommand.BlocklistAdd(admin, admin = true), GatewayCommand.parse("!blocklist add admin Alice", listOf(admin)))
+    assertEquals(GatewayCommand.BlocklistAdd(admin.recipientId, admin = true), GatewayCommand.parse("!blocklist add admin Alice", listOf(admin)))
     assertThrows(IllegalArgumentException::class.java) { GatewayCommand.parse("!blocklist add admin @Alice", emptyList()) }
     assertThrows(IllegalArgumentException::class.java) { GatewayCommand.parse("!blocklist add admin \uFFFC", listOf(target)) }
     assertThrows(IllegalArgumentException::class.java) { GatewayCommand.parse("${prefix}@Alice", emptyList()) }
@@ -293,6 +293,16 @@ class GatewayConfigurationTest {
     assertThrows(IllegalArgumentException::class.java) { GatewayCommand.parse("$input extra", listOf(target)) }
     assertThrows(IllegalArgumentException::class.java) { GatewayCommand.parse("!blocklist remove \uFFFC", listOf(target)) }
     assertThrows(IllegalArgumentException::class.java) { GatewayCommand.parse(input, listOf(Mention(target.recipientId, 0, 1))) }
+  }
+
+  @Test fun `only four commands can target a quote and decision numbers must be positive and bounded`() {
+    listOf("!cleanup", "!blocklist add", "!approve", "!approve 1", "!deny", "!deny ${Long.MAX_VALUE}").forEach {
+      assertTrue(it, GatewayCommand.replyCandidate(it))
+    }
+    listOf("!cleanup ", "!cleanup @member", "!blocklist add admin", "!blocklist add @member", "!approve 0", "!approve 01",
+      "!deny -1", "!deny 9223372036854775808", "!approve 1 2", "!deny\n1", "!aci", "!gateway resend", "!help").forEach {
+      assertFalse(it, GatewayCommand.replyCandidate(it))
+    }
   }
 
   @Test fun `argument parser uses native mention metadata and bounded positive numbers`() {

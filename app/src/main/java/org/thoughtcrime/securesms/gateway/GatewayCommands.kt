@@ -1,7 +1,12 @@
 /* SPDX-License-Identifier: AGPL-3.0-only */
 package org.thoughtcrime.securesms.gateway
 
+import org.signal.core.models.recipients.RecipientId
+import org.thoughtcrime.securesms.database.SignalDatabase
 import org.thoughtcrime.securesms.database.model.Mention
+import org.thoughtcrime.securesms.database.model.MessageRecord
+import org.thoughtcrime.securesms.database.model.MmsMessageRecord
+import org.thoughtcrime.securesms.recipients.Recipient
 
 internal sealed interface GatewayCommand {
   data object Status : GatewayCommand
@@ -10,13 +15,37 @@ internal sealed interface GatewayCommand {
   data class Resend(val target: Mention) : GatewayCommand
   data class Set(val field: String, val value: String?) : GatewayCommand
   data class Throttle(val group: String, val enabled: Boolean) : GatewayCommand
-  data class Decide(val approve: Boolean, val target: Mention, val number: Long?) : GatewayCommand
+  data class Decide(val approve: Boolean, val target: RecipientId, val number: Long?) : GatewayCommand
   data class Aci(val target: Mention) : GatewayCommand
-  data class Cleanup(val target: Mention?) : GatewayCommand
-  data class BlocklistAdd(val target: Mention, val admin: Boolean) : GatewayCommand
+  data class Cleanup(val target: RecipientId?) : GatewayCommand
+  data class BlocklistAdd(val target: RecipientId, val admin: Boolean) : GatewayCommand
   data class Admit(val reviewId: Long) : GatewayCommand
 
   companion object {
+    private val replyDecision = Regex("!(approve|deny)(?: [1-9][0-9]{0,18})?")
+
+    fun replyCandidate(body: String): Boolean =
+      body == CleanupCommands.TRIGGER || body == "!blocklist add" ||
+        replyDecision.matches(body) && (' ' !in body || body.substringAfter(' ').toLongOrNull() != null)
+
+    /** A reply must resolve to an actual message in this chat. Never fall back to untargeted cleanup. */
+    fun parse(message: MessageRecord, mentions: List<Mention>): GatewayCommand {
+      val body = message.body
+      val quote = (message as? MmsMessageRecord)?.quote ?: return parse(body, mentions)
+      require(replyCandidate(body) && mentions.isEmpty())
+      require(!message.isOutgoing && !message.isRemoteDelete && !message.isEditMessage && message.latestRevisionId == null)
+      require(quote.id > 0 && !quote.isOriginalMissing && quote.groupRecipientId == null)
+      val original = requireNotNull(SignalDatabase.messages.getMessageFor(quote.id, quote.author))
+      require(original.threadId == message.threadId && !original.isOutgoing && !original.isRemoteDelete && !original.isUpdate)
+      val author = Recipient.resolved(original.fromRecipient.id)
+      require(!author.isSelf && author.aci.orElse(null)?.isValid == true)
+      return when (body) {
+        CleanupCommands.TRIGGER -> Cleanup(author.id)
+        "!blocklist add" -> BlocklistAdd(author.id, admin = false)
+        else -> Decide(body.startsWith("!approve"), author.id, body.substringAfter(' ', "").toLongOrNull())
+      }
+    }
+
     fun candidate(body: String): Boolean = listOf("!gateway", "!question", "!groupid", "!approve", "!deny", "!aci", CleanupCommands.TRIGGER, BlocklistCommands.TRIGGER).any { body == it || body.startsWith("$it ") } || body.startsWith("!admin gateway ")
 
     fun parse(body: String, mentions: List<Mention>): GatewayCommand {
@@ -36,10 +65,10 @@ internal sealed interface GatewayCommand {
         require(target.start in body.indices && target.length == body.length - target.start) { "Invalid mention." }
         return when (body.substring(0, target.start)) {
           "!aci " -> Aci(target)
-          "!cleanup " -> Cleanup(target)
+          "!cleanup " -> Cleanup(target.recipientId)
           "!gateway resend " -> Resend(target)
-          "!blocklist add " -> BlocklistAdd(target, admin = false)
-          "!blocklist add admin " -> BlocklistAdd(target, admin = true)
+          "!blocklist add " -> BlocklistAdd(target.recipientId, admin = false)
+          "!blocklist add admin " -> BlocklistAdd(target.recipientId, admin = true)
           else -> throw IllegalArgumentException("Use one Signal mention as the final argument.")
         }
       }
@@ -49,7 +78,7 @@ internal sealed interface GatewayCommand {
         val normalized = body.substring(0, target.start) + "\uFFFC" + body.substring(target.start + target.length)
         val match = requireNotNull(Regex("!(approve|deny) \uFFFC(?: ([1-9][0-9]*))?").matchEntire(normalized)) { "Use !approve @member [number] or !deny @member [number]." }
         val number = match.groupValues[2].takeIf { it.isNotEmpty() }?.let { requireNotNull(it.toLongOrNull()) { "Invalid request number." } }
-        return Decide(match.groupValues[1] == "approve", target, number)
+        return Decide(match.groupValues[1] == "approve", target.recipientId, number)
       }
       if (body == "!gateway admit" || body.startsWith("!gateway admit ")) {
         val match = requireNotNull(Regex("!gateway admit ([1-9][0-9]*)").matchEntire(body)) { "Use !gateway admit <review-id>." }

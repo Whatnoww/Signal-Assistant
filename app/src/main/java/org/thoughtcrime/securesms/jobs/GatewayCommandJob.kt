@@ -5,7 +5,9 @@ import org.signal.core.models.ServiceId.ACI
 import org.signal.core.util.groups.GroupChangeBusyException
 import org.signal.core.util.logging.Log
 import org.thoughtcrime.securesms.database.SignalDatabase
+import org.thoughtcrime.securesms.database.model.MmsMessageRecord
 import org.thoughtcrime.securesms.dependencies.AppDependencies
+import org.thoughtcrime.securesms.gateway.GatewayCommand
 import org.thoughtcrime.securesms.gateway.GatewayController
 import org.thoughtcrime.securesms.gateway.GatewayRuntime
 import org.thoughtcrime.securesms.jobmanager.Job
@@ -19,9 +21,10 @@ import java.util.concurrent.TimeUnit
 class GatewayCommandJob private constructor(
   parameters: Parameters,
   private val messageId: Long,
-  private val wireContactAci: ACI?
+  private val wireContactAci: ACI?,
+  private val requiresQuote: Boolean
 ) : BaseJob(parameters) {
-  constructor(messageId: Long, wireContactAci: ACI? = null) : this(
+  constructor(messageId: Long, wireContactAci: ACI? = null, requiresQuote: Boolean = false) : this(
     Parameters.Builder()
       .setQueue("$KEY:$messageId")
       .addConstraint(NetworkConstraint.KEY)
@@ -29,13 +32,15 @@ class GatewayCommandJob private constructor(
       .setLifespan(TimeUnit.HOURS.toMillis(1))
       .build(),
     messageId,
-    wireContactAci
+    wireContactAci,
+    requiresQuote
   )
 
   override fun getFactoryKey() = KEY
 
   override fun serialize(): ByteArray? = JsonJobData.Builder().putLong("message", messageId).apply {
     if (wireContactAci != null) putString("contact_aci", wireContactAci.toString())
+    if (requiresQuote) putBoolean("requires_quote", true)
   }.serialize()
 
   override fun onRun() {
@@ -43,6 +48,8 @@ class GatewayCommandJob private constructor(
     val fast = message != null && !message.hasSharedContact() && (message.body == "!scan" || message.body in GatewayController.helpAliases)
     if (!fast && !GatewayRuntime.acquireWork()) throw RetryLaterException()
     try {
+      // Dropping a malformed or deleted quote must never turn a targeted !cleanup into a group-wide cleanup.
+      if (requiresQuote && (message !is MmsMessageRecord || message.quote == null || !GatewayCommand.replyCandidate(message.body))) return
       if (message != null && !GatewayController.handle(context, message, wireContactAci)) {
         AppDependencies.jobManager.add(GitHubAutoReplyJob(messageId))
       }
@@ -61,7 +68,12 @@ class GatewayCommandJob private constructor(
   class Factory : Job.Factory<GatewayCommandJob> {
     override fun create(parameters: Parameters, serializedData: ByteArray?): GatewayCommandJob {
       val data = JsonJobData.deserialize(serializedData)
-      return GatewayCommandJob(parameters, data.getLong("message"), ACI.parseOrNull(data.getStringOrDefault("contact_aci", null)))
+      return GatewayCommandJob(
+        parameters,
+        data.getLong("message"),
+        ACI.parseOrNull(data.getStringOrDefault("contact_aci", null)),
+        data.getBooleanOrDefault("requires_quote", false)
+      )
     }
   }
   companion object { const val KEY = "GatewayCommandJob" }
