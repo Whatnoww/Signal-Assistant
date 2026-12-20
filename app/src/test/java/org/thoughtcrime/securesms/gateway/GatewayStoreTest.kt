@@ -21,6 +21,19 @@ class GatewayStoreTest {
   @After fun cleanup() = db.close()
   private fun intake(generation: Long = 1) = store.intake(source, "applicant", generation, GatewayDefaults(), 1000)
 
+  @Test fun `poll matches the exact source applicant and generation and respects a manual finish without a timestamp`() {
+    val first = intake()
+    assertEquals(GatewayPhase.INTAKE, store.phaseForPoll("source", "applicant", 1))
+    assertNull(store.phaseForPoll("source", "applicant", 0))
+    store.finish(first, "manual")
+    assertEquals(GatewayPhase.FINISHED, store.phaseForPoll("source", "applicant", 0))
+    assertNull(store.phaseForPoll("source", "applicant", 2))
+    assertNull(store.phaseForPoll("another", "applicant", 0))
+    assertNull(store.phaseForPoll("source", "other", 0))
+    intake(0)
+    assertEquals(GatewayPhase.INTAKE, store.phaseForPoll("source", "applicant", 0))
+  }
+
   @Test fun `directory requests remain blocked until the last review in that room finishes`() {
     val first = intake()
     val second = store.intake(source.copy(id = "another"), "applicant", 2, GatewayDefaults(), 1000)

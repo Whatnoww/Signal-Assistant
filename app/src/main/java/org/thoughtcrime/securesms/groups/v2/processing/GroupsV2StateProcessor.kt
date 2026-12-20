@@ -49,6 +49,7 @@ import org.thoughtcrime.securesms.mms.OutgoingMessage
 import org.thoughtcrime.securesms.recipients.Recipient
 import org.thoughtcrime.securesms.recipients.RecipientIds
 import org.thoughtcrime.securesms.storage.StorageSyncHelper
+import org.thoughtcrime.securesms.util.RetentionDiagnostics
 import org.whispersystems.signalservice.api.groupsv2.DecryptedGroupUtil
 import org.whispersystems.signalservice.api.groupsv2.GroupChangeReconstruct
 import org.whispersystems.signalservice.api.groupsv2.GroupHistoryPage
@@ -339,6 +340,7 @@ class GroupsV2StateProcessor private constructor(
     Log.i(TAG, "$logPrefix Paging from server targetRevision: ${if (targetRevision == LATEST) "latest" else targetRevision}")
 
     if (currentLocalState != null && canPageFromLocalRevision(currentLocalState)) {
+      RetentionDiagnostics.groups.observe(currentLocalState)
       // The server's log range is inclusive and we already have the change at our current revision.
       val result = updateViaServerChangeLogs(
         targetRevision = targetRevision,

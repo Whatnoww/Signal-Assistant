@@ -59,9 +59,10 @@ import org.thoughtcrime.securesms.github.CommandsSnapshot
 import org.thoughtcrime.securesms.github.GitHubAutoReply
 import org.thoughtcrime.securesms.github.GitHubBlocklistUpdater
 import org.thoughtcrime.securesms.groups.BlocklistGroupActions
+import org.thoughtcrime.securesms.groups.GatewayGroupActions
 import org.thoughtcrime.securesms.groups.GroupId
 import org.thoughtcrime.securesms.groups.GroupManager
-import org.thoughtcrime.securesms.groups.GatewayGroupActions
+import org.thoughtcrime.securesms.groups.v2.processing.GroupsV2StateProcessor
 import org.thoughtcrime.securesms.jobmanager.Job
 import org.thoughtcrime.securesms.jobmanager.lifespanMillis
 import org.thoughtcrime.securesms.jobs.AdminDeleteSendJob
@@ -134,6 +135,7 @@ class GatewayIntegrationTest {
     every { GroupTable.getBlocklist(any()) } answers { cachedBlocklist = onlineBlocklist; onlineBlocklist }
     mockkStatic(GroupManager::class)
     justRun { GroupManager.forceSanityUpdateFromServer(any(), any(), any()) }
+    justRun { GroupManager.updateGroupFromServer(any(), any(), GroupsV2StateProcessor.LATEST, any()) }
     mockkStatic(MessageSender::class)
     every { MessageSender.send(any(), any(), any(), any(), any(), any()) } answers {
       val message = secondArg<OutgoingMessage>()
@@ -1558,6 +1560,22 @@ class GatewayIntegrationTest {
     assertTrue(GatewayRuntime.maySend(context, 1000, 7, 99))
   }
 
+  @Test fun `cancelling an Assistant send releases only its own pending timestamp`() {
+    val target = Recipient.resolved(recipients.createRecipient("Applicant"))
+    val timestamp = System.currentTimeMillis()
+    GatewayRuntime.prepareSend(context, target, timestamp, 0, false)
+    GatewayRuntime.prepareSend(context, target, timestamp + 1, 0, false)
+    xml = xml.replace("<paused>0</paused>", "<paused>1</paused>")
+    assertFalse(GatewayRuntime.maySend(context, timestamp, target.id.toLong()))
+    assertNull(store.outgoingRequest(timestamp))
+
+    every { GatewayDatabase.get(any()) } throws IllegalStateException("Simulated unavailable tracking store")
+    assertTrue(GatewayRuntime.maySend(context, timestamp, target.id.toLong()))
+    assertFalse(GatewayRuntime.maySend(context, timestamp + 1, target.id.toLong()))
+    every { GatewayDatabase.get(any()) } returns store
+    assertFalse(GatewayRuntime.maySend(context, timestamp + 1, target.id.toLong()))
+  }
+
   @Test fun `an early native acknowledgement retains contact protection until the Signal send commit`() {
     val applicant = recipients.createRecipient("Applicant", profileSharing = false)
     val target = Recipient.resolved(applicant)
@@ -1944,8 +1962,8 @@ class GatewayIntegrationTest {
     jobs.clear()
     assertTrue(intake.also { it.setContext(context) }.run().isSuccess)
     assertTrue(poll.also { it.setContext(context) }.run().isRetry)
-    verify(exactly = 0) { GroupManager.forceSanityUpdateFromServer(any(), key, any()) }
-    verify(exactly = 1) { GroupManager.forceSanityUpdateFromServer(any(), other.masterKey, any()) }
+    verify(exactly = 0) { GroupManager.updateGroupFromServer(any(), key, GroupsV2StateProcessor.LATEST, any()) }
+    verify(exactly = 1) { GroupManager.updateGroupFromServer(any(), other.masterKey, GroupsV2StateProcessor.LATEST, any()) }
     assertTrue(store.requests().isEmpty())
     assertTrue("Unexpected jobs during recovery: ${jobs.map { it.factoryKey }}", jobs.isEmpty())
 
@@ -1988,8 +2006,9 @@ class GatewayIntegrationTest {
     val result = job.run()
     assertTrue(result.isRetry)
     assertEquals(30000L, pollBackoff(result))
-    verify(exactly = 1) { GroupManager.forceSanityUpdateFromServer(any(), source.masterKey, any()) }
-    verify(exactly = 1) { GroupManager.forceSanityUpdateFromServer(any(), room.masterKey, any()) }
+    verify(exactly = 1) { GroupManager.updateGroupFromServer(any(), source.masterKey, GroupsV2StateProcessor.LATEST, any()) }
+    verify(exactly = 1) { GroupManager.updateGroupFromServer(any(), room.masterKey, GroupsV2StateProcessor.LATEST, any()) }
+    verify(exactly = 0) { GroupManager.forceSanityUpdateFromServer(any(), any(), any()) }
     verify(exactly = 0) { GitHubAutoReply.configurationSnapshot(any(), true) }
     verify(exactly = 0) { GroupTable.getBlocklist(any()) }
     assertTrue("Unexpected jobs during polling: ${jobs.map { it.factoryKey }}", jobs.isEmpty())
@@ -2004,27 +2023,50 @@ class GatewayIntegrationTest {
     update(source.groupId.toString(), "groupid", room.groupId.toString())
     update(source.groupId.toString(), "enabled", "1")
     val current = SignalDatabase.groups.requireGroup(source.groupId).requireV2GroupProperties().decryptedGroup
-    every { GroupManager.forceSanityUpdateFromServer(any(), source.masterKey, any()) } answers {
+    every { GroupManager.updateGroupFromServer(any(), source.masterKey, GroupsV2StateProcessor.LATEST, any()) } answers {
       SignalDatabase.groups.update(source.groupId, current.copy(requestingMembers = listOf(
         DecryptedRequestingMember(aciBytes = Recipient.resolved(applicant).requireAci().toByteString(), timestamp = 1)
       )), null)
     }
-    assertTrue(GatewayRequestPollJob().also { it.setContext(context) }.run().isRetry)
+    val poll = GatewayRequestPollJob().also { it.setContext(context) }
+    assertTrue(poll.run().isRetry)
     assertEquals(1L, store.requests().single().number)
     assertEquals(Recipient.resolved(applicant).requireAci().toString(), store.requests().single().aci)
+
+    // An empty server page must still wake an intake whose previous worker never ran.
+    justRun { GroupManager.updateGroupFromServer(any(), source.masterKey, GroupsV2StateProcessor.LATEST, any()) }
+    jobs.clear()
+    assertTrue(poll.run().isRetry)
+    assertEquals(1L, store.requests().single().number)
+    assertEquals(1, jobs.filterIsInstance<GatewayWorkJob>().size)
+    verify(exactly = 0) { GroupManager.forceSanityUpdateFromServer(any(), any(), any()) }
+  }
+
+  @Test fun `polling skips a source that loses its local group data during refresh`() {
+    val source = recipients.createGroup()
+    val id = source.groupId.toString()
+    every { GroupManager.updateGroupFromServer(any(), source.masterKey, GroupsV2StateProcessor.LATEST, any()) } answers {
+      recipients.signalDatabase.writeableDatabase.execSQL(
+        "UPDATE ${GroupTable.TABLE_NAME} SET ${GroupTable.V2_DECRYPTED_GROUP} = NULL WHERE ${GroupTable.GROUP_ID} = ?",
+        arrayOf(id)
+      )
+    }
+    assertNull(SignalGatewayPlatform(context, store).pollRequests(id))
+    verify(exactly = 1) { GroupManager.updateGroupFromServer(any(), source.masterKey, GroupsV2StateProcessor.LATEST, any()) }
+    assertTrue(store.requests().isEmpty())
   }
 
   @Test fun `polling discovers pending members in a bot-admin group without Gateway configuration or chat traffic`() {
     val applicant = recipients.createRecipient("Applicant")
     val group = recipients.createGroup()
     val state = SignalDatabase.groups.requireGroup(group.groupId).requireV2GroupProperties().decryptedGroup
-    every { GroupManager.forceSanityUpdateFromServer(any(), group.masterKey, any()) } answers {
+    every { GroupManager.updateGroupFromServer(any(), group.masterKey, GroupsV2StateProcessor.LATEST, any()) } answers {
       SignalDatabase.groups.update(group.groupId, state.copy(requestingMembers = listOf(
         DecryptedRequestingMember(aciBytes = Recipient.resolved(applicant).requireAci().toByteString(), timestamp = 123)
       )), null)
     }
     assertTrue(GatewayRequestPollJob().also { it.setContext(context) }.run().isRetry)
-    verify(exactly = 1) { GroupManager.forceSanityUpdateFromServer(any(), group.masterKey, any()) }
+    verify(exactly = 1) { GroupManager.updateGroupFromServer(any(), group.masterKey, GroupsV2StateProcessor.LATEST, any()) }
     assertEquals(1, SignalDatabase.groups.requireGroup(group.groupId).requireV2GroupProperties().decryptedGroup.requestingMembers.size)
     assertTrue(store.requests().isEmpty())
     assertTrue(sent.isEmpty())
@@ -2060,14 +2102,14 @@ class GatewayIntegrationTest {
     xml = xml.replace("<paused>1</paused>", "<paused>0</paused>")
     update(source.groupId.toString(), "throttle", "1")
     assertTrue(job.run().isRetry)
-    verify(exactly = 0) { GroupManager.forceSanityUpdateFromServer(any(), source.masterKey, any()) }
+    verify(exactly = 0) { GroupManager.updateGroupFromServer(any(), source.masterKey, GroupsV2StateProcessor.LATEST, any()) }
     update(source.groupId.toString(), "throttle", "0")
     val document = CommandDocument.parse(xml)
     val defaults = document.document.documentElement.direct("gateway")!!.direct("defaults")!!
     (defaults.direct("joinpollseconds") ?: document.document.createElement("joinpollseconds").also(defaults::appendChild)).textContent = "0"
     xml = document.toXml()
     assertTrue(job.run().isSuccess)
-    verify(exactly = 0) { GroupManager.forceSanityUpdateFromServer(any(), source.masterKey, any()) }
+    verify(exactly = 0) { GroupManager.updateGroupFromServer(any(), source.masterKey, GroupsV2StateProcessor.LATEST, any()) }
   }
 
   @Test fun `one unavailable source does not block other request refreshes and restored jobs use current timing`() {
@@ -2077,13 +2119,13 @@ class GatewayIntegrationTest {
     val room = recipients.createGroup(applicant)
     waitingForResponse(first, room, applicant, System.currentTimeMillis() - 20000)
     waitingForResponse(second, room, applicant, System.currentTimeMillis() - 20000)
-    every { GroupManager.forceSanityUpdateFromServer(any(), first.masterKey, any()) } throws java.io.IOException("Unavailable")
+    every { GroupManager.updateGroupFromServer(any(), first.masterKey, GroupsV2StateProcessor.LATEST, any()) } throws java.io.IOException("Unavailable")
     val job = GatewayRequestPollJob()
     val restored = GatewayRequestPollJob.Factory().create(job.parameters, job.serialize()).also { it.setContext(context) }
     val result = restored.run()
     assertTrue(result.isRetry)
     assertEquals(30000L, pollBackoff(result))
-    verify(exactly = 1) { GroupManager.forceSanityUpdateFromServer(any(), second.masterKey, any()) }
+    verify(exactly = 1) { GroupManager.updateGroupFromServer(any(), second.masterKey, GroupsV2StateProcessor.LATEST, any()) }
   }
 
   @Test fun `polling honours a current interval change and server retry after`() {
@@ -2097,7 +2139,7 @@ class GatewayIntegrationTest {
     xml = document.toXml()
     val job = GatewayRequestPollJob().also { it.setContext(context) }
     assertEquals(60000L, pollBackoff(job.run()))
-    every { GroupManager.forceSanityUpdateFromServer(any(), any(), any()) } throws NonSuccessfulResponseCodeException(429, "Rate limited", "", mapOf("Retry-After" to "120"))
+    every { GroupManager.updateGroupFromServer(any(), any(), GroupsV2StateProcessor.LATEST, any()) } throws NonSuccessfulResponseCodeException(429, "Rate limited", "", mapOf("Retry-After" to "120"))
     assertEquals(120000L, pollBackoff(job.run()))
   }
 

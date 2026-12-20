@@ -74,11 +74,11 @@ object GatewayRuntime {
   internal fun prepareSend(context: Context, recipient: Recipient, timestamp: Long, invocation: Long, ownerRecovery: Boolean) {
     val configured = GitHubAutoReply.configurationDocument(context)?.document?.documentElement?.direct("gateway") != null
     if (!configured && !context.getDatabasePath(GatewayDatabase.NAME).exists()) return
-    pendingAssistantSends += timestamp
     val store = GatewayDatabase.get(context.applicationContext as Application)
     if (store.outgoingRequest(timestamp) == null) store.reserveOutgoing("assistant:$timestamp", 0, if (ownerRecovery) "owner-recovery" else "command", timestamp, invocation)
     store.bindRecipient(timestamp, recipient.id.toLong())
     if (!recipient.isGroup) store.preserveContact(recipient.id.toLong(), timestamp)
+    pendingAssistantSends += timestamp
   }
 
   /** Checked on native transport workers too: queued Assistant work cannot bypass a pause. */
@@ -125,6 +125,8 @@ object GatewayRuntime {
       store.forgetTimestamp(timestamp)
       store.releaseIfIdle(invocation)
     }
+    // The failed-send callback can no longer match the deleted outgoing row.
+    pendingAssistantSends -= timestamp
     return false
   }
 

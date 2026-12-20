@@ -81,6 +81,18 @@ internal class GatewayStore(private val db: SupportSQLiteDatabase) {
     if (it.moveToFirst()) readRequest(it) else null
   }
 
+  /** Resolve one pending applicant using the request index, without decoding review data. */
+  fun phaseForPoll(source: String, aci: String, generation: Long): GatewayPhase? {
+    db.query("SELECT phase FROM request WHERE source=? AND aci=? AND generation=?", arrayOf(source, aci, generation)).use {
+      if (it.moveToFirst()) return GatewayPhase.valueOf(it.getString(0))
+    }
+    // A snapshot without a timestamp cannot establish a new generation after manual finish.
+    if (generation != 0L) return null
+    return db.query("SELECT 1 FROM request WHERE source=? AND aci=? AND phase=? LIMIT 1", arrayOf(source, aci, GatewayPhase.FINISHED.name)).use {
+      if (it.moveToFirst()) GatewayPhase.FINISHED else null
+    }
+  }
+
   /** Match GatewayRequest.active across every source using this applicant's screening room. */
   fun hasActiveReview(room: String, aci: String): Boolean = db.query(
     "SELECT 1 FROM request WHERE room=? AND aci=? AND phase<>? LIMIT 1",

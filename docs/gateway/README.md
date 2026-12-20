@@ -180,13 +180,20 @@ An omitted value uses 30 seconds. Paused/throttled sources and rooms are skipped
 This is a target cadence: network latency, Android background scheduling and
 server backoff can delay a pass, so it is not a hard real-time guarantee.
 
-The fallback uses accepted cached XML for group discovery and does not force a
-blocklist download. New/retryable Gateway intake is recorded during the refresh
-pass. The shared XML freshness window also checks for manual configuration changes
-without forcing a download on every group check. Each pass logs counts for checked
-groups, native pending requests and newly discovered reviews. Actual decisions retain their fresh authorization and
-blocklist checks. One polling worker runs separately from immediate Gateway work;
-it yields through persistent JobManager retry scheduling rather than sleeping.
+The fallback uses Signal's incremental group refresh. For a complete local group it
+requests changes starting at the next revision and sends the current endorsement
+expiration. An empty response with no renewed endorsements avoids a full snapshot
+and per-member database writes. Signal handles missing state and endorsement renewal.
+The worker checks the committed pending applicants after each refresh, including
+empty responses, so it can recover a missed intake. Only enabled sources with
+pending applicants need review lookups. Discovery does not force a blocklist
+download. Decisions still check permissions online and approval forces a fresh
+blocklist check.
+
+Discovery uses the accepted XML and respects the shared freshness window for
+manual changes. Each pass logs counts for checked groups, native pending requests
+and newly discovered reviews. One persistent JobManager worker schedules the next
+pass independently of immediate Gateway work.
 Native group-lock contention retries Gateway commands/work after one second;
 network failures keep the existing longer retry. Intake bursts are coalesced.
 
@@ -343,9 +350,9 @@ is parsed once per published XML revision. Native group conversion is reused onl
 within a worker and only while the entire local group snapshot is unchanged.
 Membership mutations and elapsed screening deadlines still revalidate current
 state online; permission/conflict guards and approval blocklist checks remain in
-place. The poller releases each group's cached decrypted data and membership
-sets before refreshing the next group. Request-ID
-lookups query a single row rather than loading all active tracking.
+place. The poller reads requesting members without building membership sets
+for every group. It looks up each pending applicant by source, ACI and generation
+using the existing request index.
 
 The separate SQLCipher file is `signal-assistant-gateway.db`, schema version 4.
 The version 1 migration adds a durable audience table without changing reviews.
@@ -418,6 +425,25 @@ completed in roughly 0.7 seconds while post-send cleanup occupied several more
 seconds, including a 3.6-second update that marked zero messages. No replacement
 read-all job or Signal database query/index change is used. Sending alone updates
 last-seen metadata; it does not guarantee that earlier incoming messages become read.
+
+### Diagnosing memory growth
+
+During regular polling, look for `MemoryTracker` entries containing
+`Reachable/eligible` in the debug log. At the default cadence these appear about
+every five minutes. Each ratio counts objects still reachable among samples
+aged 2–15 minutes whose disposable markers were collected. For example,
+`replacedLists=0/8` means all eight eligible conversation lists were released.
+A `0/0` reading means there were no eligible samples. A consistently high ratio
+can help narrow a heap investigation. It does not establish a leak.
+
+The sampler keeps at most 15 weak references per category plus their markers.
+It logs only counts and heap usage, never message text, names or account IDs.
+It does not force garbage collection or create heap dumps.
+
+When persistent logging stalls, the pending queue keeps the newest 4,096 entries
+and reports any overflow when writes resume. Crash reporting has a two-second
+deadline. Out-of-memory errors go directly to Android, so an exhausted process
+may leave no final crash entry in Signal's own log.
 
 ## Code map and verification
 

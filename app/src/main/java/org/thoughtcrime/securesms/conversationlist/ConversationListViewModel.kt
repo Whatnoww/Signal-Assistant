@@ -41,6 +41,7 @@ import org.thoughtcrime.securesms.keyvalue.SignalStore
 import org.thoughtcrime.securesms.notifications.MarkReadReceiver
 import org.thoughtcrime.securesms.recipients.Recipient
 import org.thoughtcrime.securesms.storage.StorageSyncHelper
+import org.thoughtcrime.securesms.util.RetentionDiagnostics
 import org.thoughtcrime.securesms.util.SignalTrace
 import org.thoughtcrime.securesms.util.rx.RxStore
 import org.whispersystems.signalservice.api.websocket.WebSocketConnectionState
@@ -124,7 +125,12 @@ sealed class ConversationListViewModel(
       .doOnNext { controller.set(it.controller) }
       .switchMap { it.data.toFlowable(BackpressureStrategy.LATEST) }
 
-    store.update(pagedData) { conversations, state -> state.copy(conversations = conversations) }
+    store.update(pagedData) { conversations, state ->
+      if (state.conversations.isNotEmpty() && state.conversations !== conversations) {
+        RetentionDiagnostics.conversationLists.observe(state.conversations)
+      }
+      state.copy(conversations = conversations)
+    }
       .addTo(disposables)
 
     RxDatabaseObserver

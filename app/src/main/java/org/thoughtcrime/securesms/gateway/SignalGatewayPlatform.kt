@@ -22,12 +22,15 @@ import org.thoughtcrime.securesms.groups.BadGroupIdException
 import org.thoughtcrime.securesms.groups.GatewayGroupActions
 import org.thoughtcrime.securesms.groups.GroupAccessControl
 import org.thoughtcrime.securesms.groups.GroupId
+import org.thoughtcrime.securesms.groups.GroupManager
+import org.thoughtcrime.securesms.groups.v2.processing.GroupsV2StateProcessor
 import org.thoughtcrime.securesms.jobs.GatewayWorkJob
 import org.thoughtcrime.securesms.jobs.GitHubAutoReplyJob
 import org.thoughtcrime.securesms.keyvalue.SignalStore
 import org.thoughtcrime.securesms.mms.QuoteMissingState
 import org.thoughtcrime.securesms.mms.QuoteModel
 import org.thoughtcrime.securesms.recipients.Recipient
+import org.whispersystems.signalservice.api.groupsv2.findMemberByAci
 
 internal class SignalGatewayPlatform(private val context: Context, private val store: GatewayStore) : GatewayPlatform {
   private data class Snapshot(val group: DecryptedGroup, val active: Boolean, val me: String, val state: GatewayGroupState)
@@ -37,6 +40,31 @@ internal class SignalGatewayPlatform(private val context: Context, private val s
     if (online && it.groups.values.any { source -> !it.isPaused(source) }) it.requireWorkflowTemplates()
   }
 
+  /** Discovery only. Let Signal page from the committed revision and renew endorsements when needed. */
+  fun pollRequests(id: String): Map<String, Long>? {
+    val me = SignalStore.account.aci ?: return null
+    val groupId = GroupId.parse(id).v2OrNull() ?: return null
+    fun activeProperties() = SignalDatabase.groups.getGroup(groupId).orElse(null)
+      ?.takeIf { it.isActive && it.hasV2GroupProperties && !it.isDeletedDataTombstone }
+      ?.requireV2GroupProperties()
+      ?.takeIf { !it.decryptedGroup.terminated && it.decryptedGroup.members.findMemberByAci(me).isPresent }
+
+    val key = activeProperties()?.groupMasterKey ?: return null
+    GroupManager.updateGroupFromServer(context, key, GroupsV2StateProcessor.LATEST, now())
+    // Re-read even on an empty page. A native event may have committed a request or removed us.
+    return activeProperties()?.decryptedGroup?.gatewayRequests()
+  }
+
+  private fun DecryptedGroup.gatewayRequests(): Map<String, Long> {
+    if (requestingMembers.isEmpty()) return emptyMap()
+    return buildMap(requestingMembers.size) {
+      for (member in requestingMembers) {
+        val aci = ACI.parseOrNull(member.aciBytes) ?: continue
+        put(aci.toString(), member.timestamp)
+      }
+    }
+  }
+
   override fun groupOrNull(id: String, fresh: Boolean): GatewayGroupState? {
     val me = SignalStore.account.aci?.toString() ?: return null
     val groupId = try { GroupId.parse(id).v2OrNull() } catch (_: BadGroupIdException) { null } ?: return null
@@ -44,7 +72,7 @@ internal class SignalGatewayPlatform(private val context: Context, private val s
     fun localGroup() = SignalDatabase.groups.getGroup(groupId).filter { it.hasV2GroupProperties }.orElse(null)
     var record = localGroup() ?: return null
     if (fresh) {
-      org.thoughtcrime.securesms.groups.GroupManager.forceSanityUpdateFromServer(context, record.requireV2GroupProperties().groupMasterKey, now())
+      GroupManager.forceSanityUpdateFromServer(context, record.requireV2GroupProperties().groupMasterKey, now())
       record = localGroup() ?: return null
     }
     val group = record.requireV2GroupProperties().decryptedGroup
@@ -57,7 +85,7 @@ internal class SignalGatewayPlatform(private val context: Context, private val s
     val botAdmin = me in admins
     return GatewayGroupState(
       id, name, members, admins,
-      group.requestingMembers.mapNotNull { member -> ACI.parseOrNull(member.aciBytes)?.toString()?.let { it to member.timestamp } }.toMap(),
+      group.gatewayRequests(),
       group.pendingMembers.mapNotNull { ACI.parseOrNull(it.serviceIdBytes)?.toString() }.toSet(),
       group.bannedMembers.mapNotNull { ACI.parseOrNull(it.serviceIdBytes)?.toString() }.toSet(),
       record.isActive && me in members,

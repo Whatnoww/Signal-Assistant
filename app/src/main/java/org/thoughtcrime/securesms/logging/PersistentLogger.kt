@@ -14,6 +14,7 @@ import java.io.PrintStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.TimeUnit
 
 /**
  * A logger that will persist log entries in [LogDatabase].
@@ -51,7 +52,7 @@ class PersistentLogger private constructor(application: Application) : Log.Logge
     }
   }
 
-  private val logEntries = LogRequests()
+  private val logEntries = LogRequests<LogRequest>()
   private val logDatabase = LogDatabase.getInstance(application)
   private val cachedThreadString: ThreadLocal<String> = ThreadLocal()
 
@@ -116,19 +117,33 @@ class PersistentLogger private constructor(application: Application) : Log.Logge
   )
 
   private class WriteThread(
-    private val requests: LogRequests,
+    private val requests: LogRequests<LogRequest>,
     private val db: LogDatabase
   ) : Thread("signal-logger") {
 
     private val dateFormat = SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS zzz", Locale.US)
 
     override fun run() {
-      var buffer = mutableListOf<LogRequest>()
-      while (true) {
-        buffer = requests.blockForRequests(buffer)
-        db.logs.insert(buffer.asSequence().flatMap { requestToEntries(it) }, System.currentTimeMillis())
-        buffer.clear()
-        requests.notifyFlushed()
+      try {
+        var buffer = ArrayDeque<LogRequest>()
+        while (true) {
+          buffer = requests.blockForRequests(buffer)
+          val now = System.currentTimeMillis()
+          val entries = buffer.asSequence().flatMap { requestToEntries(it) }
+          val dropped = requests.droppedBeforeBatch
+          if (dropped > 0) {
+            // Write directly so reporting an overflow can't feed the queue again.
+            val warning = LogRequest(LOG_W, "PersistentLogger", "Dropped $dropped queued log entries while the writer was busy.", now, id.toString(), null, false)
+            db.logs.insert(requestToEntries(warning).asSequence() + entries, now)
+          } else {
+            db.logs.insert(entries, now)
+          }
+          buffer.clear()
+          requests.notifyFlushed()
+        }
+      } finally {
+        // Runs before the uncaught exception handler, even if a database write failed.
+        requests.writerStopped()
       }
     }
 
@@ -171,18 +186,24 @@ class PersistentLogger private constructor(application: Application) : Log.Logge
     }
   }
 
-  private class LogRequests {
-    // Mutable because it gets replaced in blockForRequests, to save a copy operation.
-    var logs = mutableListOf<LogRequest>()
-    val logLock = Object()
+  internal class LogRequests<T>(private val capacity: Int = 4096) {
+    private val lock = Object()
+    private var logs = ArrayDeque<T>()
+    private var stopped = false
+    private var submitted = 0L
+    private var writing = 0L
+    private var flushed = 0L
+    var droppedBeforeBatch = 0L
+      private set
 
-    var flushed = false
-    val flushedLock = Object()
-
-    fun add(entry: LogRequest) {
-      synchronized(logLock) {
-        logs.add(entry)
-        logLock.notify()
+    fun add(entry: T) {
+      synchronized(lock) {
+        if (stopped) return
+        // A stalled database must not retain an unbounded history of messages and throwables.
+        if (logs.size == capacity) logs.removeFirst()
+        logs.addLast(entry)
+        submitted++
+        if (logs.size == 1) lock.notifyAll()
       }
     }
 
@@ -192,31 +213,51 @@ class PersistentLogger private constructor(application: Application) : Log.Logge
      * Note: This method gets hit a *lot*, which is why we're using a pair of buffers instead of spamming out new lists every time.
      * `swapBuffer` should already be empty upon entry to this method.
      */
-    fun blockForRequests(swapBuffer: MutableList<LogRequest>): MutableList<LogRequest> {
-      synchronized(logLock) {
+    fun blockForRequests(swapBuffer: ArrayDeque<T>): ArrayDeque<T> {
+      synchronized(lock) {
         while (logs.isEmpty()) {
-          logLock.wait()
+          lock.wait()
         }
 
         val result = logs
         logs = swapBuffer
-        flushed = false
+        droppedBeforeBatch = submitted - flushed - result.size
+        writing = submitted
         return result
       }
     }
 
-    fun blockForFlushed() {
-      synchronized(flushedLock) {
-        while (!flushed) {
-          flushedLock.wait()
+    /** Wait only for requests queued at entry, even if other threads keep logging. */
+    fun blockForFlushed(timeoutMillis: Long = 1000): Boolean {
+      val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis)
+      synchronized(lock) {
+        val target = submitted
+        while (!stopped && flushed < target) {
+          val remaining = deadline - System.nanoTime()
+          if (remaining <= 0) return false
+          try {
+            TimeUnit.NANOSECONDS.timedWait(lock, remaining)
+          } catch (e: InterruptedException) {
+            Thread.currentThread().interrupt()
+            return false
+          }
         }
+        return flushed >= target
       }
     }
 
     fun notifyFlushed() {
-      synchronized(flushedLock) {
-        flushed = true
-        flushedLock.notify()
+      synchronized(lock) {
+        flushed = writing
+        lock.notifyAll()
+      }
+    }
+
+    fun writerStopped() {
+      synchronized(lock) {
+        stopped = true
+        logs.clear()
+        lock.notifyAll()
       }
     }
   }

@@ -4,20 +4,21 @@ package org.thoughtcrime.securesms.jobs
 import android.app.Application
 import org.signal.core.util.logging.Log
 import org.signal.network.exceptions.NonSuccessfulResponseCodeException
+import org.thoughtcrime.securesms.database.SignalDatabase
 import org.thoughtcrime.securesms.dependencies.AppDependencies
 import org.thoughtcrime.securesms.gateway.GatewayConfiguration
 import org.thoughtcrime.securesms.gateway.GatewayDatabase
-import org.thoughtcrime.securesms.gateway.GatewayPhase
 import org.thoughtcrime.securesms.gateway.GatewayEngine
+import org.thoughtcrime.securesms.gateway.GatewayPhase
 import org.thoughtcrime.securesms.gateway.GatewayRuntime
 import org.thoughtcrime.securesms.gateway.SignalGatewayPlatform
-import org.thoughtcrime.securesms.database.SignalDatabase
 import org.thoughtcrime.securesms.github.GitHubAutoReply
-import org.thoughtcrime.securesms.recipients.Recipient
 import org.thoughtcrime.securesms.jobmanager.Job
 import org.thoughtcrime.securesms.jobmanager.impl.NetworkConstraint
 import org.thoughtcrime.securesms.jobmanager.impl.RegisteredConstraint
 import org.thoughtcrime.securesms.keyvalue.SignalStore
+import org.thoughtcrime.securesms.recipients.Recipient
+import org.thoughtcrime.securesms.util.RetentionDiagnostics
 import java.util.concurrent.TimeUnit
 
 /** One durable, isolated worker discovers joins in quiet groups between native update events. */
@@ -37,6 +38,7 @@ class GatewayRequestPollJob private constructor(parameters: Parameters) : Job(pa
       val config = GatewayRuntime.configuration(context) ?: return Result.success()
       if (!enabled(config)) return Result.success()
       interval = TimeUnit.SECONDS.toMillis(config.defaults.joinPollSeconds)
+      RetentionDiagnostics.onPoll()
       val store = GatewayDatabase.get(context.applicationContext as Application)
       val sources = config.groups.values.filter { !config.isPaused(it) }.map { it.id }.toSet()
       val bot = Recipient.self()
@@ -53,19 +55,20 @@ class GatewayRequestPollJob private constructor(parameters: Parameters) : Job(pa
         val source = latest.groups[id]
         if (source?.throttle == true || source != null && latest.groups[source.destination]?.throttle == true) continue
         try {
-          // Each platform caches decrypted groups and member sets. Release the previous
-          // group's snapshots before Signal reconstructs the next server update.
           val platform = SignalGatewayPlatform(context, store)
-          if (platform.activeGroup(id, false) == null) continue
-          val state = platform.activeGroup(id, true) ?: continue
+          val requests = platform.pollRequests(id) ?: continue
           checked++
-          pending += state.requests.size
-          if (source == null || latest.isPaused(source)) continue
-          val known = store.requests().filter { it.source == id }
-          val unseen = state.requests.count { (aci, generation) -> known.none {
-            it.aci == aci && (it.generation == generation || !it.active && generation == 0L)
-          } }
-          val retryIntake = known.any { it.phase == GatewayPhase.INTAKE && state.requests[it.aci] == it.generation }
+          pending += requests.size
+          if (requests.isEmpty() || source == null || latest.isPaused(source)) continue
+          var unseen = 0
+          var retryIntake = false
+          for ((aci, generation) in requests) {
+            when (store.phaseForPoll(id, aci, generation)) {
+              null -> unseen++
+              GatewayPhase.INTAKE -> retryIntake = true
+              else -> Unit
+            }
+          }
           if (unseen > 0 || retryIntake) {
             discovered += unseen
             Log.i("Gateway", "Source …${id.takeLast(8)} refreshed: $unseen new pending review(s).")

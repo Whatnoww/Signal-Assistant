@@ -4,6 +4,7 @@ import android.database.sqlite.SQLiteDatabaseCorruptException;
 import android.database.sqlite.SQLiteException;
 
 import androidx.annotation.NonNull;
+import androidx.annotation.VisibleForTesting;
 
 import org.signal.core.util.ExceptionUtil;
 import org.signal.core.util.logging.Log;
@@ -13,6 +14,8 @@ import org.thoughtcrime.securesms.dependencies.AppDependencies;
 import org.thoughtcrime.securesms.keyvalue.SignalStore;
 
 import java.io.IOException;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
 
 import javax.net.ssl.SSLException;
 
@@ -21,6 +24,7 @@ import io.reactivex.rxjava3.exceptions.OnErrorNotImplementedException;
 public class SignalUncaughtExceptionHandler implements Thread.UncaughtExceptionHandler {
 
   private static final String TAG = Log.tag(SignalUncaughtExceptionHandler.class);
+  private static final long CRASH_REPORT_TIMEOUT_MS = 2_000;
 
   private final Thread.UncaughtExceptionHandler originalHandler;
 
@@ -30,16 +34,63 @@ public class SignalUncaughtExceptionHandler implements Thread.UncaughtExceptionH
 
   @Override
   public void uncaughtException(@NonNull Thread t, @NonNull Throwable e) {
-    // Seeing weird situations where SSLExceptions aren't being caught as IOExceptions
-    if (e instanceof SSLException) {
-      if (e instanceof IOException) {
-        Log.w(TAG, "Uncaught SSLException! It *is* an IOException!", e);
-      } else {
-        Log.w(TAG, "Uncaught SSLException! It is *not* an IOException!", e);
-      }
-      return;
-    }
+    try {
+      // The logger itself may be the failing thread. Avoid allocating even a stack trace on OOM.
+      if (!causedByOutOfMemory(e)) {
+        // Seeing weird situations where SSLExceptions aren't being caught as IOExceptions
+        if (e instanceof SSLException) {
+          if (e instanceof IOException) {
+            Log.w(TAG, "Uncaught SSLException! It *is* an IOException!", e);
+          } else {
+            Log.w(TAG, "Uncaught SSLException! It is *not* an IOException!", e);
+          }
+          return;
+        }
 
+        if (e instanceof OnErrorNotImplementedException && e.getCause() != null) {
+          e = e.getCause();
+        }
+
+        reportWithTimeout(e);
+        ExceptionUtil.joinStackTraceAndMessage(e);
+      }
+    } catch (InterruptedException interrupted) {
+      Thread.currentThread().interrupt();
+    } catch (Throwable ignored) {
+      // Even if reporting fails or runs out of memory, let Android handle the original crash.
+    }
+    originalHandler.uncaughtException(t, e);
+  }
+
+  private static boolean causedByOutOfMemory(@NonNull Throwable error) {
+    // Bound the walk in case of cycles in a wrapped exception.
+    for (int depth = 0; error != null && depth < 32; depth++, error = error.getCause()) {
+      if (error instanceof OutOfMemoryError) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private void reportWithTimeout(@NonNull Throwable error) throws Exception {
+    // A crashed thread may hold a database lock or be one of the writers we're flushing.
+    // Give all crash persistence a single deadline, including opening the log database.
+    FutureTask<Void> report = new FutureTask<>(() -> {
+      reportCrash(error);
+      return null;
+    });
+    Thread worker = new Thread(report, "signal-crash-reporter");
+    worker.setDaemon(true);
+    worker.start();
+    try {
+      report.get(CRASH_REPORT_TIMEOUT_MS, TimeUnit.MILLISECONDS);
+    } finally {
+      report.cancel(true);
+    }
+  }
+
+  @VisibleForTesting
+  void reportCrash(@NonNull Throwable e) {
     if (e instanceof SQLiteDatabaseCorruptException) {
       if (e.getMessage() != null && e.getMessage().contains("message_fts")) {
         Log.w(TAG, "FTS corrupted! Resetting FTS index.");
@@ -59,10 +110,6 @@ public class SignalUncaughtExceptionHandler implements Thread.UncaughtExceptionH
       }
     }
 
-    if (e instanceof OnErrorNotImplementedException && e.getCause() != null) {
-      e = e.getCause();
-    }
-
     String exceptionName = e.getClass().getCanonicalName();
     if (exceptionName == null) {
       exceptionName = e.getClass().getName();
@@ -73,6 +120,5 @@ public class SignalUncaughtExceptionHandler implements Thread.UncaughtExceptionH
     SignalStore.blockUntilAllWritesFinished();
     Log.blockUntilAllWritesFinished();
     AppDependencies.getJobManager().flush();
-    originalHandler.uncaughtException(t, ExceptionUtil.joinStackTraceAndMessage(e));
   }
 }

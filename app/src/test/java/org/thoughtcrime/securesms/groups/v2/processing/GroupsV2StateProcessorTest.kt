@@ -239,6 +239,8 @@ class GroupsV2StateProcessorTest {
       .isEqualTo(GroupUpdateResult.UpdateStatus.GROUP_CONSISTENT_OR_AHEAD)
 
     verify { groupsV2API.getGroupHistoryPage(any(), 6, any(), false, 0) }
+    verify(exactly = 0) { groupsV2API.getGroupAsResult(any(), any()) }
+    verify(exactly = 0) { groupTable.updateGroupSendEndorsements(any(), any()) }
   }
 
   @Test
