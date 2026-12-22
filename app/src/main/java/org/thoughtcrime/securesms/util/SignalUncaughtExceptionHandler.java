@@ -12,6 +12,7 @@ import org.thoughtcrime.securesms.database.LogDatabase;
 import org.thoughtcrime.securesms.database.SignalDatabase;
 import org.thoughtcrime.securesms.dependencies.AppDependencies;
 import org.thoughtcrime.securesms.keyvalue.SignalStore;
+import org.thoughtcrime.securesms.messages.ConnectionCooldown;
 
 import java.io.IOException;
 import java.util.concurrent.FutureTask;
@@ -116,6 +117,11 @@ public class SignalUncaughtExceptionHandler implements Thread.UncaughtExceptionH
     }
 
     Log.e(TAG, "", e, true);
+    try {
+      ConnectionCooldown.recordCrashOrConnectionFailure();
+    } catch (Throwable recordError) {
+      Log.w(TAG, "Failed to record crash.", recordError);
+    }
     LogDatabase.getInstance(AppDependencies.getApplication()).crashes().saveCrash(System.currentTimeMillis(), exceptionName, e.getMessage(), ExceptionUtil.convertThrowableToString(e));
     SignalStore.blockUntilAllWritesFinished();
     Log.blockUntilAllWritesFinished();

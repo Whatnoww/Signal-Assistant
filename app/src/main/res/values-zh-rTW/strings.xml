@@ -777,6 +777,14 @@
     <!-- ConversationListItemAction -->
     <string name="ConversationListItemAction_archived_conversations_d">已封存聊天 (%1$d)</string>
 
+    <!-- ChatListScreen -->
+    <!-- Accessibility description of the icon shown on a chat whose newest message is still sending -->
+    <string name="ChatListScreen__pending">等候中</string>
+    <!-- Accessibility description of the icon shown on a chat whose newest message was sent -->
+    <string name="ChatListScreen__sent">傳送時間</string>
+    <!-- Accessibility description of the icon shown on a chat with an unread message that mentions the user -->
+    <string name="ChatListScreen__unread_mention">Unread mention</string>
+
     <!-- ConversationTitleView -->
     <string name="ConversationTitleView_verified">已驗證</string>
     <string name="ConversationTitleView_you">你</string>
@@ -1240,6 +1248,15 @@
     <!-- Button to continue and go to Signal support website -->
     <string name="DeviceSpecificNotificationBottomSheet__continue">繼續</string>
 
+    <!-- Title in bottom sheet that states that notifications may be delayed because the system Data Saver setting is restricting Signal -->
+    <string name="DataSaverNotificationBottomSheet__notifications_may_be_delayed">Notifications may be delayed due to Data Saver</string>
+    <!-- Message in bottom sheet asking the user to allow Signal unrestricted data so Data Saver stops delaying notifications. "Unrestricted data" is the name of the Android system setting. -->
+    <string name="DataSaverNotificationBottomSheet__allow_unrestricted_data">Data Saver can block Signal from using data while it is in the background. Turning on “Unrestricted data” for Signal may help prevent delayed message notifications.</string>
+    <!-- Button to dismiss the Data Saver notification prompt -->
+    <string name="DataSaverNotificationBottomSheet__no_thanks">不必了</string>
+    <!-- Button that opens the system settings screen where the user can allow Signal unrestricted data -->
+    <string name="DataSaverNotificationBottomSheet__open_settings">開啟設定</string>
+
     <!-- Title of a bottom sheet that is shown when the user is having connectivity issues -->
     <string name="ConnectivityWarningBottomSheet_title">你可能收不到訊息</string>
     <!-- Body of a bottom sheet that is shown when the user is having connectivity issues -->
@@ -1661,7 +1678,7 @@
     <!-- Update message shown when you removed a member and deleted the group messages on their device, placeholder is the removed member\'s name -->
     <string name="MessageRecord_you_removed_s_and_deleted_their_messages">你已移除%1$s，並刪除了其裝置上的群組訊息。</string>
     <!-- Update message shown to other admins when an admin removed a member and deleted the group messages on their device, placeholders are the admin\'s name and the removed member\'s name -->
-    <string name="MessageRecord_s_removed_s_and_deleted_their_messages">%1$s removed %2$s and deleted the group messages on their device.</string>
+    <string name="MessageRecord_s_removed_s_and_deleted_their_messages">%1$s已移除%2$s，並刪除了其裝置上的群組訊息。</string>
     <!-- Update message shown when you were removed and the group messages were deleted on your device, placeholder is the name of the admin that removed you -->
     <string name="MessageRecord_s_removed_you_and_deleted_your_messages">%1$s已將你移除，並刪除了你裝置上的群組訊息。</string>
     <string name="MessageRecord_you_left_the_group">你已離開群組。</string>
@@ -2058,6 +2075,14 @@
     <string name="RatingManager_no_thanks">不用了，謝謝</string>
     <string name="RatingManager_later">稍後</string>
 
+    <!-- ChatReactionOverlay -->
+    <!-- Content description for the last slot of the long press reaction bar, which opens the full emoji picker -->
+    <string name="ChatReactionOverlay__more_reactions">更多心情回應</string>
+    <!-- Content description for an emoji in the long press reaction bar. %1$s is the emoji -->
+    <string name="ChatReactionOverlay__react_with">React with %1$s</string>
+    <!-- Content description for the emoji in the long press reaction bar that the user already reacted with; activating it removes the reaction. %1$s is the emoji -->
+    <string name="ChatReactionOverlay__remove_reaction">Remove %1$s reaction</string>
+
     <!-- ReactionsBottomSheetDialogFragment -->
     <string name="ReactionsBottomSheetDialogFragment_all">全部 · %1$d</string>
     <string name="ReactionsBottomSheetDialogFragment_tap_to_remove">點擊以移除</string>
@@ -2293,6 +2318,8 @@
     <string name="CallOverflowPopupWindow__share_screen">分享畫面</string>
     <!-- A clickable button to stop sharing your screen in a call -->
     <string name="CallOverflowPopupWindow__stop_screen_share">停止分享</string>
+    <!-- Toast shown when the user starts sharing their screen while the Screen security privacy setting is on -->
+    <string name="WebRtcCallActivity__screen_security_share_notice">Screen security hides Signal while sharing</string>
     <!-- A button to take you to a list of participants with raised hands -->
     <string name="CallOverflowPopupWindow__view">檢視</string>
 
@@ -2550,11 +2577,11 @@
     <!-- Sticker pack list section header for highlighted/"blessed" packs. -->
     <string name="StickerManagement_signal_artist_series_header">Signal 藝術家系列</string>
     <!-- Sticker pack list section header for packs the user has hidden. -->
-    <string name="StickerManagement_hidden_header">Hidden sticker packs</string>
+    <string name="StickerManagement_hidden_header">已隱藏的貼圖包</string>
     <!-- Accessibility label for expanding a collapsed section of sticker packs. -->
     <string name="StickerManagement_accessibility_expand_section">擴充</string>
     <!-- Accessibility label for collapsing an expanded section of sticker packs. -->
-    <string name="StickerManagement_accessibility_collapse_section">Collapse</string>
+    <string name="StickerManagement_accessibility_collapse_section">收起</string>
     <!-- Title shown when sharing a sticker pack with another user. -->
     <string name="StickerManagement_share_sheet_title">轉寄給</string>
     <!-- Bottom action bar option to select all sticker packs in the list. -->
@@ -2950,6 +2977,8 @@
     <string name="NotificationChannel_background_connection">背景連線</string>
     <!-- Notification channel name for showing call status information (like connection, ongoing, etc.) Not ringing. -->
     <string name="NotificationChannel_call_status">通話狀態</string>
+    <!-- Notification channel name for alerts related to a call, like a missing microphone permission or a safety number change during a group call. Not ringing. -->
+    <string name="NotificationChannel_call_alerts">Call alerts</string>
     <!-- Notification channel name for occasional alerts to the user. Will appear in the system notification settings as the title of this notification channel. -->
     <string name="NotificationChannel_critical_app_alerts">重要應用程式提示</string>
     <!-- Notification channel name for other notifications related to messages. Will appear in the system notification settings as the title of this notification channel. -->
@@ -3994,15 +4023,15 @@
     <string name="DoubleTapEditEducationSheet__got_it">我知道了</string>
 
     <!-- Title for bottom sheet shown when downloading a large file -->
-    <string name="AutoDownloadLargeFileBottomSheet__title">Downloading file.\nTurn on auto-download for large files?</string>
+    <string name="AutoDownloadLargeFileBottomSheet__title">正在下載檔案。\n要開啟較大檔案的自動下載功能嗎？</string>
     <!-- Caption for bottom sheet shown when downloading a large file. Placeholder for both numbers is the max size limit for autodownloading like "200 MB" -->
-    <string name="AutoDownloadLargeFileBottomSheet__body">This file wasn’t auto-downloaded because it’s larger than %1$s. You can choose if you want to auto-download files larger than %1$s in the future.</string>
+    <string name="AutoDownloadLargeFileBottomSheet__body">此檔案未被自動下載，因為其大小超過 %1$s。你可以選擇日後是否要自動下載大於 %1$s 的檔案。</string>
     <!-- Button to disable auto-download of large files -->
-    <string name="AutoDownloadLargeFileBottomSheet__dont_autodownload">Don’t auto-download</string>
+    <string name="AutoDownloadLargeFileBottomSheet__dont_autodownload">不需要自動下載</string>
     <!-- Button to enable auto-download of large files -->
-    <string name="AutoDownloadLargeFileBottomSheet__autodownload">Auto-download large files</string>
+    <string name="AutoDownloadLargeFileBottomSheet__autodownload">自動下載較大的檔案</string>
     <!-- Snackbar shown when enabling auto-download of large files -->
-    <string name="AutoDownloadLargeFile__enabled">Auto-download enabled. You can change this anytime in settings.</string>
+    <string name="AutoDownloadLargeFile__enabled">已啟用自動下載。你可以隨時在設定中進行更改。</string>
 
     <!-- text_secure_normal -->
     <string name="text_secure_normal__menu_new_group">新增群組</string>

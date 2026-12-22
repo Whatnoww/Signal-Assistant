@@ -1348,6 +1348,14 @@ object RemoteConfig {
     hotSwappable = true
   )
 
+  @JvmStatic
+  @get:JvmName("audioAdaptation")
+  val audioAdaptation: Boolean by remoteBoolean(
+    key = "android.calling.audioAdaptation",
+    defaultValue = false,
+    hotSwappable = true
+  )
+
   /**
    * Enables software Vp9 encode support for 1:1 calls
    * Contains SoCs that are capable of encoding VP9
@@ -1552,7 +1560,7 @@ object RemoteConfig {
   @JvmStatic
   @get:JvmName("startCallServiceWhileRinging")
   val startCallServiceWhileRinging: Boolean by remoteBoolean(
-    key = "android.calling.startServiceWhileRinging",
+    key = "android.calling.startServiceWhileRinging.2",
     defaultValue = false,
     hotSwappable = true
   )
@@ -1655,6 +1663,13 @@ object RemoteConfig {
   @get:JvmName("replyPrivately")
   val replyPrivately: Boolean by remoteBoolean(
     key = "android.replyPrivately",
+    defaultValue = false,
+    hotSwappable = true
+  )
+
+  /** Turns off the persisted auth websocket connection cooldown and falls back to the old in-memory reconnect backoff. */
+  val connectionCooldownKilled: Boolean by remoteBoolean(
+    key = "android.connectionCooldown.kill",
     defaultValue = false,
     hotSwappable = true
   )

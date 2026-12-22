@@ -3307,6 +3307,7 @@ open class MessageTable(context: Context?, databaseHelper: SignalDatabase) : Dat
 
       contentValues.put(NOTIFIED, notified.toInt())
       contentValues.put(STARRED, if (editedMessage.isStarred) 1 else 0)
+      contentValues.put(VIEWED_COLUMN, editedMessage.isViewed.toInt())
     } else if (MessageTypes.isPinnedMessageUpdate(type)) {
       contentValues.put(NOTIFIED, 1)
     }
@@ -3729,6 +3730,7 @@ open class MessageTable(context: Context?, databaseHelper: SignalDatabase) : Dat
       contentValues.put(REVISION_NUMBER, editedMessage.revisionNumber + 1)
       contentValues.put(EXPIRE_STARTED, editedMessage.expireStarted)
       contentValues.put(STARRED, if (editedMessage.isStarred) 1 else 0)
+      contentValues.put(VIEWED_COLUMN, editedMessage.isViewed.toInt())
     } else {
       contentValues.putNull(ORIGINAL_MESSAGE_ID)
     }

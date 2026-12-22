@@ -801,6 +801,14 @@
     <!-- ConversationListItemAction -->
     <string name="ConversationListItemAction_archived_conversations_d">Arşivlenmiş sohbetler (%1$d)</string>
 
+    <!-- ChatListScreen -->
+    <!-- Accessibility description of the icon shown on a chat whose newest message is still sending -->
+    <string name="ChatListScreen__pending">Beklemede</string>
+    <!-- Accessibility description of the icon shown on a chat whose newest message was sent -->
+    <string name="ChatListScreen__sent">Gönderildi</string>
+    <!-- Accessibility description of the icon shown on a chat with an unread message that mentions the user -->
+    <string name="ChatListScreen__unread_mention">Unread mention</string>
+
     <!-- ConversationTitleView -->
     <string name="ConversationTitleView_verified">Doğrulandı</string>
     <string name="ConversationTitleView_you">Siz</string>
@@ -1279,6 +1287,15 @@
     <!-- Button to continue and go to Signal support website -->
     <string name="DeviceSpecificNotificationBottomSheet__continue">Devam et</string>
 
+    <!-- Title in bottom sheet that states that notifications may be delayed because the system Data Saver setting is restricting Signal -->
+    <string name="DataSaverNotificationBottomSheet__notifications_may_be_delayed">Notifications may be delayed due to Data Saver</string>
+    <!-- Message in bottom sheet asking the user to allow Signal unrestricted data so Data Saver stops delaying notifications. "Unrestricted data" is the name of the Android system setting. -->
+    <string name="DataSaverNotificationBottomSheet__allow_unrestricted_data">Data Saver can block Signal from using data while it is in the background. Turning on “Unrestricted data” for Signal may help prevent delayed message notifications.</string>
+    <!-- Button to dismiss the Data Saver notification prompt -->
+    <string name="DataSaverNotificationBottomSheet__no_thanks">Hayır teşekkürler</string>
+    <!-- Button that opens the system settings screen where the user can allow Signal unrestricted data -->
+    <string name="DataSaverNotificationBottomSheet__open_settings">Ayarları aç</string>
+
     <!-- Title of a bottom sheet that is shown when the user is having connectivity issues -->
     <string name="ConnectivityWarningBottomSheet_title">Mesaj alamıyor olabilirsin</string>
     <!-- Body of a bottom sheet that is shown when the user is having connectivity issues -->
@@ -1715,7 +1732,7 @@
     <!-- Update message shown when you removed a member and deleted the group messages on their device, placeholder is the removed member\'s name -->
     <string name="MessageRecord_you_removed_s_and_deleted_their_messages">%1$s kişisini çıkardın ve bu kişinin cihazındaki grup mesajlarını sildin.</string>
     <!-- Update message shown to other admins when an admin removed a member and deleted the group messages on their device, placeholders are the admin\'s name and the removed member\'s name -->
-    <string name="MessageRecord_s_removed_s_and_deleted_their_messages">%1$s removed %2$s and deleted the group messages on their device.</string>
+    <string name="MessageRecord_s_removed_s_and_deleted_their_messages">%1$s %2$s kişisini çıkardı ve bu kişinin cihazındaki grup mesajlarını sildi.</string>
     <!-- Update message shown when you were removed and the group messages were deleted on your device, placeholder is the name of the admin that removed you -->
     <string name="MessageRecord_s_removed_you_and_deleted_your_messages">%1$s seni çıkardı ve cihazındaki grup mesajlarını sildi.</string>
     <string name="MessageRecord_you_left_the_group">Gruptan ayrıldınız.</string>
@@ -2127,6 +2144,14 @@
     <string name="RatingManager_no_thanks">Hayır teşekkürler</string>
     <string name="RatingManager_later">Sonra</string>
 
+    <!-- ChatReactionOverlay -->
+    <!-- Content description for the last slot of the long press reaction bar, which opens the full emoji picker -->
+    <string name="ChatReactionOverlay__more_reactions">Daha fazla tepki</string>
+    <!-- Content description for an emoji in the long press reaction bar. %1$s is the emoji -->
+    <string name="ChatReactionOverlay__react_with">React with %1$s</string>
+    <!-- Content description for the emoji in the long press reaction bar that the user already reacted with; activating it removes the reaction. %1$s is the emoji -->
+    <string name="ChatReactionOverlay__remove_reaction">Remove %1$s reaction</string>
+
     <!-- ReactionsBottomSheetDialogFragment -->
     <string name="ReactionsBottomSheetDialogFragment_all">Tümü · %1$d</string>
     <string name="ReactionsBottomSheetDialogFragment_tap_to_remove">Kaldırmak için dokun</string>
@@ -2373,6 +2398,8 @@
     <string name="CallOverflowPopupWindow__share_screen">Ekran paylaş</string>
     <!-- A clickable button to stop sharing your screen in a call -->
     <string name="CallOverflowPopupWindow__stop_screen_share">Paylaşmayı durdur</string>
+    <!-- Toast shown when the user starts sharing their screen while the Screen security privacy setting is on -->
+    <string name="WebRtcCallActivity__screen_security_share_notice">Screen security hides Signal while sharing</string>
     <!-- A button to take you to a list of participants with raised hands -->
     <string name="CallOverflowPopupWindow__view">Görüntüle</string>
 
@@ -2642,11 +2669,11 @@
     <!-- Sticker pack list section header for highlighted/"blessed" packs. -->
     <string name="StickerManagement_signal_artist_series_header">Signal Tarafından</string>
     <!-- Sticker pack list section header for packs the user has hidden. -->
-    <string name="StickerManagement_hidden_header">Hidden sticker packs</string>
+    <string name="StickerManagement_hidden_header">Gizli çıkartma paketleri</string>
     <!-- Accessibility label for expanding a collapsed section of sticker packs. -->
     <string name="StickerManagement_accessibility_expand_section">Genişlet</string>
     <!-- Accessibility label for collapsing an expanded section of sticker packs. -->
-    <string name="StickerManagement_accessibility_collapse_section">Collapse</string>
+    <string name="StickerManagement_accessibility_collapse_section">Daralt</string>
     <!-- Title shown when sharing a sticker pack with another user. -->
     <string name="StickerManagement_share_sheet_title">Yönlendir</string>
     <!-- Bottom action bar option to select all sticker packs in the list. -->
@@ -2684,9 +2711,9 @@
     <!-- Title of the confirmation dialog shown before hiding a sticker pack. -->
     <string name="StickerManagement_hide_pack_confirmation">Çıkartma paketi gizlensin mi?</string>
     <!-- Body of the confirmation dialog shown before hiding a sticker pack that is not installed. -->
-    <string name="StickerManagement_hide_pack_confirmation_body">Bu işlem, çıkartma paketini mevcut paketlerinde gizleyecektir.</string>
+    <string name="StickerManagement_hide_pack_confirmation_body">Bu işlem, çıkartma paketini kullanılabilir paketler arasında göstermeyecektir.</string>
     <!-- Body of the confirmation dialog shown before hiding an installed sticker pack, which also removes it. -->
-    <string name="StickerManagement_hide_installed_pack_confirmation_body">Bu işlem, çıkartma paketini kaldıracak ve mevcut paketlerinde gizleyecektir.</string>
+    <string name="StickerManagement_hide_installed_pack_confirmation_body">Bu işlem, çıkartma paketini kaldıracak ve kullanılabilir paketler arasında göstermeyecektir.</string>
     <!-- Snackbar shown when a pack is hidden -->
     <string name="StickerManagement_hidden_pack">Çıkartma paketi gizlendi</string>
     <!-- Snackbar action label to undo hiding a sticker pack. -->
@@ -3049,6 +3076,8 @@
     <string name="NotificationChannel_background_connection">Arkaplan bağlantısı</string>
     <!-- Notification channel name for showing call status information (like connection, ongoing, etc.) Not ringing. -->
     <string name="NotificationChannel_call_status">Arama durumu</string>
+    <!-- Notification channel name for alerts related to a call, like a missing microphone permission or a safety number change during a group call. Not ringing. -->
+    <string name="NotificationChannel_call_alerts">Call alerts</string>
     <!-- Notification channel name for occasional alerts to the user. Will appear in the system notification settings as the title of this notification channel. -->
     <string name="NotificationChannel_critical_app_alerts">Kritik uygulama uyarıları</string>
     <!-- Notification channel name for other notifications related to messages. Will appear in the system notification settings as the title of this notification channel. -->
@@ -4109,15 +4138,15 @@
     <string name="DoubleTapEditEducationSheet__got_it">Anladım</string>
 
     <!-- Title for bottom sheet shown when downloading a large file -->
-    <string name="AutoDownloadLargeFileBottomSheet__title">Downloading file.\nTurn on auto-download for large files?</string>
+    <string name="AutoDownloadLargeFileBottomSheet__title">Dosya indiriliyor.\nBüyük dosyalar için otomatik indirme açılsın mı?</string>
     <!-- Caption for bottom sheet shown when downloading a large file. Placeholder for both numbers is the max size limit for autodownloading like "200 MB" -->
-    <string name="AutoDownloadLargeFileBottomSheet__body">This file wasn’t auto-downloaded because it’s larger than %1$s. You can choose if you want to auto-download files larger than %1$s in the future.</string>
+    <string name="AutoDownloadLargeFileBottomSheet__body">Bu dosya %1$s boyutunu aştığı için otomatik olarak indirilmedi. Bundan sonra %1$s boyutunu aşan dosyaların otomatik olarak indirilip indirilmeyeceğini seçebilirsin.</string>
     <!-- Button to disable auto-download of large files -->
-    <string name="AutoDownloadLargeFileBottomSheet__dont_autodownload">Don’t auto-download</string>
+    <string name="AutoDownloadLargeFileBottomSheet__dont_autodownload">Otomatik indirme</string>
     <!-- Button to enable auto-download of large files -->
-    <string name="AutoDownloadLargeFileBottomSheet__autodownload">Auto-download large files</string>
+    <string name="AutoDownloadLargeFileBottomSheet__autodownload">Büyük dosyaları otomatik indir</string>
     <!-- Snackbar shown when enabling auto-download of large files -->
-    <string name="AutoDownloadLargeFile__enabled">Auto-download enabled. You can change this anytime in settings.</string>
+    <string name="AutoDownloadLargeFile__enabled">Otomatik indirme etkinleştirildi. Seçimini istediğin zaman ayarlardan değiştirebilirsin.</string>
 
     <!-- text_secure_normal -->
     <string name="text_secure_normal__menu_new_group">Yeni grup</string>

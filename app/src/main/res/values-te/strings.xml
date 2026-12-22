@@ -801,6 +801,14 @@
     <!-- ConversationListItemAction -->
     <string name="ConversationListItemAction_archived_conversations_d">ఆర్కైవ్ చేయబడ్డ చాట్‌లు (%1$d)</string>
 
+    <!-- ChatListScreen -->
+    <!-- Accessibility description of the icon shown on a chat whose newest message is still sending -->
+    <string name="ChatListScreen__pending">పెండింగ్‌లో ఉంది</string>
+    <!-- Accessibility description of the icon shown on a chat whose newest message was sent -->
+    <string name="ChatListScreen__sent">పంపిన</string>
+    <!-- Accessibility description of the icon shown on a chat with an unread message that mentions the user -->
+    <string name="ChatListScreen__unread_mention">Unread mention</string>
+
     <!-- ConversationTitleView -->
     <string name="ConversationTitleView_verified">ధృవీకరించబడింది</string>
     <string name="ConversationTitleView_you">మీరు</string>
@@ -1279,6 +1287,15 @@
     <!-- Button to continue and go to Signal support website -->
     <string name="DeviceSpecificNotificationBottomSheet__continue">కొనసాగండి</string>
 
+    <!-- Title in bottom sheet that states that notifications may be delayed because the system Data Saver setting is restricting Signal -->
+    <string name="DataSaverNotificationBottomSheet__notifications_may_be_delayed">Notifications may be delayed due to Data Saver</string>
+    <!-- Message in bottom sheet asking the user to allow Signal unrestricted data so Data Saver stops delaying notifications. "Unrestricted data" is the name of the Android system setting. -->
+    <string name="DataSaverNotificationBottomSheet__allow_unrestricted_data">Data Saver can block Signal from using data while it is in the background. Turning on “Unrestricted data” for Signal may help prevent delayed message notifications.</string>
+    <!-- Button to dismiss the Data Saver notification prompt -->
+    <string name="DataSaverNotificationBottomSheet__no_thanks">వద్దు ధన్యవాదాలు</string>
+    <!-- Button that opens the system settings screen where the user can allow Signal unrestricted data -->
+    <string name="DataSaverNotificationBottomSheet__open_settings">సెట్టింగ్‌లను తెరవండి</string>
+
     <!-- Title of a bottom sheet that is shown when the user is having connectivity issues -->
     <string name="ConnectivityWarningBottomSheet_title">మీరు సందేశాలను అందుకోకపోవచ్చు</string>
     <!-- Body of a bottom sheet that is shown when the user is having connectivity issues -->
@@ -1715,7 +1732,7 @@
     <!-- Update message shown when you removed a member and deleted the group messages on their device, placeholder is the removed member\'s name -->
     <string name="MessageRecord_you_removed_s_and_deleted_their_messages">మీరు %1$s ను తొలగించి వారి పరికరంలోని గ్రూప్ సందేశాలను తొలగించారు.</string>
     <!-- Update message shown to other admins when an admin removed a member and deleted the group messages on their device, placeholders are the admin\'s name and the removed member\'s name -->
-    <string name="MessageRecord_s_removed_s_and_deleted_their_messages">%1$s removed %2$s and deleted the group messages on their device.</string>
+    <string name="MessageRecord_s_removed_s_and_deleted_their_messages">%1$s %2$s ను తొలగించి వారి పరికరంలోని గ్రూప్ సందేశాలను తొలగించారు.</string>
     <!-- Update message shown when you were removed and the group messages were deleted on your device, placeholder is the name of the admin that removed you -->
     <string name="MessageRecord_s_removed_you_and_deleted_your_messages">%1$s మిమ్మల్ని తొలగించి మీ పరికరంలోని గ్రూప్ సందేశాలను తొలగించారు.</string>
     <string name="MessageRecord_you_left_the_group">మీరు సమూహన్ని విడిచిపెట్టారు</string>
@@ -2127,6 +2144,14 @@
     <string name="RatingManager_no_thanks">వద్దు ధన్యవాదాలు</string>
     <string name="RatingManager_later">తర్వాత</string>
 
+    <!-- ChatReactionOverlay -->
+    <!-- Content description for the last slot of the long press reaction bar, which opens the full emoji picker -->
+    <string name="ChatReactionOverlay__more_reactions">మరిన్ని ప్రతిస్పందనలు</string>
+    <!-- Content description for an emoji in the long press reaction bar. %1$s is the emoji -->
+    <string name="ChatReactionOverlay__react_with">React with %1$s</string>
+    <!-- Content description for the emoji in the long press reaction bar that the user already reacted with; activating it removes the reaction. %1$s is the emoji -->
+    <string name="ChatReactionOverlay__remove_reaction">Remove %1$s reaction</string>
+
     <!-- ReactionsBottomSheetDialogFragment -->
     <string name="ReactionsBottomSheetDialogFragment_all">అన్నీ · %1$d</string>
     <string name="ReactionsBottomSheetDialogFragment_tap_to_remove">తొలగించడానికి తట్టండి</string>
@@ -2373,6 +2398,8 @@
     <string name="CallOverflowPopupWindow__share_screen">స్క్రీన్‌ను పంచుకోండి</string>
     <!-- A clickable button to stop sharing your screen in a call -->
     <string name="CallOverflowPopupWindow__stop_screen_share">భాగస్వామ్యం చేయడాన్ని ఆపివేయండి</string>
+    <!-- Toast shown when the user starts sharing their screen while the Screen security privacy setting is on -->
+    <string name="WebRtcCallActivity__screen_security_share_notice">Screen security hides Signal while sharing</string>
     <!-- A button to take you to a list of participants with raised hands -->
     <string name="CallOverflowPopupWindow__view">వీక్షణ</string>
 
@@ -2642,11 +2669,11 @@
     <!-- Sticker pack list section header for highlighted/"blessed" packs. -->
     <string name="StickerManagement_signal_artist_series_header">Signal ఆర్టిస్ట్ సిరీస్</string>
     <!-- Sticker pack list section header for packs the user has hidden. -->
-    <string name="StickerManagement_hidden_header">Hidden sticker packs</string>
+    <string name="StickerManagement_hidden_header">దాచిన స్టిక్కర్ ప్యాక్ లు</string>
     <!-- Accessibility label for expanding a collapsed section of sticker packs. -->
     <string name="StickerManagement_accessibility_expand_section">విస్తరించండి</string>
     <!-- Accessibility label for collapsing an expanded section of sticker packs. -->
-    <string name="StickerManagement_accessibility_collapse_section">Collapse</string>
+    <string name="StickerManagement_accessibility_collapse_section">కుదించండి</string>
     <!-- Title shown when sharing a sticker pack with another user. -->
     <string name="StickerManagement_share_sheet_title">వీరికి ఫార్వర్డ్ చేయి</string>
     <!-- Bottom action bar option to select all sticker packs in the list. -->
@@ -3049,6 +3076,8 @@
     <string name="NotificationChannel_background_connection">బ్యాక్‌గ్రౌండ్ కనెక్షన్</string>
     <!-- Notification channel name for showing call status information (like connection, ongoing, etc.) Not ringing. -->
     <string name="NotificationChannel_call_status">కాల్ స్థితి</string>
+    <!-- Notification channel name for alerts related to a call, like a missing microphone permission or a safety number change during a group call. Not ringing. -->
+    <string name="NotificationChannel_call_alerts">Call alerts</string>
     <!-- Notification channel name for occasional alerts to the user. Will appear in the system notification settings as the title of this notification channel. -->
     <string name="NotificationChannel_critical_app_alerts">క్లిష్టమైన యాప్ అలర్ట్స్</string>
     <!-- Notification channel name for other notifications related to messages. Will appear in the system notification settings as the title of this notification channel. -->
@@ -4109,15 +4138,15 @@
     <string name="DoubleTapEditEducationSheet__got_it">అర్థమైంది</string>
 
     <!-- Title for bottom sheet shown when downloading a large file -->
-    <string name="AutoDownloadLargeFileBottomSheet__title">Downloading file.\nTurn on auto-download for large files?</string>
+    <string name="AutoDownloadLargeFileBottomSheet__title">ఫైల్ డౌన్ లోడ్ అవుతోంది.\nపెద్ద ఫైల్స్ ఆటో-డౌన్‌లోడ్‌ను ప్రారంభించాలా?</string>
     <!-- Caption for bottom sheet shown when downloading a large file. Placeholder for both numbers is the max size limit for autodownloading like "200 MB" -->
-    <string name="AutoDownloadLargeFileBottomSheet__body">This file wasn’t auto-downloaded because it’s larger than %1$s. You can choose if you want to auto-download files larger than %1$s in the future.</string>
+    <string name="AutoDownloadLargeFileBottomSheet__body">ఈ ఫైల్ పరిమాణం %1$s కంటే ఎక్కువగా ఉన్నందున ఆటో-డౌన్ లోడ్ కాలేదు. భవిష్యత్తులో %1$s కంటే పెద్ద ఫైల్స్ ను ఆటో-డౌన్ లోడ్ చేయాలా వద్దా అనేది మీరు ఎంచుకోవచ్చు.</string>
     <!-- Button to disable auto-download of large files -->
-    <string name="AutoDownloadLargeFileBottomSheet__dont_autodownload">Don’t auto-download</string>
+    <string name="AutoDownloadLargeFileBottomSheet__dont_autodownload">ఆటో-డౌన్ లోడ్ చేయవద్దు</string>
     <!-- Button to enable auto-download of large files -->
-    <string name="AutoDownloadLargeFileBottomSheet__autodownload">Auto-download large files</string>
+    <string name="AutoDownloadLargeFileBottomSheet__autodownload">పెద్ద ఫైల్స్ ను ఆటో-డౌన్ లోడ్ చేయండి</string>
     <!-- Snackbar shown when enabling auto-download of large files -->
-    <string name="AutoDownloadLargeFile__enabled">Auto-download enabled. You can change this anytime in settings.</string>
+    <string name="AutoDownloadLargeFile__enabled">ఆటో-డౌన్ లోడ్ ప్రారంభించబడింది. మీరు దీన్ని ఎప్పుడైనా సెట్టింగ్‌లలో మార్చుకోవచ్చు.</string>
 
     <!-- text_secure_normal -->
     <string name="text_secure_normal__menu_new_group">కొత్త సమూహం</string>

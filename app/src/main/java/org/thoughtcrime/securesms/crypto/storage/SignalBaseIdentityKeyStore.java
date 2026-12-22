@@ -248,6 +248,10 @@ public class SignalBaseIdentityKeyStore {
     cache.invalidate(addressName);
   }
 
+  public void invalidateAll() {
+    cache.invalidateAll();
+  }
+
   // Whatnoww changed: Added automatic acceptance for previously stored identity changes.
   /** Accept previously stored changes too, so conversation pre-send checks do not require a dialog. */
   private @Nullable IdentityStoreRecord acceptPendingIdentity(@NonNull String addressName) {
@@ -372,6 +376,10 @@ public class SignalBaseIdentityKeyStore {
       synchronized (this) {
         cache.remove(addressName);
       }
+    }
+
+    public synchronized void invalidateAll() {
+      cache.clear();
     }
 
     /**
