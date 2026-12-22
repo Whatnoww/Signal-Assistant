@@ -62,6 +62,7 @@ import org.signal.storage.database.DatabaseSecretProvider;
 import org.signal.storage.database.SqlCipherLibraryLoader;
 import org.signal.storage.keyvalue.PlainTextKeyValueStore;
 import org.thoughtcrime.securesms.apkupdate.ApkUpdateRefreshListener;
+import org.thoughtcrime.securesms.assistant.jobs.GatewayWorkJob;
 import org.thoughtcrime.securesms.avatar.AvatarPickerStorage;
 import org.thoughtcrime.securesms.backup.v2.BackupRepository;
 import org.thoughtcrime.securesms.clockskew.ClockSkewDetector;
@@ -245,7 +246,7 @@ public class ApplicationContext extends Application implements AppForegroundObse
               .addNonBlocking(SealedSenderConstraint::refreshAndRotateIfNeeded)
               .addNonBlocking(StorageSyncHelper::scheduleRoutineSync)
               .addNonBlocking(this::beginJobLoop)
-              .addNonBlocking(org.thoughtcrime.securesms.jobs.GatewayWorkJob::recover)
+              .addNonBlocking(GatewayWorkJob::recover)
               .addNonBlocking(EmojiSource::refresh)
               .addNonBlocking(() -> AppDependencies.getGiphyMp4Cache().onAppStart(this))
               .addNonBlocking(AppDependencies::getBillingApi)

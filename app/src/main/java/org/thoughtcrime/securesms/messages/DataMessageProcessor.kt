@@ -21,6 +21,7 @@ import org.signal.emoji.EmojiUtil
 import org.signal.libsignal.zkgroup.receipts.ReceiptCredentialPresentation
 import org.signal.network.util.Preconditions
 import org.signal.remoteconfig.RemoteConfig
+import org.thoughtcrime.securesms.assistant.integration.AssistantMessages
 import org.thoughtcrime.securesms.attachments.Attachment
 import org.thoughtcrime.securesms.attachments.LocalStickerAttachment
 import org.thoughtcrime.securesms.attachments.PointerAttachment
@@ -55,15 +56,11 @@ import org.thoughtcrime.securesms.database.model.databaseprotos.PollTerminate
 import org.thoughtcrime.securesms.database.model.toBodyRangeList
 import org.thoughtcrime.securesms.database.withAttachments
 import org.thoughtcrime.securesms.dependencies.AppDependencies
-import org.thoughtcrime.securesms.gateway.GatewayCommand
-import org.thoughtcrime.securesms.github.GitHubAutoReply
 import org.thoughtcrime.securesms.groups.BadGroupIdException
 import org.thoughtcrime.securesms.groups.GroupAccessControl
 import org.thoughtcrime.securesms.groups.GroupId
 import org.thoughtcrime.securesms.jobs.AttachmentDownloadJob
 import org.thoughtcrime.securesms.jobs.DirectoryRefreshJob
-import org.thoughtcrime.securesms.jobs.GatewayCommandJob
-import org.thoughtcrime.securesms.jobs.GitHubAutoReplyJob
 import org.thoughtcrime.securesms.jobs.GroupV2UpdateSelfProfileKeyJob
 import org.thoughtcrime.securesms.jobs.PaymentLedgerUpdateJob
 import org.thoughtcrime.securesms.jobs.PaymentTransactionCheckJob
@@ -177,7 +174,7 @@ object DataMessageProcessor {
 
     var insertResult: InsertResult? = null
     var messageId: MessageId? = null
-    var commandRequestId: Long? = null
+    var acceptsCommands = false
     SignalTrace.beginSection("DataMessageProcessor#messageInsert")
     when {
       message.isInvalid -> handleInvalidMessage(context, senderRecipient.id, groupId, envelope.clientTimestamp!!)
@@ -192,25 +189,11 @@ object DataMessageProcessor {
       message.giftBadge != null -> insertResult = handleGiftMessage(context, envelope, metadata, message, senderRecipient, threadRecipient.id, receivedTime)
       message.isMediaMessage -> {
         insertResult = handleMediaMessage(context, envelope, metadata, message, senderRecipient, threadRecipient, groupId, receivedTime, localMetrics, batchCache)
-        if (message.attachments.isEmpty() && message.sticker == null && message.preview.isEmpty()) {
-          if (message.quote != null) {
-            if (groupId != null && message.isGatewayReply()) commandRequestId = insertResult?.messageId
-          } else if (message.contact.isEmpty()) {
-            // Body ranges alone are still a text-only command.
-            commandRequestId = insertResult?.messageId
-          } else if (insertResult != null && groupId == null && !senderRecipient.isSelf && !senderRecipient.isBlocked &&
-            !senderRecipient.isHidden && SignalStore.account.isPrimaryDevice && GitHubAutoReply.isConfigured()
-          ) {
-            // The legacy contact mapper discards the wire ACI. Keep only that identifier for
-            // Assistant, without enabling the new contact UI or changing the stored card.
-            val wireAci = if (RemoteConfig.contactSharingV2) null else ACI.parseOrNull(message.contact.singleOrNull()?.aciBinary)?.takeIf { it.isValid }
-            batchCache.addJob(GatewayCommandJob(insertResult.messageId, wireAci))
-          }
-        }
+        acceptsCommands = true
       }
       message.body != null -> {
         insertResult = handleTextMessage(context, envelope, metadata, message, senderRecipient, threadRecipient, groupId, receivedTime, localMetrics, batchCache)
-        commandRequestId = insertResult?.messageId
+        acceptsCommands = true
       }
       message.groupCallUpdate != null -> handleGroupCallUpdateMessage(envelope, senderRecipient.id, groupId, batchCache)
       message.pollCreate != null -> insertResult = handlePollCreate(context, envelope, metadata, message, senderRecipient, threadRecipient, groupId, receivedTime)
@@ -220,15 +203,8 @@ object DataMessageProcessor {
       message.unpinMessage != null -> messageId = handleUnpinMessage(envelope, message, senderRecipient, threadRecipient, earlyMessageCacheEntry, batchCache)
       message.adminDelete != null -> messageId = handleAdminRemoteDelete(context, envelope, message, senderRecipient, threadRecipient, earlyMessageCacheEntry, batchCache)
     }
-    if (commandRequestId != null && !senderRecipient.isSelf && !senderRecipient.isBlocked && GitHubAutoReply.isCommandCandidate(message.body)) {
-      val body = message.body.orEmpty()
-      if (GatewayCommand.candidate(body) || body in org.thoughtcrime.securesms.gateway.GatewayController.helpAliases || body == "!scan" && groupId == null) {
-        batchCache.addJob(GatewayCommandJob(commandRequestId, requiresQuote = message.quote != null))
-      } else batchCache.addJob(GitHubAutoReplyJob(commandRequestId))
-    }
-    if (groupId != null && org.thoughtcrime.securesms.gateway.GatewayRuntime.observes(groupId.toString()) && insertResult != null && !senderRecipient.isSelf && !senderRecipient.isBlocked &&
-      message.storyContext == null && !message.isStoryReaction && (message.isMediaMessage || message.body != null)) {
-      batchCache.addJob(org.thoughtcrime.securesms.jobs.GatewayWorkJob(insertResult.messageId, true, groupId.toString()))
+    if (insertResult != null) {
+      AssistantMessages.onInserted(message, senderRecipient, groupId, insertResult.messageId, acceptsCommands, batchCache)
     }
     SignalTrace.endSection()
 
@@ -954,13 +930,6 @@ object DataMessageProcessor {
     } else {
       null
     }
-  }
-
-  private fun DataMessage.isGatewayReply(): Boolean {
-    val target = quote ?: return false
-    return (target.id ?: 0L) > 0 && target.groupId == null && GatewayCommand.replyCandidate(body.orEmpty()) &&
-      contact.isEmpty() && bodyRanges.none { it.mentionAci != null || it.mentionAciBinary != null } &&
-      pollCreate == null && pollVote == null && pollTerminate == null && pinMessage == null && unpinMessage == null && adminDelete == null
   }
 
   @Throws(StorageFailedException::class)

@@ -451,15 +451,12 @@ may leave no final crash entry in Signal's own log.
 
 ## Code map and verification
 
-| Component | Responsibility |
-| --- | --- |
-| `gateway/GatewayConfiguration.kt` | XML snapshots, defaults and safe DOM mutations |
-| `gateway/GatewayCommands.kt`, `GatewayController.kt` | Argument parsing, authorization, help and private command results |
-| `gateway/GatewayStore.kt` | Separate encrypted store and atomic transitions |
-| `gateway/GatewayEngine.kt` | Intake, batches, decisions, reminders and cleanup |
-| `gateway/SignalGatewayPlatform.kt`, `GatewayRuntime.kt` | Native Signal effects, send receipts and reconciliation |
-| `jobs/Gateway*Job.kt` | Persistent command, workflow and DM scan workers |
-| `groups/GatewayGroupActions.java` | Guarded native actions; admission clears internal room bans and removals never ban |
+The [Assistant code map](../assistant.md) covers command routing, configuration,
+persistent jobs and test commands. In the [Gateway package](../../app/src/main/java/org/thoughtcrime/securesms/assistant/gateway),
+`GatewayEngine` handles intake, reviews, reminders and cleanup. `GatewayStore`
+records transitions in a separate encrypted database. `GatewayRuntime` and
+`SignalGatewayPlatform` connect that workflow to Signal. Native group actions
+remain in `groups/GatewayGroupActions.java`.
 
 Run the focused Gateway tests alongside the existing Assistant, blocklist,
 Group V2 processor and incoming-message regressions. The tests cover shared and

@@ -4,6 +4,7 @@ import org.signal.core.models.ServiceId
 import org.signal.core.models.recipients.RecipientId
 import org.signal.core.util.logging.Log
 import org.signal.core.util.logging.Log.tag
+import org.thoughtcrime.securesms.assistant.gateway.GatewayRuntime
 import org.thoughtcrime.securesms.database.GroupTable
 import org.thoughtcrime.securesms.database.SignalDatabase
 import org.thoughtcrime.securesms.database.documents.NetworkFailure
@@ -82,8 +83,8 @@ class AdminDeleteSendJob private constructor(
   }
 
   override fun run(): Result {
-    if (!org.thoughtcrime.securesms.gateway.GatewayRuntime.mayDelete(context, messageId)) {
-      org.thoughtcrime.securesms.gateway.GatewayRuntime.deleteFinished(context, messageId)
+    if (!GatewayRuntime.mayDelete(context, messageId)) {
+      GatewayRuntime.deleteFinished(context, messageId)
       return Result.success()
     }
     if (!SignalStore.account.isRegistered) {
@@ -163,7 +164,7 @@ class AdminDeleteSendJob private constructor(
 
     if (existingNetworkFailures.isEmpty() && existingIdentityMismatches.isEmpty() && recipientIds.isEmpty()) {
       SignalDatabase.messages.markAsSentAdminDelete(messageId)
-      org.thoughtcrime.securesms.gateway.GatewayRuntime.deleteFinished(context, messageId)
+      GatewayRuntime.deleteFinished(context, messageId)
       return Result.success()
     } else if (existingIdentityMismatches.isNotEmpty()) {
       Log.w(TAG, "Failing because there were ${existingIdentityMismatches.size} identity mismatches.")
@@ -175,7 +176,7 @@ class AdminDeleteSendJob private constructor(
   }
 
   override fun onFailure() {
-    org.thoughtcrime.securesms.gateway.GatewayRuntime.deleteFinished(context, messageId)
+    GatewayRuntime.deleteFinished(context, messageId)
     Log.w(TAG, "Failed to send admin delete to all recipients! ${initialRecipientCount - recipientIds.size} /  $initialRecipientCount. Marking remaining non-identity mismatched failures as network failure.")
     val message = SignalDatabase.messages.getMessageRecordOrNull(messageId)
     if (message == null) {

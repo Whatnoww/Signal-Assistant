@@ -23,6 +23,7 @@ import org.signal.network.service.SendRequest
 import org.signal.network.service.SentTranscripts
 import org.signal.remoteconfig.RemoteConfig
 import org.thoughtcrime.securesms.BuildConfig
+import org.thoughtcrime.securesms.assistant.gateway.GatewayRuntime
 import org.thoughtcrime.securesms.attachments.Attachment
 import org.thoughtcrime.securesms.attachments.DatabaseAttachment
 import org.thoughtcrime.securesms.crypto.SealedSenderAccessUtil
@@ -175,7 +176,7 @@ class IndividualSendJobV2 private constructor(parameters: Parameters, private va
       Log.w(TAG, "${logPrefix(message.sentTimeMillis)} Message was already sent. Ignoring.")
       return Result.success()
     }
-    if (!org.thoughtcrime.securesms.gateway.GatewayRuntime.maySend(context, message.sentTimeMillis, message.threadRecipient.id.toLong(), messageId)) {
+    if (!GatewayRuntime.maySend(context, message.sentTimeMillis, message.threadRecipient.id.toLong(), messageId)) {
       SignalDatabase.messages.markAsSentFailed(messageId)
       return Result.success()
     }
@@ -194,7 +195,7 @@ class IndividualSendJobV2 private constructor(parameters: Parameters, private va
 
     val recipient = message.threadRecipient.fresh().validated(message.sentTimeMillis).getOrElse { return it }
 
-    if (!org.thoughtcrime.securesms.gateway.GatewayRuntime.preservesContact(context, message.threadRecipient.id.toLong(), message.sentTimeMillis)) {
+    if (!GatewayRuntime.preservesContact(context, message.threadRecipient.id.toLong(), message.sentTimeMillis)) {
       RecipientUtil.shareProfileIfFirstSecureMessage(message.threadRecipient)
     }
 
@@ -232,9 +233,9 @@ class IndividualSendJobV2 private constructor(parameters: Parameters, private va
           SignalDatabase.pendingPniSignatureMessages.insertIfNecessary(recipient.id, message.sentTimeMillis, syntheticResult)
         }
 
-        org.thoughtcrime.securesms.gateway.GatewayRuntime.acknowledged(context, message.threadRecipient.id.toLong(), message.sentTimeMillis, messageId)
+        GatewayRuntime.acknowledged(context, message.threadRecipient.id.toLong(), message.sentTimeMillis, messageId)
         SignalDatabase.messages.markAsSent(messageId, success.sentSealedSender)
-        org.thoughtcrime.securesms.gateway.GatewayRuntime.sent(context, message.threadRecipient.id.toLong(), message.sentTimeMillis, messageId)
+        GatewayRuntime.sent(context, message.threadRecipient.id.toLong(), message.sentTimeMillis, messageId)
         PushSendJob.markAttachmentsUploaded(messageId, message)
 
         SignalDatabase.threads.updateSilently(threadId, false)
@@ -469,7 +470,7 @@ class IndividualSendJobV2 private constructor(parameters: Parameters, private va
   override fun onFailure() {
     SignalLocalMetrics.IndividualMessageSend.cancel(messageId)
     SignalDatabase.messages.markAsSentFailed(messageId)
-    org.thoughtcrime.securesms.gateway.GatewayRuntime.failed(context, messageId)
+    GatewayRuntime.failed(context, messageId)
     PushSendJob.notifyMediaMessageDeliveryFailed(context, messageId)
   }
 

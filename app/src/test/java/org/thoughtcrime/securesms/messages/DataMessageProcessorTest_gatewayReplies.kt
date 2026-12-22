@@ -19,16 +19,16 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.signal.core.models.storage.KeepMessagesDuration
 import org.signal.libsignal.protocol.message.CiphertextMessage
+import org.thoughtcrime.securesms.assistant.commands.CommandController
+import org.thoughtcrime.securesms.assistant.jobs.GatewayCommandJob
+import org.thoughtcrime.securesms.assistant.jobs.GitHubAutoReplyJob
 import org.thoughtcrime.securesms.database.MessageType
 import org.thoughtcrime.securesms.database.SignalDatabase
 import org.thoughtcrime.securesms.database.model.MessageRecord
 import org.thoughtcrime.securesms.database.model.MmsMessageRecord
 import org.thoughtcrime.securesms.dependencies.AppDependencies
-import org.thoughtcrime.securesms.gateway.GatewayController
 import org.thoughtcrime.securesms.jobmanager.Job
 import org.thoughtcrime.securesms.jobmanager.JsonJobData
-import org.thoughtcrime.securesms.jobs.GatewayCommandJob
-import org.thoughtcrime.securesms.jobs.GitHubAutoReplyJob
 import org.thoughtcrime.securesms.jobs.SendDeliveryReceiptJob
 import org.thoughtcrime.securesms.mms.IncomingMessage
 import org.thoughtcrime.securesms.recipients.Recipient
@@ -62,8 +62,8 @@ class DataMessageProcessorTest_gatewayReplies {
     every { AppDependencies.jobManager.addFactoryEmptyListener(SendDeliveryReceiptJob.KEY, any()) } returns mockk()
     mockkObject(MessageContentProcessor.Companion)
     every { MessageContentProcessor.handleGv2PreProcessing(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns MessageContentProcessor.Gv2PreProcessResult.GROUP_UP_TO_DATE
-    mockkObject(GatewayController)
-    every { GatewayController.handle(any(), any<MessageRecord>(), null) } answers {
+    mockkObject(CommandController)
+    every { CommandController.handle(any(), any<MessageRecord>(), null) } answers {
       handled += secondArg<MessageRecord>()
       true
     }
@@ -84,7 +84,7 @@ class DataMessageProcessorTest_gatewayReplies {
   }
 
   @After fun tearDown() {
-    unmockkObject(GatewayController)
+    unmockkObject(CommandController)
     unmockkObject(MessageContentProcessor.Companion)
   }
 

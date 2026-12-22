@@ -28,6 +28,7 @@ import androidx.annotation.WorkerThread;
 import org.signal.core.models.recipients.RecipientId;
 import org.signal.core.util.eventbus.EventBus;
 import org.signal.core.util.logging.Log;
+import org.thoughtcrime.securesms.assistant.gateway.GatewayAudience;
 import org.thoughtcrime.securesms.attachments.Attachment;
 import org.signal.core.models.database.AttachmentId;
 import org.thoughtcrime.securesms.attachments.DatabaseAttachment;
@@ -246,7 +247,7 @@ public class MessageSender {
       InsertResult insertResult      = database.insertMessageOutbox(applyUniversalExpireTimerIfNecessary(context, recipient, message, allocatedThreadId), allocatedThreadId, sendType != SendType.SIGNAL, insertListener);
       long         messageId         = insertResult.getMessageId();
 
-      if (!assistantAudience.isEmpty()) org.thoughtcrime.securesms.gateway.GatewayAudience.prepareReceipts(context, messageId, assistantAudience);
+      if (!assistantAudience.isEmpty()) GatewayAudience.prepareReceipts(context, messageId, assistantAudience);
 
 
       if (message.getThreadRecipient().isGroup()) {
@@ -565,7 +566,7 @@ public class MessageSender {
 
   public static void resendGroupMessage(@NonNull Context context, @NonNull MessageRecord messageRecord, @NonNull Set<RecipientId> filterRecipientIds) {
     if (!messageRecord.isMms()) throw new AssertionError("Not Group");
-    sendGroupPush(context, messageRecord.getToRecipient(), messageRecord.getId(), filterRecipientIds, Collections.emptyList(), org.thoughtcrime.securesms.gateway.GatewayAudience.metadata(context, messageRecord.getId()));
+    sendGroupPush(context, messageRecord.getToRecipient(), messageRecord.getId(), filterRecipientIds, Collections.emptyList(), GatewayAudience.metadata(context, messageRecord.getId()));
     onMessageSent();
   }
 
@@ -610,7 +611,7 @@ public class MessageSender {
                                                    .map(it -> it.attachmentId)
                                                    .orElse(null);
 
-    String audience = recipient.isPushV2Group() ? org.thoughtcrime.securesms.gateway.GatewayAudience.metadata(context, messageId) : "";
+    String audience = recipient.isPushV2Group() ? GatewayAudience.metadata(context, messageId) : "";
     if (audience.isEmpty()) sendMessageInternal(context, recipient, sendType, messageId, quoteAttachmentId, Collections.emptyList());
     else sendGroupPush(context, recipient, messageId, Collections.emptySet(), Collections.emptyList(), audience);
 

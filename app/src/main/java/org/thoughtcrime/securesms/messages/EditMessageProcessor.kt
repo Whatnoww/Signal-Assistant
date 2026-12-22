@@ -4,6 +4,8 @@ import android.content.Context
 import org.signal.core.models.recipients.RecipientId
 import org.signal.core.util.UuidUtil
 import org.signal.core.util.orNull
+import org.thoughtcrime.securesms.assistant.gateway.GatewayRuntime
+import org.thoughtcrime.securesms.assistant.jobs.GatewayWorkJob
 import org.thoughtcrime.securesms.database.MessageTable.InsertResult
 import org.thoughtcrime.securesms.database.MessageType
 import org.thoughtcrime.securesms.database.SignalDatabase
@@ -97,10 +99,10 @@ object EditMessageProcessor {
 
     if (insertResult != null) {
       batchCache.addDeliveryReceipt(senderRecipient.id, groupId, message.timestamp!!, MessageId(insertResult.messageId))
-      if (groupId != null && org.thoughtcrime.securesms.gateway.GatewayRuntime.observes(groupId.toString()) &&
+      if (groupId != null && GatewayRuntime.observes(groupId.toString()) &&
         !senderRecipient.isSelf && !senderRecipient.isBlocked && targetMessage.parentStoryId == null) {
         // Edits remain ineligible as screening answers, but still need room moderation.
-        batchCache.addJob(org.thoughtcrime.securesms.jobs.GatewayWorkJob(insertResult.messageId, true, groupId.toString()))
+        batchCache.addJob(GatewayWorkJob(insertResult.messageId, true, groupId.toString()))
       }
 
       if (insertResult.needsThreadUpdate) {

@@ -14,6 +14,8 @@ DO NOT USE THIS AS YOUR PERSONAL CLIENT YOUR SECURITY IS EXPLICITLY REDUCED.
 - [Contact checks by DM](docs/commands/README.md#checking-a-shared-contact) for anyone who shares a Signal contact card, including noncontacts.
 - [Group cleanup](docs/commands/README.md#group-cleanup) for unregistered accounts, group bans, blocklisted accounts and messages from former members.
 
+For development, see the [Assistant code map and test commands](docs/assistant.md).
+
 ## ACI reporting groups
 
 When someone joins either configured group, the bot posts their name and ACI

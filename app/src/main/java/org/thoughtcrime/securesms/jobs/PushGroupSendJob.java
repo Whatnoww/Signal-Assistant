@@ -12,6 +12,8 @@ import org.signal.core.util.SetUtil;
 import org.signal.core.util.Util;
 import org.signal.core.util.logging.Log;
 import org.signal.libsignal.protocol.NoSessionException;
+import org.thoughtcrime.securesms.assistant.gateway.GatewayAudience;
+import org.thoughtcrime.securesms.assistant.gateway.GatewayRuntime;
 import org.thoughtcrime.securesms.attachments.Attachment;
 import org.thoughtcrime.securesms.database.GroupReceiptTable;
 import org.thoughtcrime.securesms.database.GroupReceiptTable.GroupReceiptInfo;
@@ -27,7 +29,6 @@ import org.thoughtcrime.securesms.database.model.MessageId;
 import org.thoughtcrime.securesms.database.model.MessageRecord;
 import org.thoughtcrime.securesms.database.model.RecipientRecord;
 import org.thoughtcrime.securesms.dependencies.AppDependencies;
-import org.thoughtcrime.securesms.gateway.GatewayAudience;
 import org.thoughtcrime.securesms.groups.GroupAccessControl;
 import org.thoughtcrime.securesms.groups.GroupId;
 import org.thoughtcrime.securesms.jobmanager.Job;
@@ -230,7 +231,7 @@ public final class PushGroupSendJob extends PushSendJob {
       log(TAG, String.valueOf(message.getSentTimeMillis()), "Message " + messageId + " was already sent. Ignoring.");
       return;
     }
-    if (!org.thoughtcrime.securesms.gateway.GatewayRuntime.maySend(context, message.getSentTimeMillis(), message.getThreadRecipient().getId().toLong(), messageId)) {
+    if (!GatewayRuntime.maySend(context, message.getSentTimeMillis(), message.getThreadRecipient().getId().toLong(), messageId)) {
       database.markAsSentFailed(messageId);
       return;
     }
@@ -300,7 +301,7 @@ public final class PushGroupSendJob extends PushSendJob {
         target = target.stream().filter(r -> delivery.getAllowed().contains(r.getId())).collect(Collectors.toList());
         if (target.isEmpty() && !skipMissing) {
           database.markAsSentFailed(messageId);
-          org.thoughtcrime.securesms.gateway.GatewayRuntime.failed(context, messageId);
+          GatewayRuntime.failed(context, messageId);
           return;
         }
       }
@@ -330,7 +331,7 @@ public final class PushGroupSendJob extends PushSendJob {
   @Override
   public void onFailure() {
     SignalDatabase.messages().markAsSentFailed(messageId);
-    org.thoughtcrime.securesms.gateway.GatewayRuntime.failed(context, messageId);
+    GatewayRuntime.failed(context, messageId);
   }
 
   private List<SendMessageResult> deliver(OutgoingMessage message, @Nullable MessageRecord originalEditedMessage, @NonNull Recipient groupRecipient, @NonNull GroupRecord groupRecord, @NonNull List<Recipient> destinations)
@@ -562,9 +563,9 @@ public final class PushGroupSendJob extends PushSendJob {
       }
     }
     if (existingNetworkFailures.isEmpty() && existingIdentityMismatches.isEmpty()) {
-      org.thoughtcrime.securesms.gateway.GatewayRuntime.acknowledged(context, message.getThreadRecipient().getId().toLong(), message.getSentTimeMillis(), messageId);
+      GatewayRuntime.acknowledged(context, message.getThreadRecipient().getId().toLong(), message.getSentTimeMillis(), messageId);
       database.markAsSent(messageId);
-      org.thoughtcrime.securesms.gateway.GatewayRuntime.sent(context, message.getThreadRecipient().getId().toLong(), message.getSentTimeMillis(), messageId);
+      GatewayRuntime.sent(context, message.getThreadRecipient().getId().toLong(), message.getSentTimeMillis(), messageId);
 
       markAttachmentsUploaded(messageId, message);
 

@@ -4,6 +4,7 @@ import android.app.Application;
 
 import androidx.annotation.NonNull;
 
+import org.thoughtcrime.securesms.assistant.jobs.AssistantJobs;
 import org.thoughtcrime.securesms.database.SignalDatabase;
 import org.thoughtcrime.securesms.jobmanager.Constraint;
 import org.thoughtcrime.securesms.jobmanager.ConstraintObserver;
@@ -138,9 +139,9 @@ public final class JobManagerFactories {
 
   public static Map<String, Job.Factory> getJobFactories(@NonNull Application application) {
     return new HashMap<>() {{
+      putAll(AssistantJobs.factories());
       put(AccountConsistencyWorkerJob.KEY,             new AccountConsistencyWorkerJob.Factory());
       put(AdminDeleteSendJob.KEY,                      new AdminDeleteSendJob.Factory());
-      put(GatewayIsolationDeleteJob.KEY,               new GatewayIsolationDeleteJob.Factory());
       put(AnalyzeDatabaseJob.KEY,                      new AnalyzeDatabaseJob.Factory());
       put(ApkUpdateJob.KEY,                            new ApkUpdateJob.Factory());
       put(ArchiveAttachmentBackfillJob.KEY,            new ArchiveAttachmentBackfillJob.Factory());
@@ -306,13 +307,6 @@ public final class JobManagerFactories {
       put(SenderKeyDistributionSendJob.KEY,            new SenderKeyDistributionSendJob.Factory());
       put(SendDeliveryReceiptJob.KEY,                  new SendDeliveryReceiptJob.Factory());
       put(SendPaymentsActivatedJob.KEY,                new SendPaymentsActivatedJob.Factory());
-      put(GitHubAutoReplyJob.KEY,                      new GitHubAutoReplyJob.Factory());
-      put(GitHubAutoReplyRefreshJob.KEY,               new GitHubAutoReplyRefreshJob.Factory());
-      put(GatewayWorkJob.KEY,                          new GatewayWorkJob.Factory());
-      put(GatewayHelpJob.KEY,                          new GatewayHelpJob.Factory());
-      put(GatewayRequestPollJob.KEY,                   new GatewayRequestPollJob.Factory());
-      put(GatewayCommandJob.KEY,                       new GatewayCommandJob.Factory());
-      put(GatewayDmScanRefreshJob.KEY,                  new GatewayDmScanRefreshJob.Factory());
       put(SendReadReceiptJob.KEY,                      new SendReadReceiptJob.Factory());
       put(SendRetryReceiptJob.KEY,                     new SendRetryReceiptJob.Factory());
       put(SendViewedReceiptJob.KEY,                    new SendViewedReceiptJob.Factory());
