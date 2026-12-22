@@ -120,8 +120,8 @@ the [configured blocklist group](../../README.md#adding-people-to-the-blocklist-
 They can use `!blocklist add admin @user` or `!blocklist add @user` in any shared
 Signal V2 group. The first adds an admin without a spam report and requires
 a mention. The second reports the person when they join as an ordinary
-member. To add an ordinary member, admins can also reply to a current
-member's message with `!blocklist add`.
+member. To add an ordinary member, admins can also reply to the person's
+message with `!blocklist add`, even after they leave or are removed.
 
 The `group-aci` help section describes [`!aci @user`](../commands/README.md#looking-up-a-group-members-aci).
 Only current admins of the group where the command was sent receive the result.
@@ -129,7 +129,11 @@ Only current admins of the group where the command was sent receive the result.
 The `group-cleanup` help section covers [group-wide and targeted cleanup](../commands/README.md#group-cleanup).
 Replying with `!cleanup` targets the message author. If they have already
 left or been removed, Assistant only requests deletion of eligible messages.
-Gateway treats removals requested through `!cleanup` as manual admin actions.
+The `group-blocklist-cleanup` section appears for current group admins when
+both `!cleanup` and `!blocklist` are active. Send `!blocklist cleanup` on its
+own to remove listed members and request deletion of listed accounts' eligible
+messages from the last 48 hours in this group, including former members' posts.
+Gateway treats removals through either cleanup command as manual admin actions.
 Removing someone from a lobby this way leaves separate source join requests alone.
 
 The exact command-family triggers `!gateway`, `!question`, `!groupid`, `!approve`, `!deny`, `!blocklist`, `!aci`, `!cleanup` and

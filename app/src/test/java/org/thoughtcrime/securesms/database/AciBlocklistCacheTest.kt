@@ -107,6 +107,19 @@ class AciBlocklistCacheTest {
   }
 
   @Test
+  fun `destructive cleanup requires a fresh download and preserves the cache on failure`() {
+    assertEquals(setOf(FIRST_ACI), GroupTable.getBlocklist())
+    offline = true
+    assertNull(GroupTable.refreshBlocklist())
+    assertEquals(setOf(FIRST_ACI), GroupTable.getCachedBlocklist())
+    offline = false
+    remoteBody = ""
+    assertEquals(emptySet<String>(), GroupTable.refreshBlocklist())
+    assertEquals(3, requests.size)
+    requests.drop(1).forEach { assertEquals("no-cache", it.header("Cache-Control")) }
+  }
+
+  @Test
   fun `failed first check leaves cache unavailable`() {
     offline = true
     assertEquals(emptySet<String>(), GroupTable.getBlocklist(forceRefresh = true))

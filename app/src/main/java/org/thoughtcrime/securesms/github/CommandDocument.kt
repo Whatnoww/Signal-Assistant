@@ -7,6 +7,8 @@ package org.thoughtcrime.securesms.github
 
 import okio.ByteString.Companion.encodeUtf8
 import org.thoughtcrime.securesms.database.model.Mention
+import org.thoughtcrime.securesms.groups.GroupId
+import org.thoughtcrime.securesms.groups.v2.GroupInviteLinkUrl
 import org.w3c.dom.Document
 import org.w3c.dom.Element
 import org.w3c.dom.Node
@@ -253,13 +255,27 @@ internal class CommandDocument private constructor(internal val document: Docume
   fun moveGroup(category: String, groupId: String): Boolean {
     val response = groupListResponse()
     val target = requireCategory(response, category)
-    val matches = response.descendants("group").filter { it.value("groupid") == groupId }
+    val matches = response.descendants("group").filter { it.matchesGroupForMove(groupId) }
     if (matches.isEmpty()) throw AdminCommandException("This group is not on the !groups list. Use !admin group add <category> <name> first.")
     if (matches.size != 1) throw AdminCommandException("This group has multiple entries in !groups; keep a single entry before moving it.")
     val group = matches.single()
     if (group.parentNode == target) return false
     target.appendChild(group)
     return true
+  }
+
+  /** Older directory entries can have a link but no saved ID. Moving them preserves their opt-in settings. */
+  private fun Element.matchesGroupForMove(groupId: String): Boolean {
+    val savedId = value("groupid")
+    if (savedId.isNotEmpty() && savedId != "0") return savedId == groupId
+    val invite = try {
+      GroupInviteLinkUrl.fromUri(value("link")) ?: return false
+    } catch (_: GroupInviteLinkUrl.InvalidGroupLinkException) {
+      return false
+    } catch (_: GroupInviteLinkUrl.UnknownGroupLinkVersionException) {
+      return false
+    }
+    return GroupId.v2(invite.groupMasterKey).toString() == groupId
   }
 
   private fun groupListResponse(): Element {

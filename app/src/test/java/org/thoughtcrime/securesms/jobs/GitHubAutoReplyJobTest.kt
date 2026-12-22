@@ -9,6 +9,7 @@ import android.app.Application
 import android.net.Uri
 import io.mockk.every
 import io.mockk.justRun
+import io.mockk.mockk
 import io.mockk.mockkObject
 import io.mockk.mockkStatic
 import io.mockk.unmockkObject
@@ -44,7 +45,9 @@ import org.thoughtcrime.securesms.github.CommandDocument
 import org.thoughtcrime.securesms.github.CommandReply
 import org.thoughtcrime.securesms.github.CommandStyle
 import org.thoughtcrime.securesms.github.CommandStyleRange
+import org.thoughtcrime.securesms.github.CommandsSnapshot
 import org.thoughtcrime.securesms.github.GitHubAutoReply
+import org.thoughtcrime.securesms.github.GitHubCommandsRepository
 import org.thoughtcrime.securesms.github.GroupScanCommand
 import org.thoughtcrime.securesms.groups.GroupId
 import org.thoughtcrime.securesms.jobmanager.Job
@@ -212,6 +215,45 @@ class GitHubAutoReplyJobTest {
     verify(exactly = 0) { GitHubAutoReply.getCachedReplyFor(any(), any()) }
     verify(exactly = 0) { GitHubAutoReply.getReplyFor(any(), any()) }
     verify(exactly = 0) { GitHubAutoReply.needsRefresh(any()) }
+  }
+
+  @Test
+  fun `owner group move uses the requesting chat and preserves the directory entry`() {
+    val owner = recipients.createRecipient("Owner", profileSharing = false)
+    val group = recipients.createGroup(owner)
+    val other = recipients.createGroup(owner)
+    val input = "!admin group move Live Music"
+    val directory = CommandDocument.parse(
+      """
+        <commands><command><active>1</active><triggers><trigger>!groups</trigger></triggers><response><groups>
+          <category name="Old">
+            <group><groupid>${group.groupId}</groupid><description>Moving</description><autoupdate>0</autoupdate><silent>1</silent></group>
+            <group><groupid>${other.groupId}</groupid><description>Staying</description><autoupdate>1</autoupdate><link>https://signal.group/#other</link></group>
+          </category>
+          <category name="Live Music"/>
+        </groups></response></command></commands>
+      """.trimIndent()
+    )
+    val before = directory.listedGroups(group.groupId.toString()).single()
+    val repository = mockk<GitHubCommandsRepository>()
+    every { repository.update(any(), any()) } answers {
+      val edit = secondArg<(CommandDocument) -> Boolean>()
+      assertTrue(edit(directory))
+      CommandsSnapshot(directory.toXml(), "new", null)
+    }
+    val commands = AdminCommands(Recipient.resolved(owner).requireAci().toString(), true, { repository }, { error("Move does not need a new link") }, {})
+    every { GitHubAutoReply.getAdminReply(any(), input, any(), any()) } answers {
+      commands.reply(secondArg(), thirdArg(), arg<String?>(3))
+    }
+
+    runJob(insertRequest(owner, group.groupId, input))
+
+    assertEquals(group.recipientId, sentMessages.single().threadRecipient.id)
+    assertEquals("Moved this group to the last entry in Live Music.", sentMessages.single().body)
+    val categories = directory.document.getElementsByTagName("category")
+    assertTrue(other.groupId.toString() in categories.item(0).textContent)
+    assertTrue(group.groupId.toString() in categories.item(1).textContent)
+    assertEquals(before, directory.listedGroups(group.groupId.toString()).single())
   }
 
   @Test

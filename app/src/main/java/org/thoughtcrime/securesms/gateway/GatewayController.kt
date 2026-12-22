@@ -63,8 +63,10 @@ internal object GatewayController {
       replyWithAci(context, platform, message, aci, recipient, template)
       return true
     }
-    if (trigger == CleanupCommands.TRIGGER) {
-      val template = document.render(trigger) { CommandLinkState() } ?: return true
+    // Cleanup acts in this chat. Only additions require a reporting-group role.
+    if (trigger == CleanupCommands.TRIGGER || body == BlocklistCommands.CLEANUP) {
+      if (body == BlocklistCommands.CLEANUP && !available(BlocklistCommands.TRIGGER)) return true
+      val template = document.render(CleanupCommands.TRIGGER) { CommandLinkState() } ?: return true
       CleanupCommands.handle(context, platform, message, sender, recipient, template)
       return true
     }
@@ -306,8 +308,12 @@ internal object GatewayController {
       if (available("!groupid")) add("group-admin")
       if (available("!scan")) add("group-scan")
       if (available("!aci")) add("group-aci")
-      if (available(CleanupCommands.TRIGGER)) add("group-cleanup")
-      if (available(BlocklistCommands.TRIGGER)) add("blocklist-admin")
+      val blocklist = available(BlocklistCommands.TRIGGER)
+      if (available(CleanupCommands.TRIGGER)) {
+        add("group-cleanup")
+        if (blocklist) add("group-blocklist-cleanup")
+      }
+      if (blocklist) add("blocklist-admin")
       if (available("!gateway")) addAll(listOf("source-admin", "gateway-admin"))
       val approve = available("!approve")
       val deny = available("!deny")
@@ -334,6 +340,7 @@ internal object GatewayController {
       val policy = config.groups[state.id]
       if (policy?.throttle != true) {
         scopes += "group-cleanup"
+        scopes += "group-blocklist-cleanup"
         if (policy != null && !config.isRoomOnly(policy)) scopes += "source-admin"
         if (config.groups.values.any { it.destination == state.id }) scopes += "gateway-admin"
       }

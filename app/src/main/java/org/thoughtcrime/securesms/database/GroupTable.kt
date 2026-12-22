@@ -141,9 +141,14 @@ class GroupTable(context: Context?, databaseHelper: SignalDatabase?) :
 
     /** Scans force an online check; ordinary lookups retain the TTL and last good data on failure. */
     internal fun getBlocklist(forceRefresh: Boolean = false): Set<String> {
-      val now = System.currentTimeMillis()
-      cachedBlocklist?.let { if (!forceRefresh && now - lastBlocklistFetch < BLOCKLIST_TTL_MS) return it }
+      cachedBlocklist?.let { if (!forceRefresh && System.currentTimeMillis() - lastBlocklistFetch < BLOCKLIST_TTL_MS) return it }
+      return downloadBlocklist(forceRefresh) ?: cachedBlocklist.orEmpty()
+    }
 
+    /** A destructive cleanup must distinguish a failed refresh from a successful empty list. */
+    internal fun refreshBlocklist(): Set<String>? = downloadBlocklist(forceRefresh = true)
+
+    private fun downloadBlocklist(forceRefresh: Boolean): Set<String>? {
       return try {
         val request = Request.Builder().url(ACI_BLOCKLIST)
           .apply { if (forceRefresh) cacheControl(CacheControl.FORCE_NETWORK) }
@@ -153,13 +158,13 @@ class GroupTable(context: Context?, databaseHelper: SignalDatabase?) :
           if (!it.isSuccessful) throw java.io.IOException("HTTP ${it.code}")
           val newSet = parseBlocklist(it.body.string())
           cachedBlocklist = newSet
-          lastBlocklistFetch = now
+          lastBlocklistFetch = System.currentTimeMillis()
           Log.i(JOIN_TAG, "Downloaded ${newSet.size} blocklisted ACIs")
           newSet
         }
       } catch (e: Exception) {
         Log.w(JOIN_TAG, "Failed to download Blocklist", e)
-        cachedBlocklist ?: emptySet()
+        null
       }
     }
 

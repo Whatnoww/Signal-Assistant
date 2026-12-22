@@ -70,7 +70,7 @@ commands as plain text, without a mention or attachment.
 | Reply | Action |
 | --- | --- |
 | `!cleanup` | [Remove the author and request deletion of eligible messages](#group-cleanup), or just request deletion if the author has already left or been removed. |
-| `!blocklist add` | [Add the author to the blocklist group](#blocklist-group-membership) as an ordinary member. |
+| `!blocklist add` | [Add the author to the blocklist group](#blocklist-group-membership) as an ordinary member, even if they have left the group where they posted. |
 | `!approve` or `!deny` | [Decide the author's Gateway request](../gateway/README.md#review-modes). Include the displayed number if there are several, for example `!approve 2`. |
 
 Assistant verifies the original message in its local group history and uses
@@ -86,9 +86,10 @@ shows the result privately. Current admins of that group can use
 `!blocklist add admin @user` to add an admin without a spam report or
 `!blocklist add @user` to add and report an ordinary member. Select a current
 member of the shared group with a native Signal mention. For an ordinary
-member, you can also reply to their message with `!blocklist add`.
-The `!admin disable !blocklist` switch disables both commands. Automatic
-reports for ordinary joins continue.
+member, you can also reply to their message with `!blocklist add` after
+they leave or are removed. Adding an admin still requires a mention.
+The `!admin disable !blocklist` switch disables additions by command and
+`!blocklist cleanup`. Automatic reports for ordinary joins continue.
 
 When GitHub confirms a new entry for an ordinary member added by command, Assistant
 warns the other members of each shared group where it can post. It skips
@@ -131,8 +132,14 @@ be an admin there. It sends the result privately to the requesting admin.
 - `!cleanup` **as a reply** selects the author of the quoted message for the
   same targeted cleanup. If they have already left or been removed, Assistant
   only requests deletion of their eligible messages. Group bans stay intact.
+- `!blocklist cleanup` **sent on its own** checks the latest ACI-Blocklist.
+  Any current admin of this group can run it. If the download fails, Assistant
+  makes no changes. Otherwise it removes listed full members in one group
+  update and requests deletion of eligible messages from listed accounts,
+  including former members. It skips the requesting admin and Assistant.
+  The group's Signal bans and the shared ACI-Blocklist stay unchanged.
 
-Targeted cleanup uses a fixed 48-hour window. When the scan starts, Assistant
+Targeted and blocklist cleanup use a fixed 48-hour window. When the scan starts, Assistant
 selects messages less than 48 hours old by Signal server time. It queues the
 oldest eligible messages first and uses Signal's normal delivery retries.
 Each receiving client applies its own age limit when the request arrives.
@@ -140,8 +147,9 @@ The private count covers deletion requests. Other groups and DMs stay untouched.
 
 Copy the `!cleanup` command from [the template](commands.template.xml) into
 your commands XML. Its `{operation_status}` placeholder contains the result.
-The `!admin disable !cleanup` switch disables all forms and hides the
-`group-cleanup` help section.
+The `!admin disable !cleanup` switch disables all forms and hides the cleanup
+help sections. Both `!cleanup` and `!blocklist` must be active for
+`!blocklist cleanup` and its `group-blocklist-cleanup` help section.
 
 ## Scanning group members
 
@@ -209,7 +217,7 @@ Set `ADMIN_ACI` to the administrator's Signal account UUID in untracked `local.p
 | `!admin group status` | Fetch the latest configuration and report whether the current chat's group ID is listed, with each matching description and its autoupdate setting. |
 | `!admin group category create Music` | Append a new empty `Music` category to the `!groups` response. |
 | `!admin group add Music #NowPlaying Music` | Add the current chat as `#NowPlaying Music`, last in `Music`, with its group ID, current enabled invite link, `<autoupdate>1</autoupdate>` and `<outdated>0</outdated>`. A disabled or unavailable invite link returns an error. |
-| `!admin group move Music` | Move the current chat's existing entry to the end of `Music`, preserving its name, link, autoupdate setting and other metadata. |
+| `!admin group move Music` | Move the current chat's existing entry to the end of `Music`, preserving its name, link, autoupdate setting and other metadata. When the saved group ID is missing or `0`, Assistant identifies the group from the stored Signal invite link locally. |
 
 Descriptions follow the enable command directly, without quote marks, and can exceed the normal 64-character trigger limit (admin messages allow up to 4096 characters). Matching is case-sensitive. Missing arguments, unknown commands, missing or ambiguous descriptions, unlisted group disable requests, unauthorized senders and repository failures receive an error reply without a success confirmation. If Signal cannot supply an enabled invite link, enabling autoupdate still saves the group ID and opt-in, retains the configured link, and includes a warning. A confirmed disabled invite is marked outdated. Admin commands only change the XML configuration; they never enable, disable or rotate Signal invite links or change Signal group permissions.
 

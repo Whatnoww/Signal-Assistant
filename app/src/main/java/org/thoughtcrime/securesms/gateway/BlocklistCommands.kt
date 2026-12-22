@@ -19,6 +19,7 @@ import org.thoughtcrime.securesms.recipients.Recipient
 /** The reporting group's administrators can act from any shared V2 group. */
 internal object BlocklistCommands {
   const val TRIGGER = "!blocklist"
+  const val CLEANUP = "$TRIGGER cleanup"
 
   fun admins(platform: SignalGatewayPlatform, fresh: Boolean): Set<String> {
     val id = GroupTable.blocklistReportGroup().ifEmpty { return emptySet() }
@@ -48,10 +49,12 @@ internal object BlocklistCommands {
       if (!origin.active || actor !in origin.members) return
       val group = if (source == destination) origin else platform.groupOrNull(destination, true) ?: return
       if (!group.active || actor !in group.admins) return
-      if (command == null) return reply("Reply to a member’s message with !blocklist add or use !blocklist add @user or !blocklist add admin @user with one Signal mention.")
+      if (command == null) return reply("Reply to the person’s message with !blocklist add, even after they leave, or use !blocklist add @user or !blocklist add admin @user with one Signal mention.")
       val target = Recipient.resolved(command.target)
-      val aci = target.aci.orElse(null)?.toString()
-      if (target.isSelf || aci == null || aci !in origin.members) return reply("Choose a current member of the group.")
+      val aci = target.aci.orElse(null)?.takeIf { it.isValid }?.toString()
+      if (target.isSelf || aci == null) return reply("Choose another person with a valid Signal account.")
+      // Only a verified original in this chat can identify a former member.
+      if (!command.quoted && aci !in origin.members) return reply("Choose a current member of the group.")
       if (aci in group.admins) return reply("That person is already a blocklist group admin.")
       if (aci in group.members && !command.admin) return reply("That person is already a member.")
       if (aci in group.invites) return reply(if (command.admin) "Cancel the pending ordinary invitation before adding them as an admin." else "That person is already invited.")
@@ -68,7 +71,7 @@ internal object BlocklistCommands {
         // Runs under Signal's group lock, including after a conflict or credential refresh.
         if (!stillRequested(context, message, mentions, command)) throw GatewayRoleChangedException()
         val chatState = platform.groupOrNull(source, false) ?: throw GatewayRoleChangedException()
-        if (!chatState.active || actor !in chatState.members || aci !in chatState.members) throw GatewayRoleChangedException()
+        if (!chatState.active || actor !in chatState.members || (!command.quoted && aci !in chatState.members)) throw GatewayRoleChangedException()
         val current = platform.groupOrNull(destination, false) ?: throw GatewayRoleChangedException()
         if (!current.active || actor !in current.admins || !current.canAdd || needsAdmin && !current.botAdmin) throw GatewayRoleChangedException()
         if (aci in current.admins || aci in current.banned || aci in current.invites) throw GatewayRoleChangedException()

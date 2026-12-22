@@ -4,7 +4,6 @@ package org.thoughtcrime.securesms.gateway
 import android.content.Context
 import org.signal.core.models.ServiceId
 import org.signal.core.models.ServiceId.ACI
-import org.signal.core.models.recipients.RecipientId
 import org.signal.core.util.groups.GroupChangeBusyException
 import org.signal.core.util.groups.GroupChangeException
 import org.thoughtcrime.securesms.database.GroupTable
@@ -35,7 +34,7 @@ internal object CleanupCommands {
     val groupId = local.id.requireV2()
     val mentions = SignalDatabase.mentions.getMentionsForMessage(message.id)
     fun parse(record: MessageRecord) = try {
-      GatewayCommand.parse(record, mentions) as? GatewayCommand.Cleanup
+      GatewayCommand.parse(record, mentions)
     } catch (_: IllegalArgumentException) {
       null
     }
@@ -47,8 +46,10 @@ internal object CleanupCommands {
       platform.sendOnce("cleanup:${message.id}", 0, "cleanup", sender, response, invocation = message.id)
     }
 
-    fun deleteHistory(author: RecipientId, status: String) {
-      val count = deleteMessages(message.threadId, author)
+    fun deleteHistory(author: Recipient, status: String) {
+      val cutoff = SignalStore.misc.estimatedServerTime - 48.hours.inWholeMilliseconds
+      val ids = SignalDatabase.messages.getAdminDeleteCandidateIds(message.threadId, author.id, cutoff)
+      val count = deleteMessages(message.threadId, ids) { it.id == author.id }
       reply("$status Requested admin deletion of ${quantity(count, "eligible message")}.")
     }
 
@@ -62,14 +63,20 @@ internal object CleanupCommands {
         parse(latest) != command) return null
       val config = platform.configuration(false) ?: return null
       if (config.paused || config.groups[groupId.toString()]?.throttle == true) return null
-      if (GitHubAutoReply.configurationDocument(context)?.render(TRIGGER) { CommandLinkState() } == null) return null
+      val document = GitHubAutoReply.configurationDocument(context) ?: return null
+      if (document.render(TRIGGER) { CommandLinkState() } == null) return null
+      if (command == GatewayCommand.BlocklistCleanup && document.render(BlocklistCommands.TRIGGER) { CommandLinkState() } == null) return null
       return GroupScanCommand.authorizedGroup(chat, actor)
     }
 
     try {
       GroupManager.forceSanityUpdateFromServer(context, local.requireV2GroupProperties().groupMasterKey, platform.now())
       val group = authorizedGroup() ?: return
-      if (command == null || (isReply && command.target == null)) {
+      if (command == GatewayCommand.BlocklistCleanup) {
+        if (!group.isAdmin(Recipient.self())) return reply("Signal Assistant needs admin rights in this group.")
+        return cleanupBlocklist(context, sender, message.threadId, ::authorizedGroup, ::reply)
+      }
+      if (command !is GatewayCommand.Cleanup || (isReply && command.target == null)) {
         return reply("Reply to the person's message with !cleanup or use !cleanup @user with one Signal mention. Send !cleanup on its own for group cleanup.")
       }
       if (!group.isAdmin(Recipient.self())) return reply("Signal Assistant needs admin rights in this group.")
@@ -87,7 +94,7 @@ internal object CleanupCommands {
         }
         if (!group.memberLevel(target).isInGroup) {
           if (!isReply) return reply("Mention another current member of this group.")
-          return deleteHistory(target.id, "The author is no longer in this group.")
+          return deleteHistory(target, "The author is no longer in this group.")
         }
         members = setOf(target.requireAci())
         bans = emptySet()
@@ -114,7 +121,7 @@ internal object CleanupCommands {
       if (target == null) {
         reply("Removed ${quantity(members.size, "unregistered member")}. Cleared ${quantity(bans.size, "group ban")}.")
       } else if (updated.isAdmin(Recipient.self())) {
-        deleteHistory(target.id, "Removed the member.")
+        deleteHistory(target, "Removed the member.")
       } else {
         reply("Removed the member. Signal Assistant lost admin rights before it could delete messages.")
       }
@@ -143,15 +150,57 @@ internal object CleanupCommands {
       .mapNotNullTo(mutableSetOf()) { it.aci }
   }
 
-  private fun deleteMessages(threadId: Long, author: RecipientId): Int {
-    val messages = SignalDatabase.messages
-    // Take one snapshot for the whole cleanup. Receiving clients check the age again on delivery.
+  private fun cleanupBlocklist(
+    context: Context,
+    sender: Recipient,
+    threadId: Long,
+    authorizedGroup: () -> GroupRecord?,
+    reply: (String) -> Unit
+  ) {
+    // Fetch once, outside the group lock. Never remove people using a failed refresh's fallback cache.
+    val blocklist = GroupTable.refreshBlocklist() ?: run {
+      if (authorizedGroup() != null) reply("Could not refresh the ACI-Blocklist. No cleanup was performed.")
+      return
+    }
+    val self = Recipient.self()
+    val protectedAcis = setOf(self.requireAci(), sender.requireAci())
+    fun currentGroup(): GroupRecord {
+      val current = authorizedGroup() ?: throw GatewayRoleChangedException()
+      if (!current.isAdmin(self) || GroupTable.getCachedBlocklist() != blocklist) throw GatewayRoleChangedException()
+      return current
+    }
+    fun matches(aci: ACI) = aci.isValid && aci !in protectedAcis && aci.toString() in blocklist
+    fun listedMembers(group: GroupRecord): Set<ACI> = group.requireV2GroupProperties().decryptedGroup.members
+      .mapNotNullTo(mutableSetOf()) { ACI.parseOrNull(it.aciBytes)?.takeIf(::matches) }
+
+    val group = currentGroup()
+    if (blocklist.isEmpty()) return reply("The ACI-Blocklist is empty. No cleanup was needed.")
+    val members = listedMembers(group)
+    if (members.isNotEmpty()) {
+      GatewayGroupActions.applyAdminCleanup(context, group.id.requireV2(), members, emptySet(), true) {
+        if (listedMembers(currentGroup()) != members) throw GatewayRoleChangedException()
+      }
+      if (listedMembers(currentGroup()).isNotEmpty()) {
+        return reply("Could not confirm removal of all listed members. No message deletions were requested.")
+      }
+    }
+
+    // Message authors can outlive their membership. Scan this thread once, oldest first.
     val cutoff = SignalStore.misc.estimatedServerTime - 48.hours.inWholeMilliseconds
-    val ids = messages.getAdminDeleteCandidateIds(threadId, author, cutoff)
+    val ids = SignalDatabase.messages.getBlocklistAdminDeleteCandidateIds(threadId, cutoff, blocklist)
+    if (ids.isNotEmpty()) currentGroup()
+    val requested = deleteMessages(threadId, ids) { author ->
+      Recipient.resolved(author.id).aci.orElse(null)?.let(::matches) == true
+    }
+    reply("Removed ${quantity(members.size, "blocklisted member")}. Requested admin deletion of ${quantity(requested, "eligible message")}.")
+  }
+
+  private fun deleteMessages(threadId: Long, ids: List<Long>, matches: (Recipient) -> Boolean): Int {
+    val messages = SignalDatabase.messages
     var requested = 0
     for (id in ids) {
       val record = messages.getMessageRecordOrNull(id) ?: continue
-      if (record.threadId != threadId || record.fromRecipient.id != author || record.isOutgoing || (record as? MmsMessageRecord)?.latestRevisionId != null) continue
+      if (record.threadId != threadId || record.isOutgoing || (record as? MmsMessageRecord)?.latestRevisionId != null || !matches(record.fromRecipient)) continue
       if (!MessageConstraintsUtil.isAdminDeleteEligible(record, isResend = false)) continue
       MessageSender.sendAdminDelete(id)
       requested++

@@ -133,6 +133,7 @@ class GatewayIntegrationTest {
     every { GroupTable.blocklistReportGroup() } returns ""
     every { GroupTable.getCachedBlocklist() } answers { cachedBlocklist }
     every { GroupTable.getBlocklist(any()) } answers { cachedBlocklist = onlineBlocklist; onlineBlocklist }
+    every { GroupTable.refreshBlocklist() } answers { cachedBlocklist = onlineBlocklist; onlineBlocklist }
     mockkStatic(GroupManager::class)
     justRun { GroupManager.forceSanityUpdateFromServer(any(), any(), any()) }
     justRun { GroupManager.updateGroupFromServer(any(), any(), GroupsV2StateProcessor.LATEST, any()) }
@@ -506,6 +507,130 @@ class GatewayIntegrationTest {
     assertTrue(SignalDatabase.groups.requireGroup(group.groupId).requireV2GroupProperties().bannedMembers.isEmpty())
   }
 
+  @Test fun `a local admin can clean up listed current and former authors in one group without changing bans`() {
+    justRun { AppDependencies.jobManager.cancelAllInQueue(any()) }
+    val admin = recipients.createRecipient("Admin")
+    val first = recipients.createRecipient("First")
+    val second = recipients.createRecipient("Second")
+    val former = recipients.createRecipient("Former")
+    val keep = recipients.createRecipient("Keep")
+    val group = recipients.createGroup(admin, first, second, keep)
+    val other = recipients.createGroup(admin, first, former)
+    val bans = setOf(Recipient.resolved(former).requireAci())
+    setBans(group, bans)
+    mockCleanup(group)
+    val now = System.currentTimeMillis()
+    every { recipients.signalStore.misc.estimatedServerTime } returns now
+    val retain = listOf(
+      incoming(keep, group.groupId, "Unlisted", now - 1000),
+      incoming(admin, group.groupId, "Invoker", now - 2000),
+      incoming(former, group.groupId, "Expired", now - 48.hours.inWholeMilliseconds),
+      incoming(former, other.groupId, "Other group", now - 3000),
+      incoming(first, null, "Private", now - 4000)
+    )
+    val eligible = listOf(
+      incoming(former, group.groupId, "Former", now - 48.hours.inWholeMilliseconds + 1),
+      incoming(second, group.groupId, "Media", now - 8000, attachments = listOf(image())),
+      incoming(first, group.groupId, "First", now - 7000),
+      incoming(former, group.groupId, "More", now - 5000)
+    )
+    val members = setOf(Recipient.resolved(first).requireAci(), Recipient.resolved(second).requireAci())
+    cachedBlocklist = setOf(Recipient.resolved(keep).requireAci().toString())
+    onlineBlocklist = (members + bans + Recipient.self().requireAci() + Recipient.resolved(admin).requireAci()).map { it.toString() }.toSet()
+    val command = incoming(admin, group.groupId, "!blocklist cleanup", now)
+    assertTrue(GatewayController.handle(context, command))
+    verify(exactly = 1) { GroupTable.refreshBlocklist() }
+    verify(exactly = 1) { GatewayGroupActions.applyAdminCleanup(context, group.groupId, members, emptySet(), true, any()) }
+    val updated = SignalDatabase.groups.requireGroup(group.groupId)
+    assertEquals(bans, updated.requireV2GroupProperties().bannedMembers)
+    assertTrue(updated.memberLevel(Recipient.resolved(keep)).isInGroup)
+    assertTrue(SignalDatabase.groups.requireGroup(other.groupId).memberLevel(Recipient.resolved(first)).isInGroup)
+    assertEquals(eligible, jobs.filterIsInstance<AdminDeleteSendJob>().map { AdminDeleteJobData.ADAPTER.decode(it.serialize()!!).messageId })
+    (retain + command).forEach { assertFalse(SignalDatabase.messages.getMessageRecord(it).isRemoteDelete) }
+    assertEquals(admin, sent.single().threadRecipient.id)
+    assertTrue(sent.single().body.contains("2 blocklisted members"))
+    assertTrue(sent.single().body.contains("4 eligible messages"))
+  }
+
+  @Test fun `blocklist cleanup without current matches still deletes former authors and ignores already deleted messages`() {
+    justRun { AppDependencies.jobManager.cancelAllInQueue(any()) }
+    val admin = recipients.createRecipient("Admin")
+    val former = recipients.createRecipient("Former")
+    val group = recipients.createGroup(admin)
+    mockCleanup(group)
+    val now = System.currentTimeMillis()
+    every { recipients.signalStore.misc.estimatedServerTime } returns now
+    val post = incoming(former, group.groupId, "Former", now - 1000)
+    onlineBlocklist = setOf(Recipient.resolved(former).requireAci().toString())
+    repeat(2) { assertTrue(GatewayController.handle(context, incoming(admin, group.groupId, "!blocklist cleanup", now + it))) }
+    verify(exactly = 0) { GatewayGroupActions.applyAdminCleanup(any(), any(), any(), any(), any(), any()) }
+    assertEquals(post, AdminDeleteJobData.ADAPTER.decode(jobs.filterIsInstance<AdminDeleteSendJob>().single().serialize()!!).messageId)
+    assertTrue(sent.first().body.contains("1 eligible message"))
+    assertTrue(sent.last().body.contains("0 eligible messages"))
+  }
+
+  @Test fun `blocklist cleanup rejects DMs replies nonadmins and disabled commands before downloading the list`() {
+    val admin = recipients.createRecipient("Admin")
+    val member = recipients.createRecipient("Member")
+    val group = recipients.createGroup(admin, member)
+    demote(group, member)
+    mockCleanup(group)
+    val quoted = quoteFor(incoming(member, group.groupId, "Post", 10))
+    val body = "!blocklist cleanup"
+    GatewayController.handle(context, incoming(member, group.groupId, body, 11))
+    GatewayController.handle(context, incoming(admin, null, body, 12))
+    GatewayController.handle(context, incoming(admin, group.groupId, body, 13, quote = quoted))
+    GatewayController.handle(context, incoming(admin, group.groupId, "$body @name", 14))
+    val enabled = xml
+    listOf("!blocklist", "!cleanup").forEachIndexed { index, trigger ->
+      val document = CommandDocument.parse(enabled)
+      document.setCommandsActive(trigger, false)
+      xml = document.toXml()
+      assertFalse("group-blocklist-cleanup" in GatewayController.adminReferenceScopes(document))
+      GatewayController.handle(context, incoming(admin, group.groupId, body, 15L + index))
+    }
+    xml = enabled.replace("<paused>0</paused>", "<paused>1</paused>")
+    GatewayController.handle(context, incoming(admin, group.groupId, body, 17))
+    xml = enabled
+    configureSource(group)
+    update(group.groupId.toString(), "throttle", "1")
+    GatewayController.handle(context, incoming(admin, group.groupId, body, 18))
+    assertTrue(sent.isEmpty())
+    xml = enabled
+    demote(group, recipients.self)
+    GatewayController.handle(context, incoming(admin, group.groupId, body, 19))
+    assertTrue(sent.single().body.contains("admin rights"))
+    verify(exactly = 0) { GroupTable.refreshBlocklist() }
+    verify(exactly = 0) { GatewayGroupActions.applyAdminCleanup(any(), any(), any(), any(), any(), any()) }
+    assertTrue(jobs.none { it is AdminDeleteSendJob })
+  }
+
+  @Test fun `blocklist cleanup stops on a failed refresh or changes to the list or admin role under lock`() {
+    val admin = recipients.createRecipient("Admin")
+    val target = recipients.createRecipient("Target")
+    val group = recipients.createGroup(admin, target)
+    val now = System.currentTimeMillis()
+    every { recipients.signalStore.misc.estimatedServerTime } returns now
+    val post = incoming(target, group.groupId, "Preserve", now - 1000)
+    onlineBlocklist = setOf(Recipient.resolved(target).requireAci().toString())
+    cachedBlocklist = onlineBlocklist
+    var beforeCommit: () -> Unit = { cachedBlocklist = emptySet() }
+    mockCleanup(group) { beforeCommit() }
+    fun invoke(time: Long) = GatewayController.handle(context, incoming(admin, group.groupId, "!blocklist cleanup", time))
+    every { GroupTable.refreshBlocklist() } returns null
+    assertTrue(invoke(now))
+    assertTrue(sent.single().body.contains("Could not refresh"))
+    verify(exactly = 0) { GatewayGroupActions.applyAdminCleanup(any(), any(), any(), any(), any(), any()) }
+    every { GroupTable.refreshBlocklist() } answers { cachedBlocklist = onlineBlocklist; onlineBlocklist }
+    assertTrue(invoke(now + 1))
+    beforeCommit = { demote(group, admin) }
+    assertTrue(invoke(now + 2))
+    verify(exactly = 2) { GatewayGroupActions.applyAdminCleanup(any(), any(), any(), any(), any(), any()) }
+    assertTrue(SignalDatabase.groups.requireGroup(group.groupId).memberLevel(Recipient.resolved(target)).isInGroup)
+    assertFalse(SignalDatabase.messages.getMessageRecord(post).isRemoteDelete)
+    assertTrue(jobs.none { it is AdminDeleteSendJob })
+  }
+
   private fun setBans(group: RecipientTestRule.TestGroupInfo, bans: Set<ServiceId>) {
     val state = SignalDatabase.groups.requireGroup(group.groupId).requireV2GroupProperties().decryptedGroup
     SignalDatabase.groups.update(group.groupId, state.copy(bannedMembers = bans.map { DecryptedBannedMember(serviceIdBytes = it.toByteString(), timestamp = 1) }), null)
@@ -715,6 +840,40 @@ class GatewayIntegrationTest {
     assertTrue(sent.single().body.contains("Added as a member"))
   }
 
+  @Test fun `a verified quote allows blocklist add after removal but a mention or missing original does not`() {
+    val admin = recipients.createRecipient("Reporting admin")
+    val former = recipients.createRecipient("Unknown")
+    val source = recipients.createGroup(admin, former)
+    demote(source, admin)
+    val report = recipients.createGroup(admin)
+    every { GroupTable.blocklistReportGroup() } returns report.groupId.toString()
+    val quote = quoteFor(incoming(former, source.groupId, "Before leaving", 100))
+    val elsewhere = quoteFor(incoming(former, recipients.createGroup(admin).groupId, "Other group", 101))
+    val state = SignalDatabase.groups.requireGroup(source.groupId).requireV2GroupProperties().decryptedGroup
+    val aci = Recipient.resolved(former).requireAci().toByteString()
+    SignalDatabase.groups.update(source.groupId, state.copy(members = state.members.filterNot { it.aciBytes == aci }), null)
+    mockkObject(BlocklistGroupActions)
+    every { BlocklistGroupActions.apply(any(), report.groupId, any(), BlocklistGroupActions.Action.ADD, false, any()) } answers {
+      val guard = arg<Runnable>(5)
+      guard.run()
+      guard.run()
+      assertEquals(former, arg<Recipient>(2).id)
+      val current = SignalDatabase.groups.requireGroup(report.groupId).requireV2GroupProperties().decryptedGroup
+      val member = DecryptedMember(aciBytes = aci, role = Member.Role.DEFAULT)
+      SignalDatabase.groups.update(report.groupId, current.copy(members = current.members + member), null)
+    }
+    GatewayController.handle(context, blocklistInput(admin, source.groupId, former, timestamp = 102))
+    GatewayController.handle(context, blocklistInput(admin, source.groupId, former, admin = true, timestamp = 103))
+    GatewayController.handle(context, incoming(admin, source.groupId, "!blocklist add", 104, quote = elsewhere))
+    val missing = QuoteModel(1234, former, "Missing", QuoteMissingState.Original, null, null, QuoteModel.Type.NORMAL, null)
+    GatewayController.handle(context, incoming(admin, source.groupId, "!blocklist add", 105, quote = missing))
+    verify(exactly = 0) { BlocklistGroupActions.apply(any(), any(), any(), any(), any(), any()) }
+    GatewayController.handle(context, incoming(admin, source.groupId, "!blocklist add", 106, quote = quote))
+    verify(exactly = 1) { BlocklistGroupActions.apply(context, report.groupId, any(), BlocklistGroupActions.Action.ADD, false, any()) }
+    assertTrue(sent.last().body.contains("Added as a member"))
+    assertTrue(sent.all { it.threadRecipient.id == admin })
+  }
+
   @Test fun `blocklist commands ignore DMs missing groups unrelated admins fake mentions and disabled XML`() {
     val admin = recipients.createRecipient("Local admin")
     val target = recipients.createRecipient("Target")
@@ -794,6 +953,10 @@ class GatewayIntegrationTest {
     runHelpEdits()
     val edit = sent.single { "!blocklist add admin @user" in it.body }
     assertTrue("!blocklist add @user" in edit.body)
+    assertFalse("!blocklist cleanup" in edit.body)
+    val cleanup = sent.single { "!blocklist cleanup" in it.body }
+    val cleanupId = SignalDatabase.messages.getMessageFor(cleanup.sentTimeMillis, Recipient.self().id)!!.id
+    assertEquals(setOf(other), GatewayAudience.targets(context, GatewayAudience.metadata(context, cleanupId), cleanup.threadRecipient))
     val id = SignalDatabase.messages.getMessageFor(edit.sentTimeMillis, Recipient.self().id)!!.id
     val audience = GatewayAudience.metadata(context, id)
     assertEquals(setOf(admin), GatewayAudience.targets(context, audience, edit.threadRecipient))
@@ -2241,7 +2404,7 @@ class GatewayIntegrationTest {
     listOf("!groupid", "!scan", "!aci @user", "!approve @user", "!deny @user", "!gateway -", "!gateway help", "!gateway enable", "!gateway group",
       "!gateway admin ", "!gateway mode 1", "!gateway mode 2", "!gateway spamtext", "!gateway mentionadmins", "!gateway minresponsechars",
       "!gateway reminder", "!gateway removal", "!gateway adminreminder", "!gateway autodeny", "!gateway deletemedia",
-      "!gateway isolateusers", "!gateway resend @user", "!gateway admit", "!cleanup -", "!cleanup @user").forEach { command ->
+      "!gateway isolateusers", "!gateway resend @user", "!gateway admit", "!cleanup -", "!cleanup @user", "!blocklist cleanup").forEach { command ->
       assertTrue("Missing description of $command", reference.lines().any { command in it && it.substringAfter(" - ", "").isNotBlank() })
     }
     assertFalse(reference.contains("!admin"))
@@ -2255,6 +2418,7 @@ class GatewayIntegrationTest {
     GatewayController.handle(context, incoming(admin, source.groupId, "!gateway", 101))
     assertTrue(sent.any { it.body.contains("!approve") })
     assertFalse(sent.any { it.body.contains("!deny") || it.body.contains("!scan") || it.body.contains("!aci") || it.body.contains("!cleanup") })
+    assertFalse(sent.any { it.body.contains("!blocklist cleanup") })
   }
 
   @Test fun `review help works without pending requests and grants room admins both commands in mode two`() {

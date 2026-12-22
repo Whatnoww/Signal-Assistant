@@ -12,7 +12,7 @@ DO NOT USE THIS AS YOUR PERSONAL CLIENT YOUR SECURITY IS EXPLICITLY REDUCED.
 - Gateway screening for group join requests, with shared review rooms, configurable questions, reminders and administrator decisions.
 - ACI-Blocklist scans in groups and DM, with native mentions and background refreshes.
 - [Contact checks by DM](docs/commands/README.md#checking-a-shared-contact) for anyone who shares a Signal contact card, including noncontacts.
-- [Group cleanup](docs/commands/README.md#group-cleanup) for unregistered accounts, group bans and messages from a removed member.
+- [Group cleanup](docs/commands/README.md#group-cleanup) for unregistered accounts, group bans, blocklisted accounts and messages from former members.
 
 ## ACI reporting groups
 
@@ -39,7 +39,8 @@ can be selected as a Gateway destination.
 Give Assistant admin rights in the blocklist group. A current admin of that
 group can use either command in any shared Signal V2 group, including an
 unlisted group. Select a current member with Signal's mention picker. To add
-an ordinary member, you can also reply to their message with `!blocklist add`.
+an ordinary member, reply to their message with `!blocklist add` even if they
+have since left or been removed from the group where they posted.
 Assistant confirms the result by DM.
 
 | Command | Result in the configured blocklist group |
@@ -343,6 +344,7 @@ Assistant checks the mode of the selected source.
 | `!groupid` | Current group administrator, in a group; sends that Group V2 ID by DM. |
 | `!cleanup` sent on its own | An admin can remove unregistered members and clear this group's internal bans in one server update. Assistant sends no group update to members. The shared ACI-Blocklist stays unchanged. |
 | `!cleanup @user` or `!cleanup` as a reply | Remove one member and request deletion of their eligible messages from the [last 48 hours](docs/commands/README.md#group-cleanup) in this group. If they already left or were removed, reply to their message to request deletion alone. The group's ban list stays unchanged. |
+| `!blocklist cleanup` | Any current group admin can remove members on the ACI-Blocklist and request deletion of listed accounts' eligible messages from the last 48 hours in this group, including former members' posts. Assistant must be an admin. It skips itself and the caller and preserves group bans. |
 | `!aci @user` | A group admin selects one current member with Signal’s mention picker. Only that group’s admins receive the username and ACI in the group chat. If the username is unavailable, Assistant uses the profile name or a native mention. |
 | `!scan` in a group | Current group administrator; cached ACI-Blocklist results followed by one forced refresh and edits if changed. Results go only to current eligible group administrators within the original recipient audience. |
 | `!scan` in DM | Scans locally known groups the caller currently administers, grouped by name. Noncontacts can use it. One shared blocklist refresh covers the invocation; the per-ACI cooldown is reported privately. |
@@ -434,7 +436,7 @@ confirmed denial from a manual-action result. Keep placeholders when customizing
 - Contact checks use `contact_listed`, `contact_not_listed`, `contact_missing_aci`, `contact_multiple`, `contact_unavailable` and `contact_wait`.
 
 `<help>` contains `<section scope="..."><text>...</text></section>` entries.
-Scopes are `public`, `group-admin`, `group-scan`, `group-aci`, `group-cleanup`, `blocklist-admin`, `source-admin`, `gateway-admin`,
+Scopes are `public`, `group-admin`, `group-scan`, `group-aci`, `group-cleanup`, `group-blocklist-cleanup`, `blocklist-admin`, `source-admin`, `gateway-admin`,
 `review-admin`, `review-approve`, `review-deny`, `dm-group-admin`, `owner` and
 `owner-group`. Keep public wording suitable for everyone; privileged commands
 belong in their scoped sections. `owner` covers controls usable in DM or groups;

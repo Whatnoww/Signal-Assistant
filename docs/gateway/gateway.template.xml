@@ -75,6 +75,9 @@
         <text>!cleanup @user - remove one member and request deletion of their eligible messages from the last 48 hours.<br/></text>
         <text>Reply to their message with !cleanup for the same action. If they’ve left or been removed, Assistant only requests deletion.</text>
       </section>
+      <section scope="group-blocklist-cleanup">
+        <text>!blocklist cleanup - remove listed members from this group and request deletion of eligible messages from the last 48 hours by anyone on the ACI-Blocklist, including former members. Assistant skips you and itself.</text>
+      </section>
       <section scope="source-admin">
         <text><b>Gateway source controls - in the source group</b><br/></text>
         <text>!gateway - get status and help by DM.<br/></text>
@@ -113,7 +116,7 @@
         <text><b>Blocklist group admins - use in any group</b><br/></text>
         <text>!blocklist add admin @user - add an admin without a spam report.<br/></text>
         <text>!blocklist add @user - add a member and report them when they join.<br/></text>
-        <text>For an ordinary member, you can also reply to their message with !blocklist add. Adding an admin requires a Signal mention.</text>
+        <text>Reply to someone’s message with !blocklist add to add them as an ordinary member, even if they’ve left or been removed. Adding an admin requires a Signal mention.</text>
       </section>
       <section scope="dm-group-admin">
         <text>!scan - check all known groups you administer against the ACI-Blocklist. The DM cooldown applies.</text>
@@ -134,7 +137,7 @@
         <text>!admin group enable autoupdate &lt;description&gt; - keep the link current.<br/></text>
         <text>!admin group disable autoupdate - stop link updates.<br/></text>
         <text>!admin group add &lt;category&gt; &lt;name&gt; - list this group.<br/></text>
-        <text>!admin group move &lt;category&gt; - change its category.<br/></text>
+        <text>!admin group move &lt;category&gt; - move this group’s directory entry to an existing category.<br/></text>
         <text>Use an existing category. Quote names with spaces when adding a group, e.g. !admin group add "Live Music" My group.</text>
       </section>
     </help>

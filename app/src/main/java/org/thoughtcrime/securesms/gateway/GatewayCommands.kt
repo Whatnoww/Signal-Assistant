@@ -18,7 +18,8 @@ internal sealed interface GatewayCommand {
   data class Decide(val approve: Boolean, val target: RecipientId, val number: Long?) : GatewayCommand
   data class Aci(val target: Mention) : GatewayCommand
   data class Cleanup(val target: RecipientId?) : GatewayCommand
-  data class BlocklistAdd(val target: RecipientId, val admin: Boolean) : GatewayCommand
+  data object BlocklistCleanup : GatewayCommand
+  data class BlocklistAdd(val target: RecipientId, val admin: Boolean, val quoted: Boolean = false) : GatewayCommand
   data class Admit(val reviewId: Long) : GatewayCommand
 
   companion object {
@@ -41,7 +42,7 @@ internal sealed interface GatewayCommand {
       require(!author.isSelf && author.aci.orElse(null)?.isValid == true)
       return when (body) {
         CleanupCommands.TRIGGER -> Cleanup(author.id)
-        "!blocklist add" -> BlocklistAdd(author.id, admin = false)
+        "!blocklist add" -> BlocklistAdd(author.id, admin = false, quoted = true)
         else -> Decide(body.startsWith("!approve"), author.id, body.substringAfter(' ', "").toLongOrNull())
       }
     }
@@ -53,6 +54,7 @@ internal sealed interface GatewayCommand {
       if (body == "!groupid") return GroupId
       if (body == "!question" && mentions.isEmpty()) return Question
       if (body == CleanupCommands.TRIGGER && mentions.isEmpty()) return Cleanup(null)
+      if (body == BlocklistCommands.CLEANUP && mentions.isEmpty()) return BlocklistCleanup
       if (body == "!gateway" || body == "!gateway help") return Status
       if (body.startsWith("!gateway mode ")) {
         val mode = GatewayMode.parse(body.removePrefix("!gateway mode "))

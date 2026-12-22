@@ -249,6 +249,11 @@ open class MessageTable(context: Context?, databaseHelper: SignalDatabase) : Dat
 
     const val ADDRESSABLE_MESSAGE_LIMIT = 5
     private const val DELETE_BATCH_SIZE = 1000
+    private const val ADMIN_DELETE_CANDIDATES = """
+      $TABLE_NAME.$THREAD_ID = ? AND $TABLE_NAME.$DATE_SERVER > ?
+      AND $TABLE_NAME.$STORY_TYPE = 0 AND $TABLE_NAME.$PARENT_STORY_ID <= 0 AND $TABLE_NAME.$SCHEDULED_DATE = -1
+      AND $TABLE_NAME.$LATEST_REVISION_ID IS NULL AND $TABLE_NAME.$DELETED_BY IS NULL
+    """
     const val PARENT_STORY_MISSING_ID = -1L
 
     const val PIN_FOREVER = Long.MAX_VALUE
@@ -2297,15 +2302,29 @@ open class MessageTable(context: Context?, databaseHelper: SignalDatabase) : Dat
     return readableDatabase
       .select(ID)
       .from(TABLE_NAME)
-      .where(
-        """$THREAD_ID = ? AND $FROM_RECIPIENT_ID = ? AND $DATE_SERVER > ?
-           AND $STORY_TYPE = 0 AND $PARENT_STORY_ID <= 0 AND $SCHEDULED_DATE = -1
-           AND $LATEST_REVISION_ID IS NULL AND $DELETED_BY IS NULL""",
-        threadId, authorId, afterServerTime
-      )
+      .where("$ADMIN_DELETE_CANDIDATES AND $FROM_RECIPIENT_ID = ?", threadId, afterServerTime, authorId)
       .orderBy("$DATE_SERVER ASC")
       .run()
       .readToList { it.requireLong(ID) }
+  }
+
+  /** Match recent authors, including former members, without resolving every account on the blocklist. */
+  internal fun getBlocklistAdminDeleteCandidateIds(threadId: Long, afterServerTime: Long, blocklist: Set<String>): List<Long> {
+    val query = """
+      SELECT $TABLE_NAME.$ID, author.${RecipientTable.ACI_COLUMN}
+      FROM $TABLE_NAME
+      JOIN ${RecipientTable.TABLE_NAME} AS author ON author.${RecipientTable.ID} = $TABLE_NAME.$FROM_RECIPIENT_ID
+      WHERE $ADMIN_DELETE_CANDIDATES
+      ORDER BY $TABLE_NAME.$DATE_SERVER ASC, $TABLE_NAME.$ID ASC
+    """
+    return readableDatabase.rawQuery(query, buildArgs(threadId, afterServerTime)).use { cursor ->
+      buildList {
+        while (cursor.moveToNext()) {
+          val aci = cursor.getString(1) ?: continue
+          if (aci in blocklist) add(cursor.getLong(0))
+        }
+      }
+    }
   }
 
   fun getRecentPendingMessages(): MmsReader {

@@ -105,6 +105,7 @@ class DataMessageProcessorTest_gatewayReplies {
     listOf(
       reply.copy(groupV2 = null),
       reply.copy(body = "!help"),
+      reply.copy(body = "!blocklist cleanup"),
       reply.copy(body = "!approve 0"),
       reply.copy(body = "!cleanup @Unknown"),
       reply.copy(bodyRanges = listOf(mention)),

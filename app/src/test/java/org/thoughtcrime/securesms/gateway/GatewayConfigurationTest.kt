@@ -20,6 +20,11 @@ class GatewayConfigurationTest {
 
   @Test fun `cleanup never treats an invalid targeted command as a group cleanup`() {
     val target = Mention(RecipientId.from(42), 9, 1)
+    assertTrue(GatewayCommand.candidate("!blocklist cleanup"))
+    assertFalse(GatewayCommand.replyCandidate("!blocklist cleanup"))
+    assertEquals(GatewayCommand.BlocklistCleanup, GatewayCommand.parse("!blocklist cleanup", emptyList()))
+    assertThrows(IllegalArgumentException::class.java) { GatewayCommand.parse("!blocklist cleanup", listOf(target)) }
+    assertThrows(IllegalArgumentException::class.java) { GatewayCommand.parse("!blocklist cleanup @name", emptyList()) }
     assertTrue(GatewayCommand.candidate("!cleanup"))
     assertTrue(GatewayCommand.candidate("!cleanup \uFFFC"))
     assertFalse(GatewayCommand.candidate("!cleanupall"))

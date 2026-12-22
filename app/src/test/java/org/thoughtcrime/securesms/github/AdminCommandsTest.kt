@@ -21,6 +21,10 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.signal.libsignal.zkgroup.groups.GroupMasterKey
+import org.signal.storageservice.storage.protos.groups.local.DecryptedGroup
+import org.thoughtcrime.securesms.groups.GroupId
+import org.thoughtcrime.securesms.groups.v2.GroupInviteLinkUrl
 import java.util.Base64
 
 @RunWith(RobolectricTestRunner::class)
@@ -369,6 +373,34 @@ class AdminCommandsTest {
     assertTrue(remoteXml.indexOf("Existing music group") < remoteXml.indexOf("name=\"Music\""))
     assertTrue(remoteXml.indexOf("<description>Example</description>") < remoteXml.indexOf("Existing music group"))
     assertEquals(1, linkLookups)
+  }
+
+  @Test
+  fun `move recognizes a directory entry with only an invite link and keeps autoupdate disabled`() {
+    val key = GroupMasterKey(ByteArray(GroupMasterKey.SIZE) { it.toByte() })
+    val groupId = GroupId.v2(key).toString()
+    val link = GroupInviteLinkUrl.forGroup(key, DecryptedGroup()).url
+    remoteXml = XML.replace(OLD_LINK, link).replace("</groups>", "<category name=\"Music\"/></groups>")
+    val before = CommandDocument.parse(remoteXml).listedGroups("0").single()
+    assertTrue(handler().reply("!admin group move Music", OTHER_ACI, groupId).text.startsWith("Error:"))
+    assertEquals("Moved this group to the last entry in Music.", handler().reply("!admin group move Music", ADMIN_ACI, groupId).text)
+    assertEquals(before, CommandDocument.parse(remoteXml).listedGroups("0").single())
+    assertTrue(remoteXml.indexOf("<description>Example</description>") > remoteXml.indexOf("name=\"Music\""))
+    assertEquals(1, puts)
+    assertEquals(0, linkLookups)
+  }
+
+  @Test
+  fun `move never overrides an explicit group ID and refuses duplicate invite identities`() {
+    val key = GroupMasterKey(ByteArray(GroupMasterKey.SIZE) { it.toByte() })
+    val groupId = GroupId.v2(key).toString()
+    val link = GroupInviteLinkUrl.forGroup(key, DecryptedGroup()).url
+    val directory = XML.replace(OLD_LINK, link).replace("</groups>", "<category name=\"Music\"/></groups>")
+    remoteXml = directory.replace("<groupid>0</groupid>", "<groupid>$GROUP_ID</groupid>")
+    assertTrue(handler().reply("!admin group move Music", ADMIN_ACI, groupId).text.contains("not on the !groups list"))
+    remoteXml = directory.replace("</group>", "</group><group><groupid>$groupId</groupid></group>")
+    assertTrue(handler().reply("!admin group move Music", ADMIN_ACI, groupId).text.contains("multiple entries"))
+    assertEquals(0, puts)
   }
 
   @Test
