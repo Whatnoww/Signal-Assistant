@@ -22,6 +22,7 @@ import org.signal.libsignal.zkgroup.profiles.ProfileKey
 import org.signal.libsignal.zkgroup.profiles.ServerZkProfileOperations
 import org.thoughtcrime.securesms.database.SignalDatabase
 import org.thoughtcrime.securesms.recipients.Recipient
+import org.thoughtcrime.securesms.testing.GroupTestingUtils.TestGroupInfo
 import org.thoughtcrime.securesms.testutil.RecipientTestRule
 import java.io.IOException
 import java.time.Instant
@@ -87,7 +88,7 @@ class BlocklistGroupActionsTest {
     }
   }
 
-  private fun sharedGroup(target: Recipient, key: ByteArray): RecipientTestRule.TestGroupInfo {
+  private fun sharedGroup(target: Recipient, key: ByteArray): TestGroupInfo {
     val group = recipients.createGroup(target.id, recipients.createRecipient("Other"))
     val current = SignalDatabase.groups.requireGroup(group.groupId).requireV2GroupProperties().decryptedGroup
     val members = current.members.map {

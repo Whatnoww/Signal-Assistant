@@ -56,6 +56,7 @@ import org.thoughtcrime.securesms.mms.OutgoingMessage
 import org.thoughtcrime.securesms.recipients.Recipient
 import org.thoughtcrime.securesms.recipients.RecipientUtil
 import org.thoughtcrime.securesms.sms.MessageSender
+import org.thoughtcrime.securesms.testing.GroupTestingUtils.TestGroupInfo
 import org.thoughtcrime.securesms.testutil.RecipientTestRule
 import org.signal.remoteconfig.RemoteConfig
 
@@ -948,7 +949,7 @@ class GitHubAutoReplyJobTest {
     return jobs
   }
 
-  private fun demote(group: RecipientTestRule.TestGroupInfo, member: RecipientId) {
+  private fun demote(group: TestGroupInfo, member: RecipientId) {
     val current = SignalDatabase.groups.getGroup(group.groupId).get().requireV2GroupProperties().decryptedGroup
     val aci = Recipient.resolved(member).requireAci().toByteString()
     SignalDatabase.groups.update(

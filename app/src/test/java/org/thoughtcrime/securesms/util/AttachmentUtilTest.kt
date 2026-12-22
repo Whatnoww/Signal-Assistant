@@ -226,13 +226,14 @@ class AttachmentUtilTest {
   }
 
   @Test
-  fun `document over 200MB rejects when large file auto-download enabled but not internal user`() {
+  fun `large document downloads follow the user setting when the internal flag is off`() {
     val huge = attachment(size = 250L * 1024 * 1024, contentType = "application/pdf")
     every { SignalStore.settings.wifiMediaDownloadAllowed } returns setOf("documents")
-    every { SignalStore.settings.autoDownloadLargeFiles } returns true
     every { RemoteConfig.internalUser } returns false
 
     assertFalse(AttachmentUtil.isAutoDownloadPermitted(context, huge))
+    every { SignalStore.settings.autoDownloadLargeFiles } returns true
+    assertTrue(AttachmentUtil.isAutoDownloadPermitted(context, huge))
   }
 
   @Test
@@ -444,10 +445,12 @@ class AttachmentUtilTest {
   }
 
   @Test
-  fun `not blocked only by size when not internal user`() {
+  fun `size warning follows the large file setting when the internal flag is off`() {
     every { SignalStore.settings.wifiMediaDownloadAllowed } returns setOf("documents")
     every { RemoteConfig.internalUser } returns false
 
+    assertTrue(AttachmentUtil.isDocumentAutoDownloadBlockedBySize(context, hugeAttachment(), messageRecord, toRecipient))
+    every { SignalStore.settings.autoDownloadLargeFiles } returns true
     assertFalse(AttachmentUtil.isDocumentAutoDownloadBlockedBySize(context, hugeAttachment(), messageRecord, toRecipient))
   }
 
@@ -487,6 +490,7 @@ class AttachmentUtilTest {
   @Test
   fun `deleteAttachment with single attachment deletes message and returns its record`() {
     val attachment = attachment()
+    every { SignalStore.misc.deleteMediaOnly } returns false
     every { attachmentTable.getAttachmentsForMessage(42L) } returns listOf(attachment)
     every { messageTable.getMessageRecordOrNull(42L) } returns messageRecord
 
@@ -495,6 +499,19 @@ class AttachmentUtilTest {
     assertTrue(result === messageRecord)
     verify { messageTable.deleteMessage(42L) }
     verify(exactly = 0) { attachmentTable.deleteAttachment(any()) }
+  }
+
+  @Test
+  fun `deleteAttachment with media only enabled keeps the message and skips linked device deletion`() {
+    val attachment = attachment()
+    every { SignalStore.misc.deleteMediaOnly } returns true
+    every { attachmentTable.getAttachmentsForMessage(42L) } returns listOf(attachment)
+    every { messageTable.getMessageRecordOrNull(42L) } returns messageRecord
+
+    assertTrue(AttachmentUtil.deleteAttachment(attachment) == null)
+    verify { messageTable.deleteAttachmentsOnly(42L) }
+    verify(exactly = 0) { messageTable.deleteMessage(any()) }
+    verify(exactly = 0) { MultiDeviceDeleteSyncJob.enqueueAttachmentDelete(any(), any()) }
   }
 
   @Test

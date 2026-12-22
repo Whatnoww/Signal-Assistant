@@ -4,6 +4,7 @@ package org.thoughtcrime.securesms.messages
 import android.app.Application
 import androidx.test.core.app.ApplicationProvider
 import io.mockk.every
+import io.mockk.mockk
 import io.mockk.mockkObject
 import io.mockk.unmockkObject
 import okio.ByteString.Companion.toByteString
@@ -28,6 +29,7 @@ import org.thoughtcrime.securesms.jobmanager.Job
 import org.thoughtcrime.securesms.jobmanager.JsonJobData
 import org.thoughtcrime.securesms.jobs.GatewayCommandJob
 import org.thoughtcrime.securesms.jobs.GitHubAutoReplyJob
+import org.thoughtcrime.securesms.jobs.SendDeliveryReceiptJob
 import org.thoughtcrime.securesms.mms.IncomingMessage
 import org.thoughtcrime.securesms.recipients.Recipient
 import org.thoughtcrime.securesms.testutil.RecipientTestRule
@@ -57,6 +59,7 @@ class DataMessageProcessorTest_gatewayReplies {
     every { recipients.signalStore.misc.keepViewOnceMessages } returns false
     every { AppDependencies.jobManager.add(any<Job>()) } answers { jobs += firstArg<Job>() }
     every { AppDependencies.jobManager.addAll(any<List<Job>>()) } answers { jobs += firstArg<List<Job>>() }
+    every { AppDependencies.jobManager.addFactoryEmptyListener(SendDeliveryReceiptJob.KEY, any()) } returns mockk()
     mockkObject(MessageContentProcessor.Companion)
     every { MessageContentProcessor.handleGv2PreProcessing(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns MessageContentProcessor.Gv2PreProcessResult.GROUP_UP_TO_DATE
     mockkObject(GatewayController)

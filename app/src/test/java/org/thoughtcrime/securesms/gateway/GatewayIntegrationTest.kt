@@ -88,6 +88,7 @@ import org.thoughtcrime.securesms.recipients.Recipient
 import org.thoughtcrime.securesms.recipients.RecipientUtil
 import org.thoughtcrime.securesms.sms.MessageSender
 import org.thoughtcrime.securesms.testing.JdbcSqliteDatabase
+import org.thoughtcrime.securesms.testing.GroupTestingUtils.TestGroupInfo
 import org.thoughtcrime.securesms.testutil.RecipientTestRule
 import org.thoughtcrime.securesms.util.MessageConstraintsUtil
 import org.thoughtcrime.securesms.util.toDataMessage
@@ -631,12 +632,12 @@ class GatewayIntegrationTest {
     assertTrue(jobs.none { it is AdminDeleteSendJob })
   }
 
-  private fun setBans(group: RecipientTestRule.TestGroupInfo, bans: Set<ServiceId>) {
+  private fun setBans(group: TestGroupInfo, bans: Set<ServiceId>) {
     val state = SignalDatabase.groups.requireGroup(group.groupId).requireV2GroupProperties().decryptedGroup
     SignalDatabase.groups.update(group.groupId, state.copy(bannedMembers = bans.map { DecryptedBannedMember(serviceIdBytes = it.toByteString(), timestamp = 1) }), null)
   }
 
-  private fun mockCleanup(group: RecipientTestRule.TestGroupInfo, beforeCommit: () -> Unit = {}) {
+  private fun mockCleanup(group: TestGroupInfo, beforeCommit: () -> Unit = {}) {
     mockkStatic(GatewayGroupActions::class)
     every { GatewayGroupActions.applyAdminCleanup(any(), group.groupId, any(), any(), any(), any()) } answers {
       val members = arg<Set<ACI>>(2)
@@ -2979,7 +2980,7 @@ class GatewayIntegrationTest {
     val first = recipients.createGroup(admin)
     val second = recipients.createGroup(roomAdmin)
     val now = System.currentTimeMillis()
-    fun pending(group: RecipientTestRule.TestGroupInfo, generation: Long) {
+    fun pending(group: TestGroupInfo, generation: Long) {
       val state = SignalDatabase.groups.requireGroup(group.groupId).requireV2GroupProperties().decryptedGroup
       val member = DecryptedRequestingMember(aciBytes = Recipient.resolved(applicant).requireAci().toByteString(), timestamp = generation)
       SignalDatabase.groups.update(group.groupId, state.copy(requestingMembers = listOf(member)), null)
@@ -3410,7 +3411,7 @@ class GatewayIntegrationTest {
     assertFalse(sent.last().body.contains("Result: Denied"))
   }
 
-  private fun questionReview(room: RecipientTestRule.TestGroupInfo, applicant: RecipientId, question: String = "Why would you like to join?"): GatewayRequest {
+  private fun questionReview(room: TestGroupInfo, applicant: RecipientId, question: String = "Why would you like to join?"): GatewayRequest {
     every { recipients.signalStore.settings.isReadReceiptsEnabled } returns true
     demote(room, applicant)
     val request = waitingForResponse(room, room, applicant, System.currentTimeMillis() - 20000)
@@ -3432,7 +3433,7 @@ class GatewayIntegrationTest {
     ReceiptMessageProcessor.process(recipient, Envelope(clientTimestamp = System.currentTimeMillis()), content, metadata, null, OneTimeBatchCache())
   }
 
-  private fun waitingForResponse(source: RecipientTestRule.TestGroupInfo, room: RecipientTestRule.TestGroupInfo, applicant: RecipientId, promptAt: Long): GatewayRequest {
+  private fun waitingForResponse(source: TestGroupInfo, room: TestGroupInfo, applicant: RecipientId, promptAt: Long): GatewayRequest {
     configureSource(source)
     val document = CommandDocument.parse(xml)
     val id = source.groupId.toString()
@@ -3510,7 +3511,7 @@ class GatewayIntegrationTest {
     }
   }
 
-  private fun configureSource(group: RecipientTestRule.TestGroupInfo) {
+  private fun configureSource(group: TestGroupInfo) {
     xml = xml.replace("__signal_group__v2__!REPLACE_WITH_SOURCE_ID_HEX", group.groupId.toString())
   }
   private fun configureMissingSource(key: GroupMasterKey = GroupMasterKey(ByteArray(GroupMasterKey.SIZE))): String {
@@ -3526,11 +3527,11 @@ class GatewayIntegrationTest {
     GatewayConfiguration.set(document, id, field, value)
     xml = document.toXml()
   }
-  private fun rename(group: RecipientTestRule.TestGroupInfo, name: String) {
+  private fun rename(group: TestGroupInfo, name: String) {
     val current = SignalDatabase.groups.requireGroup(group.groupId).requireV2GroupProperties().decryptedGroup
     SignalDatabase.groups.update(group.groupId, current.copy(title = name), null)
   }
-  private fun demote(group: RecipientTestRule.TestGroupInfo, member: RecipientId) {
+  private fun demote(group: TestGroupInfo, member: RecipientId) {
     val current = SignalDatabase.groups.requireGroup(group.groupId).requireV2GroupProperties().decryptedGroup
     val aci = Recipient.resolved(member).requireAci().toByteString()
     SignalDatabase.groups.update(group.groupId, current.copy(members = current.members.map { if (it.aciBytes == aci) it.copy(role = Member.Role.DEFAULT) else it }), null)
