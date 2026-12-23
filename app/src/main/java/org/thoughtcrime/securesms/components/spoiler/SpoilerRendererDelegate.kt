@@ -10,6 +10,7 @@ import android.view.View.OnAttachStateChangeListener
 import android.widget.TextView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.DefaultLifecycleObserver
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import org.signal.core.util.AccessibilityUtil
 import org.signal.core.util.dp
@@ -54,21 +55,31 @@ class SpoilerRendererDelegate @JvmOverloads constructor(
       composeBackgroundColor = ContextCompat.getColor(view.context, CoreUiR.color.signal_colorOnSurfaceVariant1)
     )
 
-    view.addOnAttachStateChangeListener(object : OnAttachStateChangeListener {
-      override fun onViewDetachedFromWindow(v: View) = stopAnimating()
-      override fun onViewAttachedToWindow(v: View) {
-        view.getLifecycle()?.addObserver(object : DefaultLifecycleObserver {
-          override fun onResume(owner: LifecycleOwner) {
-            canAnimate = true
-            systemAnimationsEnabled = !AccessibilityUtil.areAnimationsDisabled(view.context)
-            view.invalidate()
-          }
+    view.addOnAttachStateChangeListener(object : OnAttachStateChangeListener, DefaultLifecycleObserver {
+      // The view may already have lost its fragment parent when it detaches.
+      private var observedLifecycle: Lifecycle? = null
 
-          override fun onPause(owner: LifecycleOwner) {
-            canAnimate = false
-            stopAnimating()
-          }
-        })
+      override fun onViewAttachedToWindow(v: View) {
+        observedLifecycle = v.getLifecycle()
+        observedLifecycle?.addObserver(this)
+      }
+
+      override fun onViewDetachedFromWindow(v: View) {
+        observedLifecycle?.removeObserver(this)
+        observedLifecycle = null
+        canAnimate = false
+        stopAnimating()
+      }
+
+      override fun onResume(owner: LifecycleOwner) {
+        canAnimate = true
+        systemAnimationsEnabled = !AccessibilityUtil.areAnimationsDisabled(view.context)
+        view.invalidate()
+      }
+
+      override fun onPause(owner: LifecycleOwner) {
+        canAnimate = false
+        stopAnimating()
       }
     })
   }
