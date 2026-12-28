@@ -16,25 +16,6 @@ import org.signal.storage.database.SqlCipherLibraryLoader
 import org.thoughtcrime.securesms.assistant.configuration.GatewayDefaults
 import org.thoughtcrime.securesms.assistant.configuration.GatewayGroup
 
-internal enum class GatewayPhase { INTAKE, ADMITTING, WAITING_FOR_MEMBERSHIP, PROMPTING, WAITING_FOR_RESPONSE, WAITING_FOR_DECISION, APPROVING, DENYING, FINISHED }
-
-internal data class GatewayRequest(
-  val id: Long,
-  val source: String,
-  val room: String,
-  val aci: String,
-  val generation: Long,
-  val phase: GatewayPhase,
-  val version: Long,
-  val data: JSONObject
-) {
-  val active: Boolean get() = phase != GatewayPhase.FINISHED
-  // Existing active reviews retain the number already posted before this field existed.
-  val number: Long get() = data.optLong("number", id)
-  fun transition(phase: GatewayPhase = this.phase, edit: (JSONObject) -> Unit = {}): GatewayRequest =
-    copy(phase = phase, data = JSONObject(data.toString()).also(edit))
-}
-
 internal data class GroupReplyDelivery(val privately: Boolean, val responseAt: Long)
 
 /** Own physical database and migrations; never joins or changes Signal's database schema. */
@@ -68,10 +49,36 @@ internal class GatewayStore(private val db: SupportSQLiteDatabase) {
     } finally { db.endTransaction() }
   }
 
-  fun requests(): List<GatewayRequest> = db.query("SELECT * FROM request ORDER BY id").use { cursor ->
-    buildList {
-      while (cursor.moveToNext()) add(readRequest(cursor))
+  fun requests(): List<GatewayRequest> = db.query("SELECT * FROM request ORDER BY id").use(::readRequests)
+
+  /** Routing also watches finished requests with pending cleanup. It only needs the group IDs. */
+  fun requestGroups(): Set<String> = db.query("SELECT source, room FROM request").use { cursor ->
+    buildSet {
+      while (cursor.moveToNext()) {
+        add(cursor.getString(0))
+        add(cursor.getString(1))
+      }
     }
+  }
+
+  /** Keep the original request order across sources sharing a screening room. */
+  fun activeReviews(room: String, aci: String): List<GatewayRequest> = db.query(
+    "SELECT * FROM request WHERE room=? AND aci=? AND phase<>? ORDER BY id",
+    arrayOf(room, aci, GatewayPhase.FINISHED.name)
+  ).use(::readRequests)
+
+  fun selectReview(room: String, aci: String, number: Long?): GatewayRequest? {
+    val reviews = activeReviews(room, aci)
+    return if (number == null) reviews.singleOrNull() else reviews.firstOrNull { it.number == number }
+  }
+
+  fun firstFinishedRequest(source: String, aci: String): GatewayRequest? = db.query(
+    "SELECT * FROM request WHERE source=? AND aci=? AND phase=? ORDER BY id LIMIT 1",
+    arrayOf(source, aci, GatewayPhase.FINISHED.name)
+  ).use { if (it.moveToFirst()) readRequest(it) else null }
+
+  private fun readRequests(cursor: Cursor): List<GatewayRequest> = buildList {
+    while (cursor.moveToNext()) add(readRequest(cursor))
   }
 
   private fun readRequest(cursor: Cursor) = GatewayRequest(
@@ -111,39 +118,44 @@ internal class GatewayStore(private val db: SupportSQLiteDatabase) {
   ).use { it.moveToFirst() }
 
   fun intake(source: GatewayGroup, aci: String, generation: Long, defaults: GatewayDefaults, now: Long): GatewayRequest = transaction {
-    requests().firstOrNull { it.source == source.id && it.aci == aci && it.generation == generation } ?: run {
-      val active = requests().filter { it.room == source.destination && it.aci == aci && it.active }
-      val session = session(source.destination, aci)
-      val previousNumber = if (active.isEmpty()) 0L else maxOf(session.optLong("lastNumber"), active.maxOf { it.number })
-      val number = Math.addExact(previousNumber, 1L)
-      val data = JSONObject().put("created", now).put("admissionMillis", source.admissionMillis(defaults))
-        .put("reminderMillis", source.reminderMillis(defaults)).put("removalMillis", source.removalMillis(defaults))
-        .put("adminReminderMillis", source.adminReminderMillis(defaults)).put("autoDenyMillis", source.autoDenyMillis(defaults)).put("number", number)
-      val values = ContentValues().apply {
-        put("source", source.id); put("room", source.destination); put("aci", aci); put("generation", generation)
-        put("phase", GatewayPhase.INTAKE.name); put("version", 0); put("data", data.toString())
-      }
-      val id = db.insert("request", 0, values)
-      writeSession(source.destination, aci, session.put("lastNumber", number))
-      requireNotNull(request(id))
+    val existing = db.query("SELECT * FROM request WHERE source=? AND aci=? AND generation=?", arrayOf(source.id, aci, generation))
+      .use { if (it.moveToFirst()) readRequest(it) else null }
+    if (existing != null) return@transaction existing
+
+    val session = session(source.destination, aci)
+    val number = nextReviewNumber(source.destination, aci, session)
+    val data = GatewayRequest.initialData(source, defaults, now, number)
+    val values = ContentValues().apply {
+      put("source", source.id)
+      put("room", source.destination)
+      put("aci", aci)
+      put("generation", generation)
+      put("phase", GatewayPhase.INTAKE.name)
+      put("version", 0)
+      put("data", data.toString())
     }
+    val id = db.insert("request", 0, values)
+    writeSession(source.destination, aci, session.put("lastNumber", number))
+    requireNotNull(request(id))
   }
+
+  private fun nextReviewNumber(room: String, aci: String, session: JSONObject): Long {
+    val highest = activeReviews(room, aci).maxOfOrNull { it.number } ?: return 1L
+    return Math.addExact(maxOf(session.optLong("lastNumber"), highest), 1L)
+  }
+
   fun intakeUnlessCleaning(source: GatewayGroup, aci: String, generation: Long, defaults: GatewayDefaults, now: Long): GatewayRequest? = transaction {
     if (session(source.destination, aci).optBoolean("cleaning")) null else intake(source, aci, generation, defaults, now)
   }
 
   /** Reopen only a ban-blocked review; use a fresh outgoing identity and current timers. */
   fun resumeAdmission(expected: GatewayRequest, source: GatewayGroup, defaults: GatewayDefaults, actor: String?, now: Long, commandAt: Long): GatewayRequest = transaction {
-    require(!session(expected.room, expected.aci).optBoolean("cleaning")) { "Gateway cleanup is in progress; try again." }
-    val active = requests().filter { it.room == expected.room && it.aci == expected.aci && it.active }
     val session = session(expected.room, expected.aci)
-    val previousNumber = if (active.isEmpty()) 0L else maxOf(session.optLong("lastNumber"), active.maxOf { it.number })
-    val number = Math.addExact(previousNumber, 1L)
-    val data = JSONObject().put("created", now).put("admissionMillis", source.admissionMillis(defaults))
-      .put("reminderMillis", source.reminderMillis(defaults)).put("removalMillis", source.removalMillis(defaults))
-      .put("adminReminderMillis", source.adminReminderMillis(defaults)).put("autoDenyMillis", source.autoDenyMillis(defaults))
-      .put("number", number).put("admissionActor", actor).put("admissionCommandAt", commandAt).put("screeningAttempt", expected.version + 1)
-    require(!expected.active && expected.data.optString("reason") == "gateway_banned; source request unchanged") { "This review is not waiting for a Gateway ban override." }
+    require(!session.optBoolean("cleaning")) { "Gateway cleanup is in progress; try again." }
+    val number = nextReviewNumber(expected.room, expected.aci, session)
+    val data = GatewayRequest.initialData(source, defaults, now, number)
+      .put("admissionActor", actor).put("admissionCommandAt", commandAt).put("screeningAttempt", expected.version + 1)
+    require(expected.banBlocked) { "This review is not waiting for a Gateway ban override." }
     require(save(expected, expected.copy(phase = GatewayPhase.INTAKE, data = data))) { "The review changed; try again." }
     writeSession(expected.room, expected.aci, session.put("lastNumber", number))
     requireNotNull(request(expected.id))
@@ -174,7 +186,7 @@ internal class GatewayStore(private val db: SupportSQLiteDatabase) {
     if (!request.active && nativeRequestGone && outgoingComplete && cleanupComplete) {
       transaction {
         if (db.delete("request", "id=? AND version=?", arrayOf(request.id, request.version)) == 1) {
-          requests().firstOrNull { it.active && it.room == request.room && it.aci == request.aci }?.let {
+          activeReviews(request.room, request.aci).firstOrNull()?.let {
             // A shared notification's idempotence key lives until the whole batch finishes.
             db.execSQL("UPDATE outgoing SET request_id=? WHERE request_id=? AND kind='administrator_notification'", arrayOf(it.id, request.id))
           }
@@ -205,8 +217,8 @@ internal class GatewayStore(private val db: SupportSQLiteDatabase) {
   }
 
   fun satisfy(room: String, aci: String, messageId: Long, messageTime: Long, allowed: Set<Long>? = null, reviewAt: Long = messageTime): List<Long> = transaction {
-    requests().filter {
-      it.room == room && it.aci == aci && (allowed == null || it.id in allowed) && it.phase == GatewayPhase.WAITING_FOR_RESPONSE &&
+    activeReviews(room, aci).filter {
+      (allowed == null || it.id in allowed) && it.phase == GatewayPhase.WAITING_FOR_RESPONSE &&
         it.data.optLong("pausedAt", 0) == 0L && it.data.optLong("responseAfter", it.data.optLong("promptAt", Long.MAX_VALUE)) <= messageTime
     }.mapNotNull { request ->
       if (save(request, request.transition(GatewayPhase.WAITING_FOR_DECISION) { it.put("replyId", messageId).put("reviewAt", reviewAt); it.remove("deferredReplyId") })) request.id else null
@@ -217,7 +229,7 @@ internal class GatewayStore(private val db: SupportSQLiteDatabase) {
     val session = session(room, aci)
     if (session.optBoolean("cleaning")) return@transaction
     val removing = session.optLong("removingRequest")
-    requests().filter { it.room == room && it.aci == aci && it.active && it.data.optLong("created") <= before }.forEach {
+    activeReviews(room, aci).filter { it.data.optLong("created") <= before }.forEach {
       val reason = when {
         it.id == removing && it.phase == GatewayPhase.DENYING -> session.optString("removingOutcome", "denied")
         removing != 0L -> "gateway_departure_after_source_decision; source request unchanged"
@@ -225,11 +237,11 @@ internal class GatewayStore(private val db: SupportSQLiteDatabase) {
       }
       finish(it, reason)
     }
-    if (requests().none { it.room == room && it.aci == aci && it.active }) saveSession(room, aci, session.put("owned", false).put("present", false))
+    if (!hasActiveReview(room, aci)) saveSession(room, aci, session.put("owned", false).put("present", false))
   }
 
   fun claimCleanup(request: GatewayRequest): Boolean = transaction {
-    if (request.active || requests().any { it.room == request.room && it.aci == request.aci && it.active }) return@transaction false
+    if (request.active || hasActiveReview(request.room, request.aci)) return@transaction false
     val session = session(request.room, request.aci)
     if (!session.optBoolean("owned")) return@transaction false
     saveSession(request.room, request.aci, session.put("cleaning", true))
@@ -339,7 +351,7 @@ internal class GatewayStore(private val db: SupportSQLiteDatabase) {
 
   fun compactFinished(request: GatewayRequest) = transaction {
     if (request.active || request(request.id)?.active != false) return@transaction
-    requests().firstOrNull { it.active && it.room == request.room && it.aci == request.aci }?.let {
+    activeReviews(request.room, request.aci).firstOrNull()?.let {
       db.execSQL("UPDATE outgoing SET request_id=? WHERE request_id=? AND kind='administrator_notification'", arrayOf(it.id, request.id))
     }
     db.delete("outgoing", "request_id=? AND confirmed_at>0", arrayOf(request.id))

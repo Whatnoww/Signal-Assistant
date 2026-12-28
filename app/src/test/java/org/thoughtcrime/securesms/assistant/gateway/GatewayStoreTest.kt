@@ -23,6 +23,40 @@ class GatewayStoreTest {
   @After fun cleanup() = db.close()
   private fun intake(generation: Long = 1) = store.intake(source, "applicant", generation, GatewayDefaults(), 1000)
 
+  @Test fun `review selection keeps request order and numbers within one applicant and room`() {
+    val first = intake()
+    store.save(first, first.transition(GatewayPhase.WAITING_FOR_RESPONSE))
+    store.intake(source, "other", 1, GatewayDefaults(), 1000)
+    store.intake(source.copy(id = "third", destination = "elsewhere"), "applicant", 1, GatewayDefaults(), 1000)
+    val second = store.intake(source.copy(id = "second"), "applicant", 1, GatewayDefaults(), 1000)
+
+    assertEquals(listOf(first.id, second.id), store.activeReviews("room", "applicant").map { it.id })
+    assertNull(store.selectReview("room", "applicant", null))
+    assertEquals(first.id, store.selectReview("room", "applicant", 1)?.id)
+    assertEquals(second.id, store.selectReview("room", "applicant", 2)?.id)
+
+    store.finish(store.request(first.id)!!, "manual")
+    assertNull(store.selectReview("room", "applicant", 1))
+    assertEquals(second.id, store.selectReview("room", "applicant", null)?.id)
+    assertEquals(3L, intake(2).number)
+  }
+
+  @Test fun `finished requests stay watched for cleanup without becoming selectable again`() {
+    val first = intake()
+    store.finish(first, "manual")
+    val next = intake(2)
+    store.finish(next, "manual")
+    val reopened = GatewayStore(db)
+
+    assertEquals(setOf("source", "room"), reopened.requestGroups())
+    assertEquals(first.id, reopened.firstFinishedRequest("source", "applicant")?.id)
+    assertNull(reopened.firstFinishedRequest("source", "other"))
+    assertNull(reopened.firstFinishedRequest("other", "applicant"))
+    assertNull(reopened.selectReview("room", "applicant", null))
+    assertTrue(reopened.activeReviews("room", "applicant").isEmpty())
+    assertEquals(1L, intake(3).number)
+  }
+
   @Test fun `poll matches the exact source applicant and generation and respects a manual finish without a timestamp`() {
     val first = intake()
     assertEquals(GatewayPhase.INTAKE, store.phaseForPoll("source", "applicant", 1))

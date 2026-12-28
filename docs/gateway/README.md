@@ -453,10 +453,12 @@ may leave no final crash entry in Signal's own log.
 
 The [Assistant code map](../assistant.md) covers command routing, configuration,
 persistent jobs and test commands. In the [Gateway package](../../app/src/main/java/org/thoughtcrime/securesms/assistant/gateway),
-`GatewayEngine` handles intake, reviews, reminders and cleanup. `GatewayStore`
-records transitions in a separate encrypted database. `GatewayRuntime` and
-`SignalGatewayPlatform` connect that workflow to Signal. Native group actions
-remain in `groups/GatewayGroupActions.java`.
+`GatewayEngine` handles admission, departures and cleanup. It dispatches
+screening prompts and replies to `GatewayScreening` and administrator
+notifications and decisions to `GatewayReview`. `GatewayRequest` calculates
+deadlines and `GatewayStore` records transitions in a separate encrypted
+database. `GatewayRuntime` and `SignalGatewayPlatform` connect that workflow
+to Signal. Native group actions remain in `groups/GatewayGroupActions.java`.
 
 Run the focused Gateway tests alongside the existing Assistant, blocklist,
 Group V2 processor and incoming-message regressions. The tests cover shared and

@@ -65,8 +65,7 @@ internal class GatewayCommands(
     }
     if (command is GroupCommand.Decide) {
       val applicant = Recipient.resolved(command.target).aci.orElse(null)?.toString() ?: return
-      val selected = store.requests().filter { it.room == groupId && it.aci == applicant && it.active }
-        .let { rows -> if (command.number == null) rows.singleOrNull() else rows.firstOrNull { it.number == command.number } }
+      val selected = store.selectReview(groupId, applicant, command.number)
       if (selected != null && config.groups[selected.source]?.let(config::isPaused) == true) return
       review(recipient, "decision-error:$messageId") {
         decide(groupId, applicant, command.number, aci, command.approve, message.dateReceived)

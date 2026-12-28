@@ -152,7 +152,7 @@ internal class SignalGatewayPlatform(private val context: Context, private val s
         require(target.botAdmin && target.canAdd && target.canPost && target.applicantsCanPost && !store.session(request.room, request.aci).optBoolean("cleaning")) { "Gateway admission is unavailable." }
       } else {
         require(target.botAdmin && store.session(request.room, request.aci).optBoolean("owned")) { "Gateway cleanup is unavailable." }
-        require(store.requests().none { it.room == request.room && it.aci == request.aci && it.active }) { "Other reviews still need this member." }
+        require(!store.hasActiveReview(request.room, request.aci)) { "Other reviews still need this member." }
       }
       if (operation == GatewayMutation.APPROVE || operation == GatewayMutation.DENY) {
         if (sourceState.requests[request.aci] != request.generation) throw java.io.IOException("The native request changed; reconcile before retrying.")
@@ -204,7 +204,7 @@ internal class SignalGatewayPlatform(private val context: Context, private val s
     val values = fields.mapValues { GatewayText(it.value) }.toMutableMap()
     values["applicant"] = mention(request.aci)
     values["source_name"] = GatewayText(sourceName)
-    val gatewayBanned = reason == "gateway_banned; source request unchanged"
+    val gatewayBanned = reason == GatewayRequest.BAN_BLOCKED_REASON
     val description = when {
       gatewayBanned -> "This review was previously stopped by the Gateway room's internal ban list. Matching pending requests now resume screening automatically after permission and ACI-Blocklist checks. No admission override command is needed."
       reason == "spam_test_failed_departure" -> "Denied: spam test failed after leaving Gateway."
@@ -281,7 +281,7 @@ internal class SignalGatewayPlatform(private val context: Context, private val s
     val room = group(first.room, false)
     require(room.canPost)
     val sources = config.reviewSources(first.room).associateBy { it.id }
-    val all = store.requests().filter { it.room == first.room && it.aci == first.aci && it.phase == GatewayPhase.WAITING_FOR_DECISION && it.source in sources }
+    val all = store.activeReviews(first.room, first.aci).filter { it.phase == GatewayPhase.WAITING_FOR_DECISION && it.source in sources }
     // The full-member index avoids retaining every directory group's decrypted
     // snapshot just to check the applicant's membership.
     val applicant = Recipient.externalPush(ACI.parseOrThrow(first.aci)).id

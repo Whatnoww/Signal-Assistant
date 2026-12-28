@@ -198,7 +198,7 @@ object GatewayRuntime {
     val room = SignalDatabase.threads.getRecipientForThreadId(message.threadId)?.groupId?.orElse(null)?.toString() ?: return false
     val aci = message.fromRecipient.aci.orElse(null)?.toString() ?: return false
     if (config.paused || config.groups[room]?.throttle == true || config.groups[room]?.deleteMedia != true) return false
-    if (store.requests().none { it.active && it.room == room && it.aci == aci && config.groups[it.source]?.let { source -> !config.isPaused(source) } == true }) return false
+    if (store.activeReviews(room, aci).none { config.groups[it.source]?.let { source -> !config.isPaused(source) } == true }) return false
     val state = SignalGatewayPlatform(context, store).activeGroup(room, true) ?: return false
     return state.botAdmin && MessageConstraintsUtil.isValidAdminDeleteSend(listOf(message), System.currentTimeMillis(), true)
   }
@@ -248,7 +248,7 @@ object GatewayRuntime {
       return
     }
     if (requestId == 0L && groupId.isBlank() && messageId == 0L) GatewayRequestPollJob.schedule(config)
-    watchedGroups = config.groups.values.filter { it.enabled }.flatMap { listOf(it.id, it.destination) }.toSet() + store.requests().flatMap { listOf(it.source, it.room) }
+    watchedGroups = config.groups.values.filter { it.enabled }.flatMap { listOf(it.id, it.destination) }.toSet() + store.requestGroups()
     if (intake) { engine.intake(groupId); return }
     if (requestId != 0L) {
       engine.step(requestId)
@@ -260,7 +260,7 @@ object GatewayRuntime {
       val recipient = SignalDatabase.threads.getRecipientForThreadId(message.threadId) ?: return
       val room = recipient.groupId.orElse(null)?.toString() ?: return
       val aci = message.fromRecipient.aci.orElse(null)?.toString() ?: return
-      val active = store.requests().filter { it.room == room && it.aci == aci && it.active && config.groups[it.source]?.let { source -> !config.isPaused(source) } == true }
+      val active = store.activeReviews(room, aci).filter { config.groups[it.source]?.let { source -> !config.isPaused(source) } == true }
       if (config.paused || config.groups[room]?.throttle == true || active.isEmpty()) return
       val roomState = platform.activeGroup(room, false) ?: return
       if (store.session(room, aci).optBoolean("present") && aci !in roomState.members) {
@@ -295,8 +295,7 @@ object GatewayRuntime {
       val changed = platform.activeGroup(groupId, false) ?: return
       affected.forEach { request ->
         val waiting = request.phase == GatewayPhase.WAITING_FOR_RESPONSE || request.phase == GatewayPhase.WAITING_FOR_DECISION && request.data.optBoolean("notified")
-        val sourceResolved = request.source == groupId && changed.requests[request.aci] != request.generation &&
-          !(request.source == request.room && request.data.optBoolean("provisional") && request.aci in changed.members)
+        val sourceResolved = request.source == groupId && changed.requests[request.aci] != request.generation && !request.isProvisionalMember(changed)
         val departed = request.room == groupId && store.session(request.room, request.aci).optBoolean("present") && request.aci !in changed.members
         if (!waiting || sourceResolved || departed) platform.schedule(request.id, platform.now())
       }

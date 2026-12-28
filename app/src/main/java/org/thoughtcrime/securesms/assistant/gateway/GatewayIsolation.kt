@@ -27,8 +27,8 @@ internal object GatewayIsolation {
     if (config.groups[room]?.isolateUsers != true || config.groups[room]?.throttle == true) return emptySet()
     val aci = message.fromRecipient.aci.orElse(null)?.toString() ?: return emptySet()
     val store = GatewayDatabase.get(context.applicationContext as Application)
-    if (store.requests().none { it.room == room && it.aci == aci && it.active &&
-        config.groups[it.source]?.let { source -> !config.isPaused(source) && source.destination == room } == true }) return emptySet()
+    val active = store.activeReviews(room, aci)
+    if (active.none { config.groups[it.source]?.let { source -> !config.isPaused(source) && source.destination == room } == true }) return emptySet()
     val platform = SignalGatewayPlatform(context, store)
     val state = platform.group(room, fresh)
     if (!state.active || !state.botAdmin || aci !in state.members ||

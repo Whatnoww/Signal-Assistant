@@ -750,6 +750,24 @@ class GatewayEngineTest {
     assertEquals(1, platform.notifications.size)
   }
 
+  @Test fun `a failed prompt discards the deferred reply and leaves the source request pending`() {
+    val id = start()
+    platform.pendingReceipt = true
+    engine.step(id)
+    engine.answer("room", "applicant", 78, platform.clock + 1, "I would like to join this group.")
+    assertEquals(78L, store.request(id)!!.data.getLong("deferredReplyId"))
+
+    platform.pendingReceipt = false
+    platform.failedMessageId = store.request(id)!!.data.getLong("promptId")
+    GatewayEngine(GatewayStore(db), platform).step(id)
+
+    assertEquals("prompt_delivery_failed; source request unchanged", store.request(id)!!.data.getString("reason"))
+    assertEquals(id to platform.clock, platform.scheduled.last())
+    assertTrue("applicant" in platform.groups.getValue("source").requests)
+    assertTrue(platform.replayed.isEmpty())
+    assertTrue(platform.notifications.isEmpty())
+  }
+
   @Test fun `a reply before a queued prompt actually sends cannot satisfy that future prompt`() {
     val id = start()
     platform.pendingReceipt = true
@@ -843,9 +861,9 @@ class GatewayEngineTest {
   }
 
   @Test fun `length counts Unicode code points and ignores padding and format characters`() {
-    assertEquals(2, GatewayEngine.responseCharacters("😀😀"))
-    assertEquals(3, GatewayEngine.responseCharacters("  Y e s\t\n\u00a0\u200b\u200d"))
-    assertEquals(0, GatewayEngine.responseCharacters("\u0000\u200b\u00a0 "))
+    assertEquals(2, GatewayScreening.responseCharacters("😀😀"))
+    assertEquals(3, GatewayScreening.responseCharacters("  Y e s\t\n\u00a0\u200b\u200d"))
+    assertEquals(0, GatewayScreening.responseCharacters("\u0000\u200b\u00a0 "))
     platform.config = platform.config.copy(defaults = platform.config.defaults.copy(minResponseChars = 4))
     val id = start(); prompted(id)
     engine.answer("room", "applicant", 77, platform.clock + 1, "😀😀")
@@ -894,6 +912,23 @@ class GatewayEngineTest {
     assertFalse(platform.sends.any { it.second == "response_too_short" })
   }
 
+
+  @Test fun `an approval during notification recovery stops the overdue admin reminder`() {
+    val id = start()
+    prompted(id)
+    // Simulate a restart after the answer transaction but before notifying reviewers.
+    store.satisfy("room", "applicant", 77, platform.clock)
+    platform.clock += source.adminReminderMillis(platform.config.defaults)
+    platform.onNotify = { engine.decide("room", "applicant", null, "admin", true) }
+
+    GatewayEngine(GatewayStore(db), platform).step(id)
+
+    assertEquals(listOf(id), platform.notifications.single())
+    assertEquals(GatewayPhase.APPROVING, store.request(id)!!.phase)
+    assertFalse(platform.sends.any { it.second == "administrator_reminder" })
+    engine.step(id)
+    assertEquals("approved", store.request(id)!!.data.getString("reason"))
+  }
 
   @Test fun `review timers start with the accepted answer and send one reminder at twelve hours`() {
     val id = start(); prompted(id)
@@ -1111,9 +1146,11 @@ class GatewayEngineTest {
     var blocked: Set<String>? = emptySet()
     var invitationOnly = false
     var pendingReceipt = false
+    var failedMessageId: Long? = null
     var departureTime: Long? = null
     var onGroup: (String) -> Unit = {}
     var onBlocklist: () -> Unit = {}
+    var onNotify: () -> Unit = {}
     var onMutation: (GatewayRequest, GatewayMutation) -> Unit = { _, _ -> }
     val replayed = mutableListOf<Long>()
     val mutations = mutableListOf<Pair<Long, GatewayMutation>>()
@@ -1133,7 +1170,11 @@ class GatewayEngineTest {
     override fun groupOrNull(id: String, fresh: Boolean): GatewayGroupState? { groupReads += id to fresh; onGroup(id); return groups[id] }
     override fun blocklist(): Set<String>? { onBlocklist(); return blocked }
     override fun schedule(id: Long, at: Long) { scheduled += id to at }
-    override fun sendState(messageId: Long) = if (pendingReceipt) GatewaySendState() else GatewaySendState(clock)
+    override fun sendState(messageId: Long) = when {
+      messageId == failedMessageId -> GatewaySendState(failed = true)
+      pendingReceipt -> GatewaySendState()
+      else -> GatewaySendState(clock)
+    }
     override fun promptTimestamp(request: GatewayRequest): Long? = if (outgoing.containsKey("${request.id}:prompt")) clock else null
     override fun replayAnswer(messageId: Long) { replayed += messageId }
     override fun send(request: GatewayRequest, key: String, template: String, fields: Map<String, String>, quoteId: Long?): Long {
@@ -1142,6 +1183,7 @@ class GatewayEngineTest {
     }
     override fun notify(requests: List<GatewayRequest>, messageId: Long): Map<Long, Long> {
       notifications += requests.map { it.id }
+      onNotify()
       return requests.associate { it.id to 999L }
     }
     override fun mutate(request: GatewayRequest, operation: GatewayMutation, actor: String?): GatewayMutationResult {

@@ -8,7 +8,7 @@ For user-facing behavior, see the [commands](commands/README.md) and [Gateway](g
 | --- | --- |
 | `integration` | `AssistantMessages` receives stored messages. `AssistantGroupUpdates` handles committed group changes. |
 | `commands` | `CommandRoute` selects a worker. `GroupCommand` parses arguments and quoted targets. `CommandController`, `AdminCommands` and `CommandHelp` coordinate actions and replies. |
-| `gateway` | `GatewayCommands` handles settings and administrator decisions. `GatewayEngine` runs screening and review. `GatewayStore` persists the workflow. `SignalGatewayPlatform` performs Signal operations. |
+| `gateway` | `GatewayCommands` handles settings and administrator commands. `GatewayEngine` coordinates membership, `GatewayScreening` handles prompts and replies, and `GatewayReview` applies decisions. |
 | `blocklist` | `BlocklistCache`, `BlocklistReports`, `BlocklistCommands`, `ContactBlocklistCheck` and `GroupScanCommand` handle list access, reports, additions and checks. |
 | `moderation` | `CleanupCommands` handles both `!cleanup` and `!blocklist cleanup`. `AciLookupCommand` handles `!aci`. |
 | `directory` | `CommandGroupLinkResolver` resolves directory entries against Signal groups and invite links. |
@@ -28,6 +28,23 @@ Group changes take a separate path. After a transaction commits, `GroupTable` ca
 group operations stay in Signal's `groups/GatewayGroupActions.java` and
 `groups/BlocklistGroupActions.kt` alongside the group lock.
 
+## Following a Gateway request
+
+Start at `GatewayEngine.step`. It reconciles pauses, membership and the native
+request generation before dispatching the current phase. `GatewayRequest` holds
+the persisted phase and calculates deadlines from the durations saved at intake.
+
+1. `GatewayEngine` records join requests and handles admission. `GatewayScreening` waits for membership and a confirmed prompt send before starting the response timer.
+2. `GatewayEngine.answer` reconciles pending sends before `GatewayScreening` checks the reply against each source's deadline and minimum length. `GatewayStore.satisfy` moves the matching requests to review in one transaction.
+3. `GatewayReview` notifies administrators, schedules reminders and rechecks permissions before applying a decision. A manual decision can also arrive before screening completes.
+4. `GatewayEngine` handles departures, outcome messages and cleanup. Another active review in the same room can still need that membership.
+
+Use `GatewayStore.activeReviews(room, aci)` for one applicant's reviews in
+request order. `GatewayStore.selectReview` resolves a displayed number and
+requires a single match when the command omits it. Keep the version checks
+when saving after a Signal operation. A concurrent decision may have changed
+the request. Tests use a fake `GatewayPlatform` to exercise those races.
+
 ## Testing a change
 
 Run the Assistant suites and the receive and group action tests from the repository root.
@@ -36,6 +53,7 @@ Run the Assistant suites and the receive and group action tests from the reposit
 bash ./gradlew :Signal-Android:testPlayProdDebugUnitTest \
   --tests 'org.thoughtcrime.securesms.assistant.*' \
   --tests 'org.thoughtcrime.securesms.messages.DataMessageProcessorTest_gatewayReplies' \
+  --tests 'org.thoughtcrime.securesms.groups.v2.processing.GroupsV2StateProcessorTest' \
   --tests 'org.thoughtcrime.securesms.groups.BlocklistGroupActionsTest'
 ```
 

@@ -10,9 +10,8 @@ import org.thoughtcrime.securesms.recipients.Recipient
 internal class GatewayQuestions(private val store: GatewayStore, private val platform: SignalGatewayPlatform) {
   fun request(room: String, actor: String, command: MessageRecord, target: RecipientId?) {
     val applicant = if (target == null) actor else Recipient.resolved(target).aci.orElse(null)?.toString() ?: return
-    val requests = store.requests().filter {
-      it.room == room && it.aci == applicant && canRepeat(it, platform.now()) &&
-        it.data.optLong("responseAfter", it.data.getLong("promptAt")) <= command.dateReceived
+    val requests = store.activeReviews(room, applicant).filter {
+      canRepeat(it, platform.now()) && it.data.optLong("responseAfter", it.data.getLong("promptAt")) <= command.dateReceived
     }
     if (requests.isEmpty()) return
     val gateway = platform.activeGroup(room, fresh = target != null) ?: return
@@ -34,8 +33,7 @@ internal class GatewayQuestions(private val store: GatewayStore, private val pla
     if (config.isPaused(policy) || policy.destination != request.room) return false
     val latest = store.request(request.id) ?: return false
     if (!canRepeat(latest, platform.now()) || latest.data.getLong("promptId") != request.data.getLong("promptId")) return false
-    return source.requests[request.aci] == request.generation ||
-      request.source == request.room && request.data.optBoolean("provisional") && request.aci in source.members
+    return source.requests[request.aci] == request.generation || request.isProvisionalMember(source)
   }
 
   /** A queued manual repeat can outlive the review or the applicant's membership. */
