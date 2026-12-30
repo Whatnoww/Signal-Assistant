@@ -6,6 +6,7 @@ import io.mockk.every
 import io.mockk.justRun
 import io.mockk.mockkObject
 import io.mockk.mockkStatic
+import io.mockk.unmockkObject
 import io.mockk.verify
 import org.junit.Assert.*
 import org.junit.Before
@@ -18,6 +19,7 @@ import org.signal.libsignal.zkgroup.profiles.ProfileKey
 import org.signal.remoteconfig.RemoteConfig
 import org.signal.storageservice.storage.protos.groups.Member
 import org.signal.storageservice.storage.protos.groups.local.DecryptedApproveMember
+import org.signal.storageservice.storage.protos.groups.local.DecryptedBannedMember
 import org.signal.storageservice.storage.protos.groups.local.DecryptedGroupChange
 import org.signal.storageservice.storage.protos.groups.local.DecryptedMember
 import org.signal.storageservice.storage.protos.groups.local.DecryptedPendingMember
@@ -39,6 +41,7 @@ import org.thoughtcrime.securesms.database.model.Mention
 import org.thoughtcrime.securesms.groups.BlocklistGroupActions
 import org.thoughtcrime.securesms.groups.GroupId
 import org.thoughtcrime.securesms.messages.DataMessageProcessor
+import org.thoughtcrime.securesms.mms.OutgoingMessage
 import org.thoughtcrime.securesms.mms.QuoteMissingState
 import org.thoughtcrime.securesms.mms.QuoteModel
 import org.thoughtcrime.securesms.recipients.Recipient
@@ -68,14 +71,91 @@ internal class BlocklistCommandsIntegrationTest : AssistantIntegrationTest() {
     val request = blocklistInput(admin, source.groupId, target, admin = true)
     assertTrue(CommandController.handle(context, request))
     assertTrue(sent.single().body.contains("No spam report"))
+    verify(exactly = 0) { BlocklistCache.shared.refresh() }
     assertTrue(SignalDatabase.groups.requireGroup(report.groupId).isAdmin(Recipient.resolved(target)))
     assertTrue(CommandController.handle(context, blocklistInput(admin, source.groupId, other, timestamp = 101)))
     assertTrue(sent.last().body.contains("Added as a member"))
+    assertTrue(sent.last().body.contains("Not on the ACI-Blocklist before this request"))
     assertFalse(SignalDatabase.groups.requireGroup(report.groupId).isAdmin(Recipient.resolved(other)))
     assertTrue(sent.all { it.threadRecipient.id == admin })
     assertFalse(Recipient.resolved(admin).fresh().isProfileSharing)
     CommandController.handle(context, blocklistInput(admin, source.groupId, target, timestamp = 102))
     verify(exactly = 2) { BlocklistGroupActions.apply(any(), report.groupId, any(), any(), any(), any()) }
+  }
+
+  @Test fun `a blocklist group ban does not stop adding a listed member or inviting an unlisted account`() {
+    val admin = recipients.createRecipient("Admin")
+    val listed = recipients.createRecipient("Listed")
+    val unlisted = recipients.createRecipient("Unlisted")
+    val other = recipients.createRecipient("Other")
+    val source = recipients.createGroup(admin, listed, unlisted)
+    val report = recipients.createGroup(admin)
+    val bans = listOf(listed, unlisted, other).map {
+      DecryptedBannedMember(serviceIdBytes = Recipient.resolved(it).requireAci().toByteString(), timestamp = 1)
+    }
+    fun state() = SignalDatabase.groups.requireGroup(report.groupId).requireV2GroupProperties().decryptedGroup
+    SignalDatabase.groups.update(report.groupId, state().copy(bannedMembers = bans), null)
+    every { BlocklistReports.groups.blocklistGroup } returns report.groupId.toString()
+    onlineBlocklist = setOf(Recipient.resolved(listed).requireAci().toString())
+    cachedBlocklist = setOf(Recipient.resolved(unlisted).requireAci().toString())
+    mockkObject(BlocklistGroupActions)
+    every { BlocklistGroupActions.apply(any(), report.groupId, any(), BlocklistGroupActions.Action.ADD, false, any()) } answers {
+      arg<Runnable>(5).run()
+      val target = arg<Recipient>(2)
+      val bytes = target.requireAci().toByteString()
+      val current = state()
+      assertTrue(current.bannedMembers.any { it.serviceIdBytes == bytes })
+      val updated = current.copy(bannedMembers = current.bannedMembers.filterNot { it.serviceIdBytes == bytes })
+      val result = if (target.id == listed) {
+        updated.copy(members = updated.members + DecryptedMember(aciBytes = bytes, role = Member.Role.DEFAULT))
+      } else {
+        updated.copy(pendingMembers = listOf(DecryptedPendingMember(serviceIdBytes = bytes)))
+      }
+      SignalDatabase.groups.update(report.groupId, result, null)
+    }
+    CommandController.handle(context, blocklistInput(admin, source.groupId, listed))
+    CommandController.handle(context, blocklistInput(admin, source.groupId, unlisted, timestamp = 101))
+    assertEquals(2, sent.size)
+    assertTrue(sent.first().body.contains("Already on the ACI-Blocklist"))
+    assertTrue(sent.first().body.contains("Added as a member"))
+    assertTrue(sent.last().body.contains("Not on the ACI-Blocklist before this request"))
+    assertTrue(sent.last().body.contains("without waiting for acceptance"))
+    assertTrue(sent.all { it.threadRecipient.id == admin && !it.body.contains("banned") })
+    assertEquals(listOf(bans.last()), state().bannedMembers)
+    verify(exactly = 2) { BlocklistCache.shared.refresh() }
+  }
+
+  @Test fun `failed and unchanged group adds and an existing invitation still report when the list check fails`() {
+    val admin = recipients.createRecipient("Admin")
+    val target = recipients.createRecipient("Member")
+    val aci = Recipient.resolved(target).requireAci()
+    val source = recipients.createGroup(admin, target)
+    val report = recipients.createGroup(admin)
+    val current = SignalDatabase.groups.requireGroup(report.groupId).requireV2GroupProperties().decryptedGroup
+    every { BlocklistReports.groups.blocklistGroup } returns report.groupId.toString()
+    every { BlocklistCache.shared.refresh() } returns null
+    mockkObject(BlocklistGroupActions)
+    var attempts = 0
+    every { BlocklistGroupActions.apply(any(), report.groupId, any(), BlocklistGroupActions.Action.ADD, false, any()) } answers {
+      arg<Runnable>(5).run()
+      if (++attempts == 1) throw java.io.IOException("Group add failed")
+    }
+    mockkObject(BlocklistReports)
+    try {
+      justRun { BlocklistReports.enqueueCommand(any(), any(), any(), any()) }
+      CommandController.handle(context, blocklistInput(admin, source.groupId, target))
+      verify(exactly = 1) { BlocklistReports.enqueueCommand(context, report.groupId, aci, false) }
+      CommandController.handle(context, blocklistInput(admin, source.groupId, target, timestamp = 101))
+      verify(exactly = 2) { BlocklistReports.enqueueCommand(context, report.groupId, aci, false) }
+      SignalDatabase.groups.update(report.groupId, current.copy(pendingMembers = listOf(DecryptedPendingMember(serviceIdBytes = aci.toByteString()))), null)
+      CommandController.handle(context, blocklistInput(admin, source.groupId, target, timestamp = 102))
+      verify(exactly = 1) { BlocklistReports.enqueueCommand(context, report.groupId, aci, true) }
+      assertEquals(2, attempts)
+      assertEquals(3, sent.size)
+      assertTrue(sent.all { it.body.contains("Could not check the ACI-Blocklist") && it.body.contains("Report queued") })
+    } finally {
+      unmockkObject(BlocklistReports)
+    }
   }
 
   @Test fun `blocklist command alerts all shared groups except the report group and excludes the mentioned member even in isolation`() {
@@ -100,7 +180,7 @@ internal class BlocklistCommandsIntegrationTest : AssistantIntegrationTest() {
     update(first.groupId.toString(), "isolateusers", "1")
     every { RemoteConfig.maxIncrementalMacsPerEnvelope } returns 10
     mockkObject(GitHubBlocklistUpdater)
-    every { GitHubBlocklistUpdater.appendAci(aci.toString()) } returns true
+    every { GitHubBlocklistUpdater.appendAci(aci.toString()) } returns GitHubBlocklistUpdater.Result.ADDED
     every { BlocklistReports.groups.blocklistGroup } returns report.groupId.toString()
     val change = DecryptedGroupChange(revision = 42, newMembers = listOf(DecryptedMember(aciBytes = aci.toByteString(), role = Member.Role.DEFAULT)))
     BlocklistReports.report(context, report.groupId, change, AciReportingGroups("", report.groupId.toString()), aci)
@@ -150,9 +230,9 @@ internal class BlocklistCommandsIntegrationTest : AssistantIntegrationTest() {
     val member = DecryptedMember(aciBytes = aci.toByteString(), role = Member.Role.DEFAULT)
     val admission = DecryptedGroupChange(newMembers = listOf(member))
     mockkObject(GitHubBlocklistUpdater)
-    every { GitHubBlocklistUpdater.appendAci(aci.toString()) } returns false
+    every { GitHubBlocklistUpdater.appendAci(aci.toString()) } returns GitHubBlocklistUpdater.Result.FAILED
     BlocklistReports.report(context, report.groupId, admission, groups, aci)
-    every { GitHubBlocklistUpdater.appendAci(aci.toString()) } returns true
+    every { GitHubBlocklistUpdater.appendAci(aci.toString()) } returns GitHubBlocklistUpdater.Result.ADDED
     BlocklistReports.report(context, report.groupId, admission, groups)
     BlocklistReports.report(context, report.groupId, admission.copy(newMembers = listOf(member.copy(role = Member.Role.ADMINISTRATOR))), groups, aci)
     verify(exactly = 2) { GitHubBlocklistUpdater.appendAci(aci.toString()) }
@@ -167,7 +247,7 @@ internal class BlocklistCommandsIntegrationTest : AssistantIntegrationTest() {
     val report = recipients.createGroup(target, other)
     val shared = recipients.createGroup(target, other)
     mockkObject(GitHubBlocklistUpdater)
-    every { GitHubBlocklistUpdater.appendAci(any()) } returns true
+    every { GitHubBlocklistUpdater.appendAci(any()) } returns GitHubBlocklistUpdater.Result.ADDED
     val change = DecryptedGroupChange(
       newMembers = listOf(DecryptedMember(aciBytes = Recipient.resolved(other).requireAci().toByteString())),
       promoteRequestingMembers = listOf(DecryptedApproveMember(aciBytes = aci.toByteString(), role = Member.Role.DEFAULT))
@@ -179,7 +259,31 @@ internal class BlocklistCommandsIntegrationTest : AssistantIntegrationTest() {
     assertEquals(setOf(other), GatewayAudience.targets(context, audienceOf(warning), warning.threadRecipient))
   }
 
-  @Test fun `blocklist invitation alerts wait for acceptance and a cancelled invitation never authorizes a later manual invite`() {
+  @Test fun `a command invitation reports immediately and acceptance after restart repeats nothing`() {
+    val admin = recipients.createRecipient("Admin")
+    val target = recipients.createRecipient("Member")
+    val aci = Recipient.resolved(target).requireAci()
+    val report = recipients.createGroup(admin)
+    val shared = recipients.createGroup(target, admin)
+    val groups = AciReportingGroups("", report.groupId.toString())
+    val invite = DecryptedGroupChange(newPendingMembers = listOf(DecryptedPendingMember(serviceIdBytes = aci.toByteString())))
+    val join = DecryptedGroupChange(promotePendingMembers = listOf(DecryptedMember(aciBytes = aci.toByteString(), role = Member.Role.DEFAULT)))
+    mockkObject(GitHubBlocklistUpdater)
+    every { GitHubBlocklistUpdater.appendAci(aci.toString()) } returns GitHubBlocklistUpdater.Result.ADDED
+    BlocklistReports.report(context, report.groupId, invite, groups, aci)
+    assertEquals("Member $aci", sent.single { it.threadRecipient.id == report.recipientId }.body)
+    val alert = sent.single { it.threadRecipient.id == shared.recipientId }
+    assertEquals(setOf(admin), GatewayAudience.targets(context, audienceOf(alert), alert.threadRecipient))
+    verify(exactly = 1) { GitHubBlocklistUpdater.appendAci(aci.toString()) }
+
+    every { GatewayDatabase.get(any()) } returns GatewayStore(db)
+    BlocklistReports.report(context, report.groupId, join.copy(revision = 2), groups)
+    assertEquals(2, sent.size)
+    verify(exactly = 1) { GitHubBlocklistUpdater.appendAci(aci.toString()) }
+    assertNull(store.takeBlocklistInvite(report.groupId.toString(), aci.toString()))
+  }
+
+  @Test fun `cancelling a command invitation leaves a later manual invite independent`() {
     val admin = recipients.createRecipient("Admin")
     val target = recipients.createRecipient("Member")
     val aci = Recipient.resolved(target).requireAci()
@@ -190,21 +294,56 @@ internal class BlocklistCommandsIntegrationTest : AssistantIntegrationTest() {
     val cancel = DecryptedGroupChange(deletePendingMembers = listOf(DecryptedPendingMemberRemoval(serviceIdBytes = aci.toByteString())))
     val join = DecryptedGroupChange(promotePendingMembers = listOf(DecryptedMember(aciBytes = aci.toByteString(), role = Member.Role.DEFAULT)))
     mockkObject(GitHubBlocklistUpdater)
-    every { GitHubBlocklistUpdater.appendAci(aci.toString()) } returns true
+    every { GitHubBlocklistUpdater.appendAci(aci.toString()) } returns GitHubBlocklistUpdater.Result.ALREADY_LISTED
     BlocklistReports.report(context, report.groupId, invite, groups, aci)
-    assertTrue(sent.isEmpty())
-    verify(exactly = 0) { GitHubBlocklistUpdater.appendAci(any()) }
+    assertEquals("Member $aci", sent.single().body)
     BlocklistReports.report(context, report.groupId, cancel, groups)
     BlocklistReports.report(context, report.groupId, invite, groups)
+    assertEquals(1, sent.size)
+    every { GitHubBlocklistUpdater.appendAci(aci.toString()) } returns GitHubBlocklistUpdater.Result.ADDED
     BlocklistReports.report(context, report.groupId, join, groups)
+    assertEquals(2, sent.count { it.threadRecipient.id == report.recipientId })
     assertTrue(sent.none { it.threadRecipient.id == shared.recipientId })
+  }
+
+  @Test fun `acceptance retries a failed list update without reposting the ACI`() {
+    val admin = recipients.createRecipient("Admin")
+    val target = recipients.createRecipient("Member")
+    val aci = Recipient.resolved(target).requireAci()
+    val report = recipients.createGroup(admin)
+    val shared = recipients.createGroup(target, admin)
+    val groups = AciReportingGroups("", report.groupId.toString())
+    val invite = DecryptedGroupChange(newPendingMembers = listOf(DecryptedPendingMember(serviceIdBytes = aci.toByteString())))
+    val join = DecryptedGroupChange(promotePendingMembers = listOf(DecryptedMember(aciBytes = aci.toByteString(), role = Member.Role.DEFAULT)))
+    mockkObject(GitHubBlocklistUpdater)
+    every { GitHubBlocklistUpdater.appendAci(aci.toString()) } returnsMany listOf(GitHubBlocklistUpdater.Result.FAILED, GitHubBlocklistUpdater.Result.ADDED)
+    BlocklistReports.report(context, report.groupId, invite, groups, aci)
+    assertEquals("Member $aci", sent.single().body)
+    BlocklistReports.report(context, report.groupId, join, groups)
+    assertEquals(1, sent.count { it.threadRecipient.id == report.recipientId })
+    assertEquals(1, sent.count { it.threadRecipient.id == shared.recipientId })
+    verify(exactly = 2) { GitHubBlocklistUpdater.appendAci(aci.toString()) }
+  }
+
+  @Test fun `acceptance retries only a failed announcement for an already listed invitee`() {
+    val target = recipients.createRecipient("Member")
+    val aci = Recipient.resolved(target).requireAci()
+    val report = recipients.createGroup(recipients.createRecipient("Admin"))
+    val groups = AciReportingGroups("", report.groupId.toString())
+    val invite = DecryptedGroupChange(newPendingMembers = listOf(DecryptedPendingMember(serviceIdBytes = aci.toByteString())))
+    val join = DecryptedGroupChange(promotePendingMembers = listOf(DecryptedMember(aciBytes = aci.toByteString(), role = Member.Role.DEFAULT)))
+    mockkObject(GitHubBlocklistUpdater)
+    every { GitHubBlocklistUpdater.appendAci(aci.toString()) } returns GitHubBlocklistUpdater.Result.ALREADY_LISTED
+    val announcements = mutableListOf<OutgoingMessage>()
+    every { MessageSender.send(any(), capture(announcements), any(), any(), any(), any()) } returnsMany listOf(-1L, 1L)
 
     BlocklistReports.report(context, report.groupId, invite, groups, aci)
-    every { GatewayDatabase.get(any()) } returns GatewayStore(db)
-    BlocklistReports.report(context, report.groupId, join.copy(revision = 2), groups)
-    val alert = sent.single { it.threadRecipient.id == shared.recipientId }
-    assertEquals(setOf(admin), GatewayAudience.targets(context, audienceOf(alert), alert.threadRecipient))
-    assertFalse(store.takeBlocklistInvite(report.groupId.toString(), aci.toString()))
+    assertEquals("Member $aci", announcements.single().body)
+    BlocklistReports.report(context, report.groupId, join, groups)
+    assertEquals(2, announcements.size)
+    assertEquals("Member $aci", announcements.last().body)
+    verify(exactly = 1) { GitHubBlocklistUpdater.appendAci(aci.toString()) }
+    verify(exactly = 0) { MessageSender.sendAssistantGroupReply(any(), any(), any(), any()) }
   }
 
   @Test fun `only a reporting admin can add the quoted author as a regular blocklist member`() {

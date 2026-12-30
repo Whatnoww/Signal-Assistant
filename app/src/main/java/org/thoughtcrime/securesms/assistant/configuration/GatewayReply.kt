@@ -3,7 +3,13 @@ package org.thoughtcrime.securesms.assistant.configuration
 
 import org.thoughtcrime.securesms.database.model.Mention
 
-internal data class GatewayText(val text: String, val mentions: List<Mention> = emptyList())
+internal data class GatewayText(
+  val text: String,
+  val mentions: List<Mention> = emptyList(),
+  val styles: List<CommandStyleRange> = emptyList()
+) {
+  constructor(reply: CommandReply) : this(reply.text, reply.mentions, reply.styles)
+}
 
 // Android's ICU regex engine requires both literal braces to be escaped.
 private val GATEWAY_PLACEHOLDER = Regex("""\{[a-z_]+\}""")
@@ -12,6 +18,7 @@ private val GATEWAY_PLACEHOLDER = Regex("""\{[a-z_]+\}""")
 internal fun gatewayReply(template: CommandReply, values: Map<String, GatewayText>): CommandReply {
   val text = StringBuilder()
   val mentions = mutableListOf<Mention>()
+  val styles = mutableListOf<CommandStyleRange>()
   val changes = mutableListOf<Triple<Int, Int, Int>>()
   var offset = 0
   GATEWAY_PLACEHOLDER.findAll(template.text).forEach { match ->
@@ -20,6 +27,7 @@ internal fun gatewayReply(template: CommandReply, values: Map<String, GatewayTex
     val start = text.length
     text.append(value.text)
     value.mentions.forEach { mentions += Mention(it.recipientId, start + it.start, it.length) }
+    value.styles.forEach { styles += it.copy(start = start + it.start) }
     changes += Triple(match.range.first, match.value.length, value.text.length)
     offset = match.range.last + 1
   }
@@ -32,7 +40,7 @@ internal fun gatewayReply(template: CommandReply, values: Map<String, GatewayTex
     }
     return position + adjustment
   }
-  val styles = template.styles.mapNotNull { range ->
+  template.styles.mapNotNullTo(styles) { range ->
     val start = mapped(range.start, false)
     val length = mapped(range.start + range.length, true) - start
     if (length > 0) range.copy(start = start, length = length) else null

@@ -8,6 +8,7 @@ import org.signal.core.util.logging.Log
 import org.signal.storageservice.storage.protos.groups.local.DecryptedGroupChange
 import org.thoughtcrime.securesms.assistant.configuration.CommandReply
 import org.thoughtcrime.securesms.assistant.configuration.gatewayReply
+import org.thoughtcrime.securesms.assistant.gateway.BlocklistInvite
 import org.thoughtcrime.securesms.assistant.gateway.GatewayAudience
 import org.thoughtcrime.securesms.assistant.gateway.GatewayDatabase
 import org.thoughtcrime.securesms.assistant.gateway.GatewayRuntime
@@ -21,30 +22,29 @@ internal object BlocklistAlerts {
   private val TAG = Log.tag(BlocklistAlerts::class)
 
   /** Run in order on the reporting executor, after each membership update commits. */
-  fun acceptedInvites(context: Context, groupId: GroupId.V2, change: DecryptedGroupChange, commandTarget: ACI?): Set<ACI> {
+  fun acceptedInvites(context: Context, groupId: GroupId.V2, change: DecryptedGroupChange): Map<ACI, BlocklistInvite> {
     if (change.newPendingMembers.isEmpty() && change.deletePendingMembers.isEmpty() &&
-      change.promotePendingMembers.isEmpty() && change.promotePendingPniAciMembers.isEmpty()) return emptySet()
-    if (commandTarget == null && !context.getDatabasePath(GatewayDatabase.NAME).exists()) return emptySet()
+      change.promotePendingMembers.isEmpty() && change.promotePendingPniAciMembers.isEmpty()) return emptyMap()
+    if (!context.getDatabasePath(GatewayDatabase.NAME).exists()) return emptyMap()
     val group = groupId.toString()
     return try {
       val store = GatewayDatabase.get(context.applicationContext as Application)
       store.transaction {
-        change.deletePendingMembers.forEach { pending ->
-          ACI.parseOrNull(pending.serviceIdBytes)?.let { store.takeBlocklistInvite(group, it.toString()) }
+        val accepted = buildMap {
+          for (member in change.promotePendingMembers + change.promotePendingPniAciMembers) {
+            val aci = ACI.parseOrNull(member.aciBytes) ?: continue
+            store.takeBlocklistInvite(group, aci.toString())?.let { put(aci, it) }
+          }
         }
-        change.newPendingMembers.forEach { pending ->
-          val aci = ACI.parseOrNull(pending.serviceIdBytes) ?: return@forEach
-          if (aci == commandTarget) store.rememberBlocklistInvite(group, aci.toString())
-          else store.takeBlocklistInvite(group, aci.toString())
-        }
-        (change.promotePendingMembers + change.promotePendingPniAciMembers)
-          .mapNotNull { ACI.parseOrNull(it.aciBytes) }
-          .filterTo(mutableSetOf()) { store.takeBlocklistInvite(group, it.toString()) }
+        // A cancellation or a fresh manual invitation must not inherit the previous command.
+        val reset = change.deletePendingMembers.map { it.serviceIdBytes } + change.newPendingMembers.map { it.serviceIdBytes }
+        reset.mapNotNull { ACI.parseOrNull(it) }.forEach { store.takeBlocklistInvite(group, it.toString()) }
+        accepted
       }
     } catch (e: Exception) {
       // Missing provenance must never suppress the ordinary blocklist report or enable a broadcast.
       Log.w(TAG, "Unable to track command invitations (${e.javaClass.simpleName}).")
-      emptySet()
+      emptyMap()
     }
   }
 

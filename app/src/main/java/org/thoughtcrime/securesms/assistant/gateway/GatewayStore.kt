@@ -17,10 +17,11 @@ import org.thoughtcrime.securesms.assistant.configuration.GatewayDefaults
 import org.thoughtcrime.securesms.assistant.configuration.GatewayGroup
 
 internal data class GroupReplyDelivery(val privately: Boolean, val responseAt: Long)
+internal data class BlocklistInvite(val announced: Boolean = false, val listed: Boolean = false)
 
 /** Own physical database and migrations; never joins or changes Signal's database schema. */
 internal class GatewayDatabase(application: Application) : SQLiteOpenHelper(
-  application, NAME, DatabaseSecretProvider.getOrCreateDatabaseSecret(application).asHex(), null, 4, 0,
+  application, NAME, DatabaseSecretProvider.getOrCreateDatabaseSecret(application).asHex(), null, 5, 0,
   SqlCipherErrorHandler(application, NAME), SqlCipherDatabaseHook(), true
 ) {
   override fun onCreate(db: SQLiteDatabase) = GatewayStore.createSchema(db)
@@ -266,13 +267,24 @@ internal class GatewayStore(private val db: SupportSQLiteDatabase) {
     if (requests().none { it.room == room && it.aci == aci && it.active }) db.delete("session", "room=? AND aci=?", arrayOf(room, aci))
   }
 
-  /** Only invitations created by !blocklist add may trigger cross-group alerts when accepted. */
-  fun rememberBlocklistInvite(group: String, aci: String) {
-    db.insert("blocklist_invite", 4, ContentValues().apply { put("group_id", group); put("aci", aci) })
+  /** Acceptance can finish an interrupted command report, including invitations from older builds. */
+  fun rememberBlocklistInvite(group: String, aci: String, report: BlocklistInvite) {
+    db.insert("blocklist_invite", android.database.sqlite.SQLiteDatabase.CONFLICT_REPLACE, ContentValues().apply {
+      put("group_id", group)
+      put("aci", aci)
+      put("announced", report.announced)
+      put("listed", report.listed)
+    })
   }
 
-  fun takeBlocklistInvite(group: String, aci: String): Boolean =
-    db.delete("blocklist_invite", "group_id=? AND aci=?", arrayOf(group, aci)) == 1
+  fun takeBlocklistInvite(group: String, aci: String): BlocklistInvite? = transaction {
+    val args = arrayOf(group, aci)
+    val report = db.query("SELECT announced, listed FROM blocklist_invite WHERE group_id=? AND aci=?", args).use {
+      if (it.moveToFirst()) BlocklistInvite(it.getInt(0) != 0, it.getInt(1) != 0) else null
+    }
+    if (report != null) db.delete("blocklist_invite", "group_id=? AND aci=?", args)
+    report
+  }
 
   /** Two public directory invocations shared by all senders in a room within the global rolling window. */
   fun reserveGroupReply(room: String, aci: String, invocation: Long, now: Long, cooldownMillis: Long, nextTimestamp: () -> Long): GroupReplyDelivery? = transaction {
@@ -423,13 +435,18 @@ internal class GatewayStore(private val db: SupportSQLiteDatabase) {
 
   companion object {
     fun upgradeSchema(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) {
-      require(oldVersion in 1..3 && newVersion in (oldVersion + 1)..4) { "Unsupported Gateway schema upgrade: $oldVersion -> $newVersion" }
+      require(oldVersion in 1..4 && newVersion in (oldVersion + 1)..5) { "Unsupported Gateway schema upgrade: $oldVersion -> $newVersion" }
       if (oldVersion < 2) createAudienceSchema(db)
       if (oldVersion < 3 && newVersion >= 3) createGroupReplySchema(db)
-      if (newVersion >= 4) createBlocklistInviteSchema(db)
+      if (oldVersion < 4 && newVersion >= 4) createBlocklistInviteSchema(db)
+      if (newVersion >= 5) addBlocklistInviteResults(db)
     }
     private fun createBlocklistInviteSchema(db: SupportSQLiteDatabase) {
       db.execSQL("CREATE TABLE blocklist_invite(group_id TEXT NOT NULL, aci TEXT NOT NULL, PRIMARY KEY(group_id,aci))")
+    }
+    private fun addBlocklistInviteResults(db: SupportSQLiteDatabase) {
+      db.execSQL("ALTER TABLE blocklist_invite ADD COLUMN announced INTEGER NOT NULL DEFAULT 0")
+      db.execSQL("ALTER TABLE blocklist_invite ADD COLUMN listed INTEGER NOT NULL DEFAULT 0")
     }
     private fun createGroupReplySchema(db: SupportSQLiteDatabase) {
       db.execSQL("CREATE TABLE group_reply(invocation INTEGER PRIMARY KEY, room TEXT NOT NULL, aci TEXT NOT NULL, created_at INTEGER NOT NULL, private_reply INTEGER NOT NULL, response_at INTEGER NOT NULL, notice_at INTEGER NOT NULL)")
@@ -450,6 +467,7 @@ internal class GatewayStore(private val db: SupportSQLiteDatabase) {
       createAudienceSchema(db)
       createGroupReplySchema(db)
       createBlocklistInviteSchema(db)
+      addBlocklistInviteResults(db)
     }
   }
 }

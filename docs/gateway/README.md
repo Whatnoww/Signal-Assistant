@@ -111,16 +111,50 @@ fallback text for older XML; update scoped source help to display the commands.
 Send `!gateway` or `!gateway help` as a group admin to receive status and a
 private command guide. The guide describes the source settings, room controls,
 review commands, group ID lookup and scan. The source status shows its mode.
-Room status summarizes linked sources by mode. The `!gateway` trigger covers
-both commands. Copy the updated `<help>` sections from the template to an
-existing deployment to include the descriptions.
+Room status summarizes linked sources by mode. Both commands use the
+`!gateway` trigger and its `<response>` for the private message layout.
+
+```xml
+<response>
+  <text>{gateway_status}<br/><br/>{gateway_help}</text>
+</response>
+```
+
+Move or omit either placeholder to rearrange the reply. `{gateway_help}`
+includes the enabled command descriptions from `<gateway><help>` that the
+caller can see. Keep restricted descriptions in their scoped help sections.
+For a status-only response, use `<text>{gateway_status}</text>`.
+
+Edit the messages under `<gateway><responses>` to change the status wording.
+The [template](gateway.template.xml) lists the available fields in each message.
+
+| Message ID | When Assistant uses it |
+| --- | --- |
+| `gateway_status` | Wraps the combined status. Its `{gateway_status}` field holds the applicable sections below. |
+| `gateway_status_source` | Shows the source settings, mode, minimum answer length and effective review timers. |
+| `gateway_status_room` | Shows media deletion and isolation in the review room. |
+| `gateway_status_linked_source`, `gateway_status_linked_sources` | Shows the count for a mode with one or several active linked sources. |
+| `gateway_status_manual` | Counts active linked sources requiring manual decisions. |
+| `gateway_status_unconfigured` | Provides setup instructions for a group without a policy or linked sources. |
+| `gateway_status_enabled`, `gateway_status_disabled`, `gateway_status_silent`, `gateway_status_no_destination` | Supply the labels for settings, silent groups and missing destinations. |
+| `gateway_status_mode_1`, `gateway_status_mode_2` | Supply the mode descriptions in source and room summaries. |
+
+Use `<i>{mode_description}</i>` inside a source or linked-source message to
+italicize only the mode description. Formatting survives substitution into the
+final DM. Leave formatting tags outside CDATA.
+
+Older XML with the original `Gateway controls` response keeps the existing
+status and guide. Missing status messages use the previous wording. To customize
+an existing deployment, copy the new status messages, the `!gateway` response
+and any updated help sections from the template.
 
 The `blocklist-admin` help section is restricted to current administrators of
 the [configured blocklist group](../../README.md#adding-people-to-the-blocklist-group).
 They can use `!blocklist add admin @user` or `!blocklist add @user` in any shared
-Signal V2 group. The first adds an admin without a spam report and requires
-a mention. The second reports the person when they join as an ordinary
-member. To add an ordinary member, admins can also reply to the person's
+Signal V2 group. The first requires a mention and adds or promotes an admin
+without posting their ACI or reporting them. The second reports the person's
+ACI immediately, even if they never accept the invitation. For an ordinary
+addition, admins can also reply to the person's
 message with `!blocklist add`, even after they leave or are removed.
 
 The `group-aci` help section describes [`!aci @user`](../commands/README.md#looking-up-a-group-members-aci).
@@ -358,7 +392,7 @@ place. The poller reads requesting members without building membership sets
 for every group. It looks up each pending applicant by source, ACI and generation
 using the existing request index.
 
-The separate SQLCipher file is `signal-assistant-gateway.db`, schema version 4.
+The separate SQLCipher file is `signal-assistant-gateway.db`, schema version 5.
 The version 1 migration adds a durable audience table without changing reviews.
 Schema version 3 also stores directory-command routing and the per-room public
 reply allowance shared by all senders. Set its rolling window globally with
@@ -370,9 +404,11 @@ Once the public allowance runs out, Assistant queues the directory by DM and
 reacts with 📩 on the original command. A retry preserves an existing reaction.
 The old group acknowledgement template is unused. Link refreshes edit the DM.
 Routing metadata expires after one day; no message bodies are stored there.
-Version 4 records the reporting group and ACI for pending invitations issued
-by `!blocklist add` so that later acceptance can trigger the warning.
-Acceptance or cancellation clears the record.
+Version 4 records the reporting group and ACI for pending command invitations.
+Version 5 tracks whether Assistant queued the announcement and confirmed the
+list entry separately. Acceptance retries only unfinished work. Invitations
+from version 4 start with both steps pending. Acceptance or cancellation
+clears the record.
 Upgrades preserve existing reviews and audiences.
 There are no Gateway tables or migrations in Signal's primary database. Tracking
 holds active work, session ownership, pending transport metadata, cooldowns and

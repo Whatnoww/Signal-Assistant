@@ -21,6 +21,7 @@ import org.thoughtcrime.securesms.assistant.github.CommandsSnapshot
 import org.thoughtcrime.securesms.assistant.github.GitHubAutoReply
 import org.thoughtcrime.securesms.assistant.integration.AssistantIntegrationTest
 import org.thoughtcrime.securesms.database.SignalDatabase
+import org.thoughtcrime.securesms.database.model.databaseprotos.BodyRangeList
 import org.thoughtcrime.securesms.jobmanager.JsonJobData
 import org.thoughtcrime.securesms.jobs.PushGroupSendJob
 import org.thoughtcrime.securesms.mms.OutgoingMessage
@@ -83,6 +84,77 @@ internal class CommandHelpIntegrationTest : AssistantIntegrationTest() {
     assertTrue(status.contains("not configured"))
     assertTrue(status.contains("<silent>1</silent>"))
     assertFalse(Recipient.resolved(admin).fresh().isProfileSharing)
+  }
+
+  @Test fun `gateway aliases use the private XML layout and preserve native styles inside the status`() {
+    val admin = recipients.createRecipient("Admin")
+    val member = recipients.createRecipient("Member")
+    val source = recipients.createGroup(admin, member)
+    demote(source, member)
+    configureSource(source)
+    xml = xml.replace("<text>{gateway_status}<br/><br/>{gateway_help}</text>", "<text>🔎 <b>Details</b><br/>{gateway_status}</text>")
+      .replace("{source_name}{silent} - Gateway {gateway_enabled}", "<i>{source_name}</i> / {gateway_enabled}")
+      .replace("<text>disabled</text>", "<text>off</text>")
+      .replace("Only source admins can approve or deny</text>", "Source review</text>")
+      .replace("Media deletion in {room_name}: {delete_media}. Applicant isolation: {isolate_users}.", "Room {room_name} / {delete_media} / {isolate_users}")
+      .replace("<description>Signal Community</description>", "<description>Club 🙂 {gateway_help}</description>")
+
+    CommandController.handle(context, incoming(member, source.groupId, "!gateway", 99))
+    assertTrue(sent.isEmpty())
+    CommandController.handle(context, incoming(admin, source.groupId, "!gateway", 100))
+    CommandController.handle(context, incoming(admin, source.groupId, "!gateway help", 101))
+    assertEquals(2, sent.size)
+    assertEquals(sent.first().body, sent.last().body)
+    for (message in sent) {
+      assertEquals(admin, message.threadRecipient.id)
+      assertTrue(message.body.startsWith("🔎 Details\nClub 🙂 {gateway_help} / off"))
+      assertTrue(message.body.contains("Mode 1 - Source review."))
+      assertTrue(message.body.endsWith("Room Gateway review room / off / off"))
+      assertFalse(message.body.contains("!approve"))
+      val ranges = message.bodyRanges!!.ranges
+      fun styled(style: BodyRangeList.BodyRange.Style): String {
+        val range = ranges.single { it.style == style }
+        return message.body.substring(range.start, range.start + range.length)
+      }
+      assertEquals("Details", styled(BodyRangeList.BodyRange.Style.BOLD))
+      assertEquals("Club 🙂 {gateway_help}", styled(BodyRangeList.BodyRange.Style.ITALIC))
+    }
+  }
+
+  @Test fun `room status uses customized counts for active linked sources by mode and manual decisions`() {
+    val admin = recipients.createRecipient("Admin")
+    val room = recipients.createGroup(admin)
+    fun source(id: String, mode: Int, admin: Int = 1, enabled: Int = 1) = """
+      <group><groupid>$id</groupid><gateway>
+        <groupid>${room.groupId}</groupid><enabled>$enabled</enabled><admin>$admin</admin><mode>$mode</mode>
+      </gateway></group>
+    """
+    val sources = source("a", 1) + source("b", 2) + source("c", 2) + source("d", 1, admin = 0) + source("e", 1, enabled = 0)
+    xml = xml.replace("__signal_group__v2__!REPLACE_WITH_GATEWAY_ID_HEX", room.groupId.toString())
+      .replace("</privategroups>", "$sources</privategroups>")
+      .replace("<text>{gateway_status}<br/><br/>{gateway_help}</text>", "<text>{gateway_status}</text>")
+      .replace("Mode {mode} ({count} linked source) - {mode_description}.", "One in mode {mode}")
+      .replace("Mode {mode} ({count} linked sources) - {mode_description}.", "{count} in mode {mode}")
+      .replace("Linked sources requiring manual decisions in Signal: {count}.", "Manual {count}")
+
+    val status = privateGatewayStatus(admin, room.groupId, 100)
+    assertEquals(listOf("One in mode 1", "2 in mode 2", "Manual 1"), status.lines().take(3))
+    assertFalse(status.contains("Source actions"))
+  }
+
+  @Test fun `older gateway XML retains the status wrapper and authorized command guide`() {
+    val admin = recipients.createRecipient("Admin")
+    val source = recipients.createGroup(admin)
+    configureSource(source)
+    xml = xml.replace("<text>{gateway_status}<br/><br/>{gateway_help}</text>", "<text>Gateway controls</text>")
+      .replace(Regex("""<message id="gateway_status_[^"]+">[\s\S]*?</message>"""), "")
+      .replace("<text>{gateway_status}</text>", "<text>Existing wrapper<br/>{gateway_status}</text>")
+    val message = privateGatewayStatus(admin, source.groupId, 100)
+    assertTrue(message.startsWith("Existing wrapper\nSignal Community - Gateway disabled"))
+    assertTrue(message.contains("Mode 1 - Only source admins can approve or deny."))
+    assertTrue(message.contains("Media deletion in Gateway review room: disabled."))
+    assertTrue(message.contains("!gateway help"))
+    assertFalse(message.contains("Gateway controls"))
   }
 
   @Test fun `silent source administrators can read status and change ordinary Gateway settings`() {

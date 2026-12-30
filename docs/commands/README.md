@@ -83,7 +83,8 @@ group-wide cleanup. All existing admin permissions and command switches apply.
 Set [`ACI_BLOCKLIST_REPORT_GROUP`](../../README.md#aci-reporting-groups) and include
 the `!blocklist` trigger from the template. Its `{operation_status}` placeholder
 shows the result privately. Current admins of that group can use
-`!blocklist add admin @user` to add an admin without a spam report or
+`!blocklist add admin @user` to add or promote an admin without publishing
+their ACI or submitting a spam report, or
 `!blocklist add @user` to add and report an ordinary member. Select a current
 member of the shared group with a native Signal mention. For an ordinary
 member, you can also reply to their message with `!blocklist add` after
@@ -91,10 +92,15 @@ they leave or are removed. Adding an admin still requires a mention.
 The `!admin disable !blocklist` switch disables additions by command and
 `!blocklist cleanup`. Automatic reports for ordinary joins continue.
 
-When GitHub confirms a new entry for an ordinary member added by command, Assistant
+For ordinary additions, Assistant privately tells the caller whether the person
+was already on the ACI-Blocklist or the check failed. It clears that person's
+internal ban in the blocklist group if necessary and tries to add, approve or
+invite them regardless of list status. Assistant posts their ACI in the
+blocklist group and submits it to GitHub without waiting for them to join.
+
+When GitHub confirms a new entry from the command, Assistant
 warns the other members of each shared group where it can post. It skips
-the blocklist group and excludes the reported person from delivery. If
-Signal sends an invitation, the report and warning wait for acceptance.
+the blocklist group and excludes the reported person from delivery.
 The [owner guide](../../README.md#adding-people-to-the-blocklist-group)
 describes the exact message and when Assistant sends it.
 

@@ -27,6 +27,35 @@
       <message id="greeting"><text>{applicant}, welcome to Gateway.</text></message>
       <message id="status"><text>{applicant}<br/>Group: {source_name}<br/>{gateway_status}</text></message>
       <message id="gateway_status"><text>{gateway_status}</text></message>
+      <!-- !gateway and !gateway help use these status messages. The command response sets the layout. -->
+      <message id="gateway_status_source">
+        <text>{source_name}{silent} - Gateway {gateway_enabled}<br/></text>
+        <text>Destination: {destination}<br/></text>
+        <text>Source actions: {source_actions}. Mode {mode} - {mode_description}.<br/></text>
+        <text>Minimum answer: {min_response_chars} non-whitespace characters.<br/></text>
+        <text>After screening: remind after {admin_reminder_hours} hours, auto-deny after {auto_deny_hours} hours (requires source actions).</text>
+      </message>
+      <message id="gateway_status_room">
+        <text>Media deletion in {room_name}: {delete_media}. Applicant isolation: {isolate_users}.</text>
+      </message>
+      <message id="gateway_status_linked_source">
+        <text>Mode {mode} ({count} linked source) - {mode_description}.</text>
+      </message>
+      <message id="gateway_status_linked_sources">
+        <text>Mode {mode} ({count} linked sources) - {mode_description}.</text>
+      </message>
+      <message id="gateway_status_manual">
+        <text>Linked sources requiring manual decisions in Signal: {count}.</text>
+      </message>
+      <message id="gateway_status_unconfigured">
+        <text>This group is not configured. Add a group entry to the XML. Use &lt;silent&gt;1&lt;/silent&gt; to keep it out of public listings.</text>
+      </message>
+      <message id="gateway_status_enabled"><text>enabled</text></message>
+      <message id="gateway_status_disabled"><text>disabled</text></message>
+      <message id="gateway_status_silent"><text> [silent]</text></message>
+      <message id="gateway_status_no_destination"><text>not configured</text></message>
+      <message id="gateway_status_mode_1"><text>Only source admins can approve or deny</text></message>
+      <message id="gateway_status_mode_2"><text>Source and Gateway room admins can approve or deny</text></message>
       <message id="error"><text>Gateway: {safe_reason}</text></message>
       <message id="permission_error"><text>{applicant}: the required current administrator permission is unavailable. The request remains open for manual action or a later authorized attempt.</text></message>
       <message id="spam_reminder"><text>{applicant}: please answer the question for {source_name} before the screening period ends.<br/><br/>{spamtext}</text></message>
@@ -114,8 +143,8 @@
       </section>
       <section scope="blocklist-admin">
         <text><b>Blocklist group admins - use in any group</b><br/></text>
-        <text>!blocklist add admin @user - add an admin without a spam report.<br/></text>
-        <text>!blocklist add @user - add a member and report them when they join.<br/></text>
+        <text>!blocklist add admin @user - add or promote an admin without posting their ACI or reporting them.<br/></text>
+        <text>!blocklist add @user - clear their ban in the blocklist group if needed, add or invite them and report their ACI immediately, even if they never join. Check your DM for their prior ACI-Blocklist status.<br/></text>
         <text>Reply to someone’s message with !blocklist add to add them as an ordinary member, even if they’ve left or been removed. Adding an admin requires a Signal mention.</text>
       </section>
       <section scope="dm-group-admin">
@@ -208,7 +237,7 @@
     </category></groups></response>
   </command>
   <!-- Argument parsing uses these exact family triggers as enable/disable switches. -->
-  <command><active>1</active><triggers><trigger>!gateway</trigger></triggers><response><text>Gateway controls</text></response></command>
+  <command><active>1</active><triggers><trigger>!gateway</trigger></triggers><response><text>{gateway_status}<br/><br/>{gateway_help}</text></response></command>
   <command><active>1</active><triggers><trigger>!question</trigger></triggers><response><text>Repeat your Gateway question</text></response></command>
   <command><active>1</active><triggers><trigger>!approve</trigger></triggers><response><text>Approve a Gateway request</text></response></command>
   <command><active>1</active><triggers><trigger>!deny</trigger></triggers><response><text>Deny a Gateway request</text></response></command>

@@ -150,25 +150,28 @@ class GatewayStoreTest {
     db.execSQL("DROP TABLE blocklist_invite")
     db.execSQL("DROP TABLE group_reply")
     db.execSQL("DROP TABLE audience")
-    GatewayStore.upgradeSchema(db, 1, 4)
+    GatewayStore.upgradeSchema(db, 1, 5)
     assertEquals(request.id, store.requests().single().id)
-    store.rememberBlocklistInvite("report", "alice")
-    assertTrue(store.takeBlocklistInvite("report", "alice"))
+    store.rememberBlocklistInvite("report", "alice", BlocklistInvite(announced = true, listed = true))
+    assertEquals(BlocklistInvite(true, true), store.takeBlocklistInvite("report", "alice"))
     store.setAudience(100, "metadata")
     assertEquals("metadata", store.audience(100))
     assertEquals(GroupReplyDelivery(false, 100L), store.reserveGroupReply("room", "alice", 1, 1000, 300_000L) { 100L })
   }
 
-  @Test fun `version three upgrade preserves routing and command invites survive reopening until consumed once`() {
+  @Test fun `upgrading preserves routing and previously unreported command invitations`() {
     val route = store.reserveGroupReply("room", "alice", 1, 1000, 300_000L) { 100L }
     db.execSQL("DROP TABLE blocklist_invite")
     GatewayStore.upgradeSchema(db, 3, 4)
     assertEquals(route, store.reserveGroupReply("room", "alice", 1, 2000, 300_000L) { 200L })
-    store.rememberBlocklistInvite("report", "alice")
+    db.execSQL("INSERT INTO blocklist_invite(group_id, aci) VALUES ('report', 'alice')")
+    GatewayStore.upgradeSchema(db, 4, 5)
+    store.rememberBlocklistInvite("report", "bob", BlocklistInvite(announced = true, listed = false))
     val reopened = GatewayStore(db)
-    assertFalse(reopened.takeBlocklistInvite("other", "alice"))
-    assertTrue(reopened.takeBlocklistInvite("report", "alice"))
-    assertFalse(reopened.takeBlocklistInvite("report", "alice"))
+    assertNull(reopened.takeBlocklistInvite("other", "alice"))
+    assertEquals(BlocklistInvite(), reopened.takeBlocklistInvite("report", "alice"))
+    assertNull(reopened.takeBlocklistInvite("report", "alice"))
+    assertEquals(BlocklistInvite(true, false), reopened.takeBlocklistInvite("report", "bob"))
   }
 
   @Test fun `approval and denial claims have only one winner`() {

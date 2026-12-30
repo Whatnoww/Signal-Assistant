@@ -3,9 +3,6 @@
  * SPDX-License-Identifier: AGPL-3.0-only
  */
 
-//Whatnoww added ACI Blocklist updater
-//This package should handle all code related to GitHub update operations.
-//Currently this will run on each new added member on a background thread. Value of token should be in GITHUB_TOKEN in local.properties. Or just leave it empty if you don't want updates. BUT YOU MUST PLACE IT.
 package org.thoughtcrime.securesms.assistant.github
 
 import okhttp3.MediaType.Companion.toMediaType
@@ -22,6 +19,8 @@ internal fun blocklistEntries(body: String): Sequence<String> = body.splitToSequ
   .filter(String::isNotEmpty)
 
 object GitHubBlocklistUpdater {
+  enum class Result { ADDED, ALREADY_LISTED, FAILED }
+
   private val TAG = Log.tag(GitHubBlocklistUpdater::class.java)
 
   // ---- CONFIG ----
@@ -35,11 +34,11 @@ object GitHubBlocklistUpdater {
   private val client = OkHttpClient()
   private val jsonMT = "application/json; charset=utf-8".toMediaType()
 
-  /** True only when this write actually added a new ACI. */
-  fun appendAci(aci: String): Boolean {
+  /** Existing entries need no retry and must never trigger a new cross-group alert. */
+  fun appendAci(aci: String): Result {
     if (TOKEN.isBlank()) {
       Log.w(TAG, "No GitHub token configured; skipping append.")
-      return false
+      return Result.FAILED
     }
 
     val getUrl = "https://api.github.com/repos/$OWNER/$REPO/contents/$PATH?ref=$BRANCH"
@@ -54,7 +53,7 @@ object GitHubBlocklistUpdater {
     val getJson = client.newCall(getReq).execute().use { getRes ->
       if (!getRes.isSuccessful) {
         Log.w(TAG, "GET failed: HTTP ${getRes.code} ${getRes.message}")
-        return false
+        return Result.FAILED
       }
       JSONObject(getRes.body.string())
     }
@@ -62,7 +61,7 @@ object GitHubBlocklistUpdater {
     val sha     = getJson.getString("sha")
     val b64     = getJson.getString("content")
     val decoded = Base64.getMimeDecoder().decode(b64).toString(Charsets.UTF_8)
-    val newText = withNewEntry(decoded, aci) ?: return false
+    val newText = withNewEntry(decoded, aci) ?: return Result.ALREADY_LISTED
     val newB64  = Base64.getEncoder().encodeToString(newText.toByteArray(Charsets.UTF_8))
 
     // Upload the new list
@@ -87,7 +86,7 @@ object GitHubBlocklistUpdater {
       if (!ok) {
         Log.w(TAG, "PUT failed: HTTP ${putRes.code} ${putRes.message} – ${putRes.body.string()}")
       }
-      return ok
+      return if (ok) Result.ADDED else Result.FAILED
     }
   }
 

@@ -15,6 +15,7 @@ import io.mockk.verify
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -57,7 +58,7 @@ class AciBlocklistReportingTest {
     mockkStatic(MessageSender::class)
     every { MessageSender.send(any(), capture(sentMessages), any(), any(), any(), any()) } returns 1L
     mockkObject(GitHubBlocklistUpdater)
-    every { GitHubBlocklistUpdater.appendAci(any()) } returns true
+    every { GitHubBlocklistUpdater.appendAci(any()) } returns GitHubBlocklistUpdater.Result.ADDED
     mockkObject(BlocklistCache.shared)
     every { BlocklistCache.shared.get() } returns emptySet()
   }
@@ -96,13 +97,21 @@ class AciBlocklistReportingTest {
   }
 
   @Test
-  fun `admins are announced but never reported on direct admission invitation acceptance or approval`() {
+  fun `blocklist admins are neither announced nor reported on admission invitation acceptance or approval`() {
     val after = DecryptedGroup(members = listOf(DecryptedMember(aciBytes = aci.toByteString(), role = Member.Role.ADMINISTRATOR)))
     reportChange(reportingGroup, after)
     reportChange(reportingGroup, after, DecryptedGroup(pendingMembers = listOf(DecryptedPendingMember(serviceIdBytes = aci.toByteString()))))
     reportChange(reportingGroup, after, DecryptedGroup(requestingMembers = listOf(DecryptedRequestingMember(aciBytes = aci.toByteString()))))
 
-    assertEquals(List(3) { "Reported Account $aci" }, sentMessages.map { it.body })
+    assertEquals(emptyList<OutgoingMessage>(), sentMessages)
+    verify(exactly = 0) { GitHubBlocklistUpdater.appendAci(any()) }
+  }
+
+  @Test
+  fun `an admin joining the announcement only group is still announced`() {
+    reportChange(adminGroup, DecryptedGroup(members = listOf(DecryptedMember(aciBytes = aci.toByteString(), role = Member.Role.ADMINISTRATOR))))
+
+    assertEquals("Reported Account $aci", sentMessages.single().body)
     verify(exactly = 0) { GitHubBlocklistUpdater.appendAci(any()) }
   }
 
@@ -114,9 +123,30 @@ class AciBlocklistReportingTest {
       DecryptedMember(aciBytes = admin.toByteString(), role = Member.Role.ADMINISTRATOR)
     )))
 
-    assertEquals(2, sentMessages.size)
+    assertEquals("Reported Account $aci", sentMessages.single().body)
     verify(exactly = 1) { GitHubBlocklistUpdater.appendAci(aci.toString()) }
     verify(exactly = 0) { GitHubBlocklistUpdater.appendAci(admin.toString()) }
+  }
+
+  @Test
+  fun `a native group update taking the announcement timestamp retries only the message`() {
+    val group = recipients.createGroup()
+    reportingGroups = AciReportingGroups("", group.groupId.toString())
+    every { MessageSender.send(any(), capture(sentMessages), any(), any(), any(), any()) } answers {
+      if (sentMessages.size == 1) {
+        recipients.insertOutgoingMessage(group.recipientId, "Group update", secondArg<OutgoingMessage>().sentTimeMillis)
+        -1L
+      } else {
+        recipients.insertOutgoingMessage(secondArg<OutgoingMessage>(), thirdArg())
+      }
+    }
+
+    reportChange(group.groupId, DecryptedGroup(members = listOf(DecryptedMember(aciBytes = aci.toByteString()))))
+
+    assertEquals(2, sentMessages.size)
+    assertEquals("Reported Account $aci", sentMessages.last().body)
+    assertTrue(sentMessages.last().sentTimeMillis > sentMessages.first().sentTimeMillis)
+    verify(exactly = 1) { GitHubBlocklistUpdater.appendAci(aci.toString()) }
   }
 
   @Test

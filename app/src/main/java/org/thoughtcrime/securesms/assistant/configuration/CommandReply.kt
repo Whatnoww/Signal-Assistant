@@ -23,12 +23,12 @@ internal enum class CommandStyle {
   SPOILER
 }
 
-internal fun joinReplies(replies: List<CommandReply>): CommandReply {
+internal fun joinReplies(replies: List<CommandReply>, separator: String = "\n\n"): CommandReply {
   val text = StringBuilder()
   val mentions = mutableListOf<Mention>()
   val styles = mutableListOf<CommandStyleRange>()
   replies.filter { it.text.isNotBlank() }.forEach { reply ->
-    if (text.isNotEmpty()) text.append("\n\n")
+    if (text.isNotEmpty()) text.append(separator)
     val offset = text.length
     text.append(reply.text)
     mentions += reply.mentions.map { Mention(it.recipientId, it.start + offset, it.length) }

@@ -18,8 +18,7 @@ For development, see the [Assistant code map and test commands](docs/assistant.m
 
 ## ACI reporting groups
 
-When someone joins either configured group, the bot posts their name and ACI
-in that group. A group administrator can send `!groupid` to get its full
+A group administrator can send `!groupid` to get its full
 Signal Group V2 ID. Set either or both IDs in the project's untracked
 `local.properties`, then rebuild the app.
 
@@ -28,10 +27,10 @@ ACI_ANNOUNCEMENT_GROUP=
 ACI_BLOCKLIST_REPORT_GROUP=
 ```
 
-- `ACI_ANNOUNCEMENT_GROUP` receives join announcements only.
-- `ACI_BLOCKLIST_REPORT_GROUP` also adds each new **ordinary member's** ACI
-  to the GitHub blocklist using `GITHUB_TOKEN`. People who join as admins are
-  announced without a spam report.
+- `ACI_ANNOUNCEMENT_GROUP` receives the name and ACI of each new member.
+- `ACI_BLOCKLIST_REPORT_GROUP` receives the name and ACI of each new **ordinary
+  member**. Assistant also submits their ACI to the GitHub blocklist using
+  `GITHUB_TOKEN`. Admin additions and promotions are silent.
 
 Leave a setting blank or omit it to disable that role. Neither configured group
 can be selected as a Gateway destination.
@@ -47,10 +46,17 @@ Assistant confirms the result by DM.
 
 | Command | Result in the configured blocklist group |
 | --- | --- |
-| `!blocklist add admin @user` | Adds the person as an admin without reporting them. Promotes an existing member without changing past blocklist entries. |
-| `!blocklist add @user` | Adds an ordinary member. The spam report runs when they become a full member, including after accepting an invitation. Existing admins keep their role. |
+| `!blocklist add admin @user` | Adds or promotes an admin without posting their ACI or submitting a spam report. Existing list entries stay unchanged. |
+| `!blocklist add @user` | Clears this person's internal ban in the blocklist group if needed, then adds, approves or invites them. Existing admins are exempt. |
 
-When GitHub confirms a **new** entry for an ordinary member added by command, Assistant
+For an ordinary addition, the DM includes the person's ACI-Blocklist status
+before the request, or says that the check failed. Assistant still tries to
+add them if they are already listed. It posts their name and ACI in the
+blocklist group and submits the ACI immediately, even if they never join.
+Acceptance only retries unfinished work. A manual Signal invitation still
+triggers a report when the person joins.
+
+When GitHub confirms a **new** entry from an ordinary command, Assistant
 posts `!!! User @user has been added to the blocklist!!!` in each active
 Signal V2 group it shares with that person where it can post, except the
 blocklist group. The message uses a Signal mention. Only the other members
@@ -431,6 +437,7 @@ and cooldown values. `administrator_reminder` also accepts `{remaining_hours}` a
 confirmed denial from a manual-action result. Keep placeholders when customizing wording. Available IDs:
 
 - Greetings/status: `greeting`, `status`, `gateway_status`, `dm_status`, `groupid`.
+- The [private Gateway status](docs/gateway/README.md#admin-help) uses the `gateway_status_*` messages for source settings, room summaries and labels. The `!gateway` command response arranges `{gateway_status}` and `{gateway_help}` for both `!gateway` and `!gateway help`.
 - Errors: `error`, `permission_error`, `dm_delivery_failure`.
 - Screening/audit: `waiting_for_review`, `response_too_short`, `spam_reminder`, `timeout`, `blocklist_rejection`, `approval`,
   `denial`, `manual_finish`, `administrator_notification`, `administrator_reminder`, `review_timeout`.

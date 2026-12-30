@@ -12,7 +12,6 @@ import org.thoughtcrime.securesms.assistant.configuration.CommandDocument
 import org.thoughtcrime.securesms.assistant.configuration.GatewayConfiguration
 import org.thoughtcrime.securesms.assistant.configuration.GatewayGroup
 import org.thoughtcrime.securesms.assistant.configuration.GatewayText
-import org.thoughtcrime.securesms.assistant.configuration.joinReplies
 import org.thoughtcrime.securesms.assistant.github.GitHubAutoReply
 import org.thoughtcrime.securesms.assistant.jobs.GatewayWorkJob
 import org.thoughtcrime.securesms.database.SignalDatabase
@@ -81,11 +80,12 @@ internal class GatewayCommands(
           platform.sendOnce("group-id:$messageId", 0, "groupid", sender, platform.template("groupid", mapOf("group_name" to GatewayText(name), "group_id" to GatewayText(groupId))))
         }
         GroupCommand.Status -> {
-          val status = gatewayStatus(config, groupId)
+          val layout = document.render("!gateway") ?: return
           val controls = CommandHelp.adminReferenceScopes(document)
             .filter { it != "blocklist-admin" || aci in BlocklistCommands.admins(platform, false) }
             .mapNotNull(config.help::get)
-          val details = joinReplies(listOf(platform.template("gateway_status", mapOf("gateway_status" to GatewayText(status)))) + controls)
+          val details = GatewayStatus(config).render(groupId, layout, controls)
+          if (details.text.isBlank()) return
           platform.sendOnce("command:$messageId", 0, "gateway_status", sender, details)
         }
         is GroupCommand.Set -> {
@@ -168,31 +168,6 @@ internal class GatewayCommands(
       true
     }
     return changeDescription
-  }
-
-  private fun gatewayStatus(config: GatewayConfiguration, groupId: String): String {
-    val policy = config.groups[groupId]
-    val isRoom = config.groups.values.any { it.destination == groupId }
-    val room = config.groups[if (isRoom) groupId else policy?.destination]
-    return buildList {
-      if (policy == null && !isRoom) add("This group is not configured. Add a group entry to the XML. Use <silent>1</silent> to keep it out of public listings.")
-      if (policy != null && !config.isRoomOnly(policy)) {
-        add("${policy.name}${if (!policy.publiclyListed) " [silent]" else ""} - Gateway ${if (policy.enabled) "enabled" else "disabled"}")
-        add("Destination: ${policy.destination.ifBlank { "not configured" }}")
-        add("Source actions: ${if (policy.admin) "enabled" else "disabled"}. Mode ${policy.mode.number} - ${policy.mode.description}.")
-        add("Minimum answer: ${policy.minimumResponseChars(config.defaults)} non-whitespace characters.")
-        add("After screening: remind after ${policy.adminReminderHours ?: config.defaults.adminReminderHours} hours, auto-deny after ${policy.autoDenyHours ?: config.defaults.autoDenyHours} hours (requires source actions).")
-      }
-      if (isRoom) {
-        val sources = config.reviewSources(groupId).filter { it.id != groupId }
-        sources.filter { it.admin }.groupBy { it.mode }.forEach { (mode, linked) ->
-          add("Mode ${mode.number} (${linked.size} linked ${if (linked.size == 1) "source" else "sources"}) - ${mode.description}.")
-        }
-        val manual = sources.count { !it.admin }
-        if (manual > 0) add("Linked sources requiring manual decisions in Signal: $manual.")
-      }
-      if (room != null) add("Media deletion in ${room.name}: ${if (room.deleteMedia) "enabled" else "disabled"}. Applicant isolation: ${if (room.isolateUsers) "enabled" else "disabled"}.")
-    }.joinToString("\n")
   }
 
   private fun dm(sender: Recipient, id: Long, template: String, text: String) {
